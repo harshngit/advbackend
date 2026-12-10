@@ -1,0 +1,24 @@
+import http from 'node:http';
+import { createApp } from './app.js';
+import { env } from './config/env.js';
+import { db } from './db/kysely.js';
+import { logger } from './lib/logger.js';
+import { redis } from './lib/redis.js';
+import { registerShutdown } from './lib/shutdown.js';
+
+const app = createApp();
+const server = http.createServer(app);
+
+// Must exceed nginx's upstream keepalive timeout so the proxy never reuses a socket we've closed.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
+
+server.listen(env.PORT, () => {
+  logger.info({ port: env.PORT, env: env.NODE_ENV }, 'api listening');
+});
+
+registerShutdown('api', [
+  () => new Promise<void>((resolve) => server.close(() => resolve())),
+  () => db.destroy(),
+  () => redis.quit(),
+]);

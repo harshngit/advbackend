@@ -1,0 +1,25 @@
+/**
+ * Environment for the test run. Override the data stores with TEST_DATABASE_URL / TEST_REDIS_URL
+ * (e.g. in CI). The test database is created by docker/postgres/20-init-test-db.sql.
+ */
+export const TEST_DATABASE_URL =
+  process.env.TEST_DATABASE_URL ??
+  'postgres://advocatesos:advocatesos@localhost:5433/advocatesos_test';
+
+export const TEST_REDIS_URL = process.env.TEST_REDIS_URL ?? 'redis://localhost:6380/1';
+
+export const testEnv: Record<string, string> = {
+  NODE_ENV: 'test',
+  LOG_LEVEL: 'silent',
+  DATABASE_URL: TEST_DATABASE_URL,
+  REDIS_URL: TEST_REDIS_URL,
+  CORS_ORIGINS: 'http://allowed.test',
+  JWT_KEY_ID: 'test',
+  DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
+  HMAC_KEY: 'test-hmac-key-0000000000000000000000000000',
+  SMS_PRIMARY_PROVIDER: 'log',
+  EMAIL_PROVIDER: 'log',
+  PASSWORD_BREACH_CHECK: 'off',
+  GOOGLE_OAUTH_CLIENT_IDS: 'test-google-client.apps.googleusercontent.com',
+  APPLE_SIGNIN_CLIENT_IDS: 'in.advo360.app',
+};

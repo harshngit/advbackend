@@ -1,0 +1,59 @@
+﻿# Local development and test dependencies.
+# The api, worker and nginx services are added in step 18 (production deploy).
+name: advocatesos
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: advocatesos
+      POSTGRES_PASSWORD: advocatesos
+      POSTGRES_DB: advocatesos
+    ports:
+      - '${POSTGRES_PORT:-5433}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Mounted as a single file so the image's own 10_postgis.sh init script still runs.
+      - ./docker/postgres/20-init-test-db.sql:/docker-entrypoint-initdb.d/20-init-test-db.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U advocatesos -d advocatesos']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--appendonly', 'yes']
+    ports:
+      - '${REDIS_PORT:-6380}:6379'
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # `npm run test:docker`: runs the suite on Linux/Node 22 against the services above.
+  test:
+    image: node:22-bookworm-slim
+    profiles: ['test']
+    working_dir: /app
+    volumes:
+      - .:/app
+      - /app/node_modules # Linux deps, isolated from the host's node_modules
+    environment:
+      TEST_DATABASE_URL: postgres://advocatesos:advocatesos@postgres:5432/advocatesos_test
+      TEST_REDIS_URL: redis://redis:6379/1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ['sh', '-c', 'npm ci --no-audit --no-fund --loglevel=error && npx vitest run']
+
+volumes:
+  pgdata:
+  redisdata:
