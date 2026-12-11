@@ -71,10 +71,10 @@ export async function loadAuthSubject(
   };
 }
 
-export async function findUserIdByPhone(db: Executor, phoneE164: string) {
+export async function findUserByPhone(db: Executor, phoneE164: string) {
   return db
     .selectFrom('users')
-    .select(['id', 'status'])
+    .select(['id', 'status', 'password_hash', 'email'])
     .where('phone_e164', '=', phoneE164)
     .executeTakeFirst();
 }
@@ -82,7 +82,7 @@ export async function findUserIdByPhone(db: Executor, phoneE164: string) {
 export async function findUserByEmail(db: Executor, email: string) {
   return db
     .selectFrom('users')
-    .select(['id', 'status', 'password_hash'])
+    .select(['id', 'status', 'password_hash', 'email'])
     .where('email', '=', email)
     .executeTakeFirst();
 }

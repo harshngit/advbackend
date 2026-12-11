@@ -1,29 +1,34 @@
-import { env } from '../../config/env.js';
 import { db } from '../../db/kysely.js';
 import { randomToken, sha256Hex } from '../../lib/crypto.js';
-import { email as emailSender } from '../../lib/email.js';
 import { AppError } from '../../lib/errors.js';
-import { logger } from '../../lib/logger.js';
 import {
   hashPassword,
   isBreachedPassword,
   verifyAgainstDummy,
   verifyPassword,
 } from '../../lib/password.js';
-import { consume, enforce } from '../../lib/rateLimit.js';
+import { normaliseIndianMobile } from '../../lib/phone.js';
+import { enforce } from '../../lib/rateLimit.js';
 import * as repo from './auth.repo.js';
 import type { DeviceInfo } from './auth.repo.js';
 import { isUniqueViolation } from './auth.errors.js';
 import * as sessions from './session.service.js';
 import type { AuthResult, RequestMeta } from './session.service.js';
 
-const EMAIL_VERIFY_TTL_MS = 24 * 60 * 60 * 1000;
-const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
+/** How long the app has, after "yes, account found", to submit the new password. */
+const PASSWORD_RESET_TTL_MS = 10 * 60 * 1000;
 
 const invalidCredentials = () =>
-  new AppError(401, 'INVALID_CREDENTIALS', 'Email or password is incorrect.');
-const invalidLink = () =>
-  AppError.businessRule('TOKEN_INVALID', 'This link is invalid or has expired.');
+  new AppError(401, 'INVALID_CREDENTIALS', 'Email/phone or password is incorrect.');
+const accountNotFound = () =>
+  new AppError(404, 'ACCOUNT_NOT_FOUND', 'No account found with this email or phone number.');
+const invalidResetToken = () =>
+  AppError.businessRule(
+    'TOKEN_INVALID',
+    'This reset request is invalid or has expired. Start again.',
+  );
+const phoneInUse = () =>
+  AppError.conflict('PHONE_IN_USE', 'This phone number is already linked to another account.');
 
 /** 409 ACCOUNT_EXISTS with the sign-in methods on the account, so the app can offer them. */
 export async function accountExists(userId: string): Promise<AppError> {
@@ -44,41 +49,34 @@ async function assertPasswordAllowed(password: string): Promise<void> {
   }
 }
 
-async function sendVerificationEmail(userId: string, address: string): Promise<void> {
-  const token = randomToken();
-  await db.transaction().execute(async (trx) => {
-    await repo.expireOpenAuthTokens(trx, userId, 'email_verify');
-    await repo.insertAuthToken(trx, {
-      userId,
-      purpose: 'email_verify',
-      tokenHash: sha256Hex(token),
-      email: address,
-      expiresAt: new Date(Date.now() + EMAIL_VERIFY_TTL_MS),
-    });
-  });
-  const link = `${env.PUBLIC_BASE_URL}/auth/verify-email?token=${token}`;
-  await emailSender.send({
-    to: address,
-    subject: 'Verify your email for Advo360',
-    text: `Tap the link below to verify your email address:\n\n${link}\n\nThe link is valid for 24 hours. If you didn't sign up for Advo360, ignore this email.`,
-    tag: 'email-verify',
-  });
+/**
+ * The login / forgot-password identifier: anything with an `@` is an email, otherwise a phone
+ * number (10 digits; +91 / 0 prefixes are tolerated). Returns undefined if it matches no account.
+ */
+async function findUserByIdentifier(identifier: string) {
+  const value = identifier.trim();
+  if (value.includes('@')) return repo.findUserByEmail(db, value.toLowerCase());
+  const phone = normaliseIndianMobile(value);
+  return phone ? repo.findUserByPhone(db, phone) : undefined;
 }
 
-export interface EmailSignupInput {
+export interface SignupInput {
   fullName: string;
   email: string;
+  /** E.164, from the 10-digit `phone` field. */
+  phone: string;
   password: string;
   role: 'client' | 'advocate';
   device: DeviceInfo;
 }
 
-/** POST /v1/auth/email/signup → AuthResult with next = enrolment / permissions. */
-export async function signup(input: EmailSignupInput, meta: RequestMeta): Promise<AuthResult> {
+/** POST /v1/auth/signup: email + phone + password. No email / phone verification for now. */
+export async function signup(input: SignupInput, meta: RequestMeta): Promise<AuthResult> {
   await enforce(`signup:email:${input.email}`, 5, 3600);
 
   const existing = await repo.findUserByEmail(db, input.email);
   if (existing) throw await accountExists(existing.id);
+  if (await repo.findUserByPhone(db, input.phone)) throw phoneInUse();
 
   await assertPasswordAllowed(input.password);
   const passwordHash = await hashPassword(input.password);
@@ -90,6 +88,7 @@ export async function signup(input: EmailSignupInput, meta: RequestMeta): Promis
         role: input.role,
         fullName: input.fullName,
         email: input.email,
+        phoneE164: input.phone,
         passwordHash,
       });
       await repo.upsertIdentity(trx, {
@@ -98,22 +97,25 @@ export async function signup(input: EmailSignupInput, meta: RequestMeta): Promis
         providerUid: input.email,
         email: input.email,
       });
+      await repo.upsertIdentity(trx, {
+        userId,
+        provider: 'phone',
+        providerUid: input.phone,
+        email: null,
+      });
       await repo.createAccountScaffolding(trx, userId, input.role);
       const session = await sessions.createSession(trx, userId, input.device, meta);
       return { userId, session };
     });
   } catch (err) {
+    // Lost a race with a concurrent sign-up for the same email or phone.
     if (isUniqueViolation(err, 'users_email_key')) {
       const winner = await repo.findUserByEmail(db, input.email);
       if (winner) throw await accountExists(winner.id);
     }
+    if (isUniqueViolation(err, 'users_phone_e164_key')) throw phoneInUse();
     throw err;
   }
-
-  // The account exists either way; a failed email can be re-sent later.
-  await sendVerificationEmail(created.userId, input.email).catch((err) =>
-    logger.error({ err, userId: created.userId }, 'verification email failed'),
-  );
 
   return sessions.buildAuthResult(created.userId, created.session, {
     isNewUser: true,
@@ -121,14 +123,14 @@ export async function signup(input: EmailSignupInput, meta: RequestMeta): Promis
   });
 }
 
-/** POST /v1/auth/email/login. Unknown email and wrong password return the same error. */
+/** POST /v1/auth/login with email or phone. Unknown account and wrong password: same error. */
 export async function login(
-  input: { email: string; password: string; device: DeviceInfo },
+  input: { identifier: string; password: string; device: DeviceInfo },
   meta: RequestMeta,
 ): Promise<AuthResult> {
-  await enforce(`login:email:${input.email}`, 10, 15 * 60);
+  await enforce(`login:${input.identifier.trim().toLowerCase()}`, 10, 15 * 60);
 
-  const user = await repo.findUserByEmail(db, input.email);
+  const user = await findUserByIdentifier(input.identifier);
   if (!user?.password_hash) {
     await verifyAgainstDummy(input.password);
     throw invalidCredentials();
@@ -145,64 +147,48 @@ export async function login(
   return sessions.buildAuthResult(subject.id, session, { isNewUser: false, signupFlow: false });
 }
 
-/** POST /v1/auth/email/verify */
-export async function verifyEmail(token: string): Promise<void> {
-  const row = await repo.consumeAuthToken(db, sha256Hex(token), 'email_verify');
-  if (!row) throw invalidLink();
-  // The address may have changed since the link was sent; then this link no longer applies.
-  if (!(await repo.setEmailVerified(db, row.user_id, row.email))) throw invalidLink();
-}
+/**
+ * POST /v1/auth/password/forgot. If the email / phone matches an active account, answers "yes"
+ * with a short-lived reset token the app passes to /password/reset; otherwise 404 (rejected).
+ *
+ * NOTE: there is deliberately no email / SMS check yet (product decision), so knowing an
+ * account's email or phone is enough to reset its password. Add OTP or an emailed link here
+ * before real users rely on this.
+ */
+export async function forgotPassword(
+  identifier: string,
+): Promise<{ accountFound: true; resetToken: string; expiresAt: string }> {
+  await enforce(`forgot:${identifier.trim().toLowerCase()}`, 5, 3600);
 
-/** POST /v1/auth/password/forgot. Always succeeds, so it can't be used to probe for accounts. */
-export async function forgotPassword(address: string): Promise<void> {
-  const limit = await consume(`forgot:email:${address}`, 3, 3600);
-  if (!limit.allowed) return;
-
-  const user = await repo.findUserByEmail(db, address);
-  if (!user || user.status !== 'active') return;
+  const user = await findUserByIdentifier(identifier);
+  if (!user || user.status !== 'active') throw accountNotFound();
 
   const token = randomToken();
+  const expiresAt = new Date(Date.now() + PASSWORD_RESET_TTL_MS);
   await db.transaction().execute(async (trx) => {
     await repo.expireOpenAuthTokens(trx, user.id, 'password_reset');
     await repo.insertAuthToken(trx, {
       userId: user.id,
       purpose: 'password_reset',
       tokenHash: sha256Hex(token),
-      email: address,
-      expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
+      email: user.email ?? '',
+      expiresAt,
     });
   });
-
-  const link = `${env.PUBLIC_BASE_URL}/auth/reset-password?token=${token}`;
-  await emailSender
-    .send({
-      to: address,
-      subject: 'Reset your Advo360 password',
-      text: `Tap the link below to choose a new password:\n\n${link}\n\nThe link is valid for 30 minutes. If you didn't ask for this, ignore this email; your password won't change.`,
-      tag: 'password-reset',
-    })
-    .catch((err) => logger.error({ err, userId: user.id }, 'password reset email failed'));
+  return { accountFound: true, resetToken: token, expiresAt: expiresAt.toISOString() };
 }
 
-/** POST /v1/auth/password/reset. Signs out every device. */
-export async function resetPassword(token: string, newPassword: string): Promise<void> {
-  // Check the password first so a rejected password doesn't burn the link.
+/** POST /v1/auth/password/reset. Sets the new password and signs out every device. */
+export async function resetPassword(resetToken: string, newPassword: string): Promise<void> {
+  // Check the password first so a rejected password doesn't burn the token.
   await assertPasswordAllowed(newPassword);
   const passwordHash = await hashPassword(newPassword);
 
-  const row = await repo.consumeAuthToken(db, sha256Hex(token), 'password_reset');
-  if (!row) throw invalidLink();
+  const row = await repo.consumeAuthToken(db, sha256Hex(resetToken), 'password_reset');
+  if (!row) throw invalidResetToken();
 
   const revoked = await db.transaction().execute(async (trx) => {
     await repo.setPasswordHash(trx, row.user_id, passwordHash);
-    await repo.upsertIdentity(trx, {
-      userId: row.user_id,
-      provider: 'email',
-      providerUid: row.email,
-      email: row.email,
-    });
-    // Following the emailed link proves the address.
-    await repo.setEmailVerified(trx, row.user_id, row.email);
     return sessions.revokeAllSessions(trx, row.user_id, 'password_reset');
   });
   await sessions.afterRevokeAll(row.user_id, revoked);

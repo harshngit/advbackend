@@ -2,14 +2,9 @@ import type { Request, Response } from 'express';
 import { sendList, sendNoContent, sendResource } from '../../lib/http.js';
 import { getJwks } from '../../lib/jwt.js';
 import { requireAuth } from '../../middleware/auth.js';
-import type {
-  EmailLoginBody,
-  EmailSignupBody,
-  GoogleBody,
-  UpdateDeviceBody,
-} from './auth.schemas.js';
+import type { GoogleBody, LoginBody, SignupBody, UpdateDeviceBody } from './auth.schemas.js';
 // import type { AppleBody } from './auth.schemas.js';
-import * as emailAuth from './email-auth.service.js';
+import * as passwordAuth from './password-auth.service.js';
 import * as sessions from './session.service.js';
 import type { AuthResult, RequestMeta } from './session.service.js';
 import * as social from './social-auth.service.js';
@@ -31,29 +26,23 @@ export async function google(req: Body<GoogleBody>, res: Response) {
 //   sendAuthResult(res, await social.appleSignIn(req.body, meta(req)));
 // }
 
-export async function emailSignup(req: Body<EmailSignupBody>, res: Response) {
-  sendAuthResult(res, await emailAuth.signup(req.body, meta(req)));
+export async function signup(req: Body<SignupBody>, res: Response) {
+  sendAuthResult(res, await passwordAuth.signup(req.body, meta(req)));
 }
 
-export async function emailLogin(req: Body<EmailLoginBody>, res: Response) {
-  sendAuthResult(res, await emailAuth.login(req.body, meta(req)));
+export async function login(req: Body<LoginBody>, res: Response) {
+  sendAuthResult(res, await passwordAuth.login(req.body, meta(req)));
 }
 
-export async function verifyEmail(req: Body<{ token: string }>, res: Response) {
-  await emailAuth.verifyEmail(req.body.token);
-  sendNoContent(res);
-}
-
-export async function forgotPassword(req: Body<{ email: string }>, res: Response) {
-  await emailAuth.forgotPassword(req.body.email);
-  sendNoContent(res);
+export async function forgotPassword(req: Body<{ identifier: string }>, res: Response) {
+  sendResource(res, await passwordAuth.forgotPassword(req.body.identifier));
 }
 
 export async function resetPassword(
-  req: Body<{ token: string; newPassword: string }>,
+  req: Body<{ resetToken: string; newPassword: string }>,
   res: Response,
 ) {
-  await emailAuth.resetPassword(req.body.token, req.body.newPassword);
+  await passwordAuth.resetPassword(req.body.resetToken, req.body.newPassword);
   sendNoContent(res);
 }
 

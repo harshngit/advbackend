@@ -162,45 +162,102 @@ registry.registerPath({
 });
 registry.registerPath({
   method: 'post',
-  path: '/v1/auth/email/signup',
+  path: '/v1/auth/signup',
   tags: ['Auth'],
-  summary: 'Create an account with email and password (sends a verification email)',
-  request: body(s.emailSignupBody),
+  summary: 'Create an account with name, email, 10-digit phone and password',
+  description:
+    'Email and phone must both be unused. `phone` is exactly 10 digits starting 6-9 ' +
+    '(e.g. 9876543210); it is returned as +919876543210. No email / phone verification yet.',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: s.signupBody,
+          example: {
+            fullName: 'Test User',
+            email: 'testuser1@example.com',
+            phone: '9876543210',
+            password: 'MyStrongPass@2026',
+            role: 'client',
+            device: { deviceId: 'swagger-device-001', platform: 'android' },
+          },
+        },
+      },
+    },
+  },
   responses: {
     201: json(AuthResult, 'Account created'),
-    ...errors(400, 409, 422, 429),
+    409: json(ErrorBody, 'ACCOUNT_EXISTS (email taken) or PHONE_IN_USE (phone taken)'),
+    ...errors(400, 422, 429),
   },
 });
 registry.registerPath({
   method: 'post',
-  path: '/v1/auth/email/login',
+  path: '/v1/auth/login',
   tags: ['Auth'],
-  summary: 'Log in with email and password',
-  request: body(s.emailLoginBody),
+  summary: 'Log in with email OR 10-digit phone number, and password',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: s.loginBody,
+          example: {
+            identifier: '9876543210',
+            password: 'MyStrongPass@2026',
+            device: { deviceId: 'swagger-device-001', platform: 'android' },
+          },
+        },
+      },
+    },
+  },
   responses: { 200: json(AuthResult, 'Logged in'), ...errors(400, 401, 403, 429) },
-});
-registry.registerPath({
-  method: 'post',
-  path: '/v1/auth/email/verify',
-  tags: ['Auth'],
-  summary: 'Verify the email address with the token from the verification email',
-  request: body(s.tokenBody),
-  responses: { 204: { description: 'Email verified' }, ...errors(400, 422, 429) },
 });
 registry.registerPath({
   method: 'post',
   path: '/v1/auth/password/forgot',
   tags: ['Auth'],
-  summary: 'Email a password reset link (always 204, so it cannot reveal accounts)',
-  request: body(s.forgotPasswordBody),
-  responses: { 204: { description: 'Reset email sent if the account exists' }, ...errors(400, 429) },
+  summary: 'Step 1 of reset: does an account exist for this email / phone?',
+  description:
+    'Yes → 200 with a `resetToken` (valid 10 minutes); the app then shows the new-password ' +
+    'screen. No → 404 ACCOUNT_NOT_FOUND. No email or SMS is sent.',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: s.forgotPasswordBody,
+          example: { identifier: 'testuser1@example.com' },
+        },
+      },
+    },
+  },
+  responses: {
+    200: json(
+      z.object({
+        accountFound: z.literal(true),
+        resetToken: z.string(),
+        expiresAt: z.string().datetime(),
+      }),
+      'Account found',
+    ),
+    404: json(ErrorBody, 'ACCOUNT_NOT_FOUND'),
+    ...errors(400, 429),
+  },
 });
 registry.registerPath({
   method: 'post',
   path: '/v1/auth/password/reset',
   tags: ['Auth'],
-  summary: 'Set a new password with the token from the reset email (signs out every device)',
-  request: body(s.resetPasswordBody),
+  summary: 'Step 2 of reset: set the new password (signs out every device; then log in)',
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: s.resetPasswordBody,
+          example: { resetToken: 'PASTE_RESET_TOKEN_HERE', newPassword: 'MyNewPass@2026' },
+        },
+      },
+    },
+  },
   responses: { 204: { description: 'Password changed' }, ...errors(400, 422, 429) },
 });
 registry.registerPath({
@@ -274,8 +331,11 @@ export function buildOpenApiDocument() {
     info: {
       title: 'AdvocateSOS API',
       version: '0.1.0',
-      description: 'Sign in with `/v1/auth/email/login` (or `/v1/auth/google`), copy `accessToken`, then click **Authorize** and paste it.',
+      description: 'Sign in with `/v1/auth/login` (or `/v1/auth/google`), copy `accessToken`, then click **Authorize** and paste it.',
     },
-    servers: [{ url: '/' }],
+    servers: [
+      { url: 'https://api.advsos360.com', description: 'Production server' },
+      { url: 'http://localhost:4000', description: 'Local development' },
+    ],
   });
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../../lib/password.js';
+import { tenDigitMobile } from '../../lib/phone.js';
 
 export const role = z.enum(['client', 'advocate']);
 
@@ -34,23 +35,30 @@ export const googleBody = z.object({
 //   device,
 // });
 
-export const emailSignupBody = z.object({
+export const signupBody = z.object({
   fullName: z.string().trim().min(2).max(100),
   email: emailAddress,
+  phone: tenDigitMobile,
   password,
   role,
   device,
 });
 
-export const emailLoginBody = z.object({
-  email: emailAddress,
+/** Log in with either the email or the 10-digit phone number of the account. */
+const identifier = z
+  .string()
+  .trim()
+  .min(3, 'Enter your email or phone number.')
+  .max(254);
+
+export const loginBody = z.object({
+  identifier,
   password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
   device,
 });
 
-export const tokenBody = z.object({ token: opaqueToken });
-export const forgotPasswordBody = z.object({ email: emailAddress });
-export const resetPasswordBody = z.object({ token: opaqueToken, newPassword: password });
+export const forgotPasswordBody = z.object({ identifier });
+export const resetPasswordBody = z.object({ resetToken: opaqueToken, newPassword: password });
 
 export const refreshBody = z.object({ refreshToken: z.string().min(1).max(512) });
 
@@ -72,6 +80,6 @@ export const updateDeviceBody = z
 
 export type GoogleBody = z.infer<typeof googleBody>;
 // export type AppleBody = z.infer<typeof appleBody>;
-export type EmailSignupBody = z.infer<typeof emailSignupBody>;
-export type EmailLoginBody = z.infer<typeof emailLoginBody>;
+export type SignupBody = z.infer<typeof signupBody>;
+export type LoginBody = z.infer<typeof loginBody>;
 export type UpdateDeviceBody = z.infer<typeof updateDeviceBody>;

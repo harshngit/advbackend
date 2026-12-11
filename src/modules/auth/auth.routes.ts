@@ -28,24 +28,8 @@ authRouter.post('/google', authIpLimit, validate({ body: s.googleBody }), asyncH
 // (social-auth.service.ts) and `verifyApple` (lib/social.ts).
 // authRouter.post('/apple', authIpLimit, validate({ body: s.appleBody }), asyncHandler(c.apple));
 
-authRouter.post(
-  '/email/signup',
-  authIpLimit,
-  validate({ body: s.emailSignupBody }),
-  asyncHandler(c.emailSignup),
-);
-authRouter.post(
-  '/email/login',
-  authIpLimit,
-  validate({ body: s.emailLoginBody }),
-  asyncHandler(c.emailLogin),
-);
-authRouter.post(
-  '/email/verify',
-  authIpLimit,
-  validate({ body: s.tokenBody }),
-  asyncHandler(c.verifyEmail),
-);
+authRouter.post('/signup', authIpLimit, validate({ body: s.signupBody }), asyncHandler(c.signup));
+authRouter.post('/login', authIpLimit, validate({ body: s.loginBody }), asyncHandler(c.login));
 authRouter.post(
   '/password/forgot',
   authIpLimit,
