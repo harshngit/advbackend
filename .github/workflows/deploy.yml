@@ -1,0 +1,35 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_KEY }}
+          script_stop: true
+          script: |
+            set -e
+            cd /var/www/advbackend
+            git fetch --prune origin main
+            git reset --hard origin/main
+            npm ci --no-audit --no-fund --loglevel=error
+            npm run build
+            npm run migrate:prod
+            pm2 reload advbackend --update-env
+            pm2 save
+            sleep 3
+            curl -fsS http://127.0.0.1:4000/health
