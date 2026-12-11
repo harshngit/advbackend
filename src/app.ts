@@ -1,7 +1,9 @@
 import cors, { type CorsOptions } from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
+import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env.js';
+import { buildOpenApiDocument } from './docs/openapi.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { jwksRouter } from './modules/auth/auth.routes.js';
@@ -36,6 +38,17 @@ export function createApp(): Express {
   app.use(helmet());
   app.use(cors(corsOptions));
   app.use(express.json({ limit: '1mb' }));
+
+  const openApiDocument = buildOpenApiDocument();
+  app.get('/docs/openapi.json', (_req, res) => res.json(openApiDocument));
+  app.use(
+    '/docs',
+    swaggerUi.serve,
+    swaggerUi.setup(openApiDocument, {
+      customSiteTitle: 'AdvocateSOS API Docs',
+      swaggerOptions: { persistAuthorization: true },
+    }),
+  );
 
   app.use('/health', healthRouter);
   app.use('/.well-known/jwks.json', jwksRouter);

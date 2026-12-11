@@ -1,0 +1,265 @@
+import {
+  extendZodWithOpenApi,
+  OpenAPIRegistry,
+  OpenApiGeneratorV3,
+  type RouteConfig,
+} from '@asteasolutions/zod-to-openapi';
+import { z } from 'zod';
+import { ADV_STATUSES } from '../lib/jwt.js';
+import * as s from '../modules/auth/auth.schemas.js';
+
+extendZodWithOpenApi(z);
+
+/**
+ * OpenAPI spec served at /docs. Request schemas are the same Zod schemas the routes validate with,
+ * so they cannot drift; response schemas mirror the service return types and must be kept in step.
+ * When a module adds routes, register them here.
+ */
+const registry = new OpenAPIRegistry();
+
+const bearerAuth = registry.registerComponent('securitySchemes', 'bearerAuth', {
+  type: 'http',
+  scheme: 'bearer',
+  bearerFormat: 'JWT',
+});
+const secured = [{ [bearerAuth.name]: [] }];
+
+// ---------------------------------------------------------------------------
+// Shared response schemas
+// ---------------------------------------------------------------------------
+const ErrorBody = registry.register(
+  'Error',
+  z.object({
+    error: z.object({
+      code: z.string().openapi({ example: 'VALIDATION_FAILED' }),
+      message: z.string(),
+      details: z.record(z.unknown()).optional(),
+      requestId: z.string(),
+    }),
+  }),
+);
+
+const AuthUser = registry.register(
+  'AuthUser',
+  z.object({
+    id: z.string().uuid(),
+    role: s.role,
+    fullName: z.string().nullable(),
+    email: z.string().nullable(),
+    emailVerified: z.boolean(),
+    phone: z.string().nullable(),
+    phoneVerified: z.boolean(),
+    advocateStatus: z.enum(ADV_STATUSES).nullable(),
+    premium: z.boolean(),
+  }),
+);
+
+const AuthResult = registry.register(
+  'AuthResult',
+  z.object({
+    accessToken: z.string(),
+    refreshToken: z.string(),
+    expiresIn: z.number().int().openapi({ description: 'Access token lifetime in seconds.' }),
+    isNewUser: z.boolean(),
+    next: z.enum(['verify_phone', 'enrolment', 'permissions', 'home']),
+    user: AuthUser,
+  }),
+);
+
+const TokenPair = registry.register(
+  'TokenPair',
+  z.object({ accessToken: z.string(), refreshToken: z.string(), expiresIn: z.number().int() }),
+);
+
+const OtpSent = registry.register(
+  'OtpSent',
+  z.object({
+    otpRequestId: z.string().uuid(),
+    expiresAt: z.string().datetime(),
+    resendAfterSec: z.number().int(),
+    codeLength: z.number().int(),
+  }),
+);
+
+const Session = registry.register(
+  'Session',
+  z.object({
+    id: z.string().uuid(),
+    deviceId: z.string(),
+    platform: z.enum(['android', 'ios']),
+    model: z.string().nullable(),
+    appVersion: z.string().nullable(),
+    lastSeenAt: z.string().datetime(),
+    createdAt: z.string().datetime(),
+    current: z.boolean(),
+  }),
+);
+
+const Device = registry.register(
+  'Device',
+  z.object({
+    sessionId: z.string().uuid(),
+    deviceId: z.string(),
+    platform: z.enum(['android', 'ios']),
+    model: z.string().nullable(),
+    appVersion: z.string().nullable(),
+    hasPushToken: z.boolean(),
+    criticalAlertsGranted: z.boolean(),
+    locationPermission: z.enum(['denied', 'while_in_use', 'always']).nullable(),
+    lastSeenAt: z.string().datetime(),
+  }),
+);
+
+const HealthBody = z.object({
+  status: z.enum(['ok', 'degraded']),
+  uptimeSec: z.number(),
+  timestamp: z.string().datetime(),
+  checks: z.record(z.object({ status: z.string(), latencyMs: z.number().optional() })),
+});
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({
+  description,
+  content: { 'application/json': { schema } },
+});
+const errors = (...codes: number[]): RouteConfig['responses'] => {
+  const text: Record<number, string> = {
+    400: 'Validation failed',
+    401: 'Missing or invalid access token',
+    404: 'Not found',
+    409: 'Conflict',
+    422: 'Business rule violated',
+    429: 'Rate limited (see Retry-After)',
+  };
+  return Object.fromEntries(codes.map((c) => [c, json(ErrorBody, text[c] ?? 'Error')]));
+};
+const body = <T extends z.ZodTypeAny>(schema: T) => ({
+  body: { content: { 'application/json': { schema } } },
+});
+
+// ---------------------------------------------------------------------------
+// Routes
+// ---------------------------------------------------------------------------
+registry.registerPath({
+  method: 'get',
+  path: '/health',
+  tags: ['Health'],
+  summary: 'Readiness: checks database and Redis',
+  responses: { 200: json(HealthBody, 'Healthy'), 503: json(HealthBody, 'A dependency is down') },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/health/live',
+  tags: ['Health'],
+  summary: 'Liveness: the process is up',
+  responses: { 200: { description: 'Alive' } },
+});
+
+registry.registerPath({
+  method: 'post',
+  path: '/v1/auth/google',
+  tags: ['Auth'],
+  summary: 'Sign in or sign up with a Google ID token',
+  request: body(s.googleBody),
+  responses: {
+    200: json(AuthResult, 'Signed in'),
+    201: json(AuthResult, 'Account created'),
+    ...errors(400, 401, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/auth/otp/send',
+  tags: ['Auth'],
+  summary: 'Send an OTP to verify or change the phone number of the signed-in account',
+  security: secured,
+  request: body(s.otpSendBody),
+  responses: { 200: json(OtpSent, 'OTP sent'), ...errors(400, 401, 409, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/auth/otp/verify',
+  tags: ['Auth'],
+  summary: 'Verify the OTP',
+  security: secured,
+  request: body(s.otpVerifyBody),
+  responses: { 200: json(AuthResult, 'Phone verified'), ...errors(400, 401, 422, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/auth/refresh',
+  tags: ['Auth'],
+  summary: 'Exchange a refresh token for a new token pair (rotates the refresh token)',
+  request: body(s.refreshBody),
+  responses: { 200: json(TokenPair, 'New tokens'), ...errors(400, 401, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/auth/logout',
+  tags: ['Auth'],
+  summary: 'Revoke the session that owns this refresh token',
+  request: body(s.refreshBody),
+  responses: { 204: { description: 'Logged out' }, ...errors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/auth/sessions',
+  tags: ['Sessions'],
+  summary: "List the signed-in user's active sessions",
+  security: secured,
+  responses: {
+    200: json(
+      z.object({ items: z.array(Session), nextCursor: z.string().nullable() }),
+      'Sessions',
+    ),
+    ...errors(401),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/auth/sessions/{id}',
+  tags: ['Sessions'],
+  summary: 'Revoke one session',
+  security: secured,
+  request: { params: s.sessionParams },
+  responses: { 204: { description: 'Revoked' }, ...errors(400, 401, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/me',
+  tags: ['Account'],
+  summary: 'Request deletion of the signed-in account',
+  security: secured,
+  request: body(s.deleteMeBody),
+  responses: { 202: { description: 'Deletion requested' }, ...errors(400, 401) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/me/devices/{deviceId}',
+  tags: ['Account'],
+  summary: "Update this device's push token and permissions",
+  security: secured,
+  request: { params: s.deviceParams, ...body(s.updateDeviceBody) },
+  responses: { 200: json(Device, 'Updated device'), ...errors(400, 401, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/.well-known/jwks.json',
+  tags: ['Public'],
+  summary: 'Public keys for verifying access tokens',
+  responses: { 200: { description: 'JWK set' } },
+});
+
+export function buildOpenApiDocument() {
+  return new OpenApiGeneratorV3(registry.definitions).generateDocument({
+    openapi: '3.0.3',
+    info: {
+      title: 'AdvocateSOS API',
+      version: '0.1.0',
+      description: 'Authenticate with **Authorize** using an access token from `/v1/auth/google`.',
+    },
+    servers: [{ url: '/' }],
+  });
+}
