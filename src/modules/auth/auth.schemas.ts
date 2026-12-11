@@ -18,7 +18,6 @@ const password = z
   .string()
   .min(PASSWORD_MIN_LENGTH, `Use at least ${PASSWORD_MIN_LENGTH} characters.`)
   .max(PASSWORD_MAX_LENGTH);
-const opaqueToken = z.string().trim().min(16).max(512);
 
 export const googleBody = z.object({
   idToken: z.string().min(20).max(8192),
@@ -58,7 +57,14 @@ export const loginBody = z.object({
 });
 
 export const forgotPasswordBody = z.object({ identifier });
-export const resetPasswordBody = z.object({ resetToken: opaqueToken, newPassword: password });
+export const resetPasswordBody = z.object({
+  resetToken: z
+    .string()
+    .trim()
+    .min(16, 'Paste the full resetToken from /v1/auth/password/forgot.')
+    .max(512),
+  newPassword: password,
+});
 
 export const refreshBody = z.object({ refreshToken: z.string().min(1).max(512) });
 

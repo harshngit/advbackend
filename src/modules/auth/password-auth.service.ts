@@ -25,7 +25,8 @@ const accountNotFound = () =>
 const invalidResetToken = () =>
   AppError.businessRule(
     'TOKEN_INVALID',
-    'This reset request is invalid or has expired. Start again.',
+    'Reset token is wrong, already used or expired (tokens last 10 minutes and only the newest ' +
+      'one works). Call /v1/auth/password/forgot again and paste the new resetToken.',
   );
 const phoneInUse = () =>
   AppError.conflict('PHONE_IN_USE', 'This phone number is already linked to another account.');
@@ -158,7 +159,7 @@ export async function login(
 export async function forgotPassword(
   identifier: string,
 ): Promise<{ accountFound: true; resetToken: string; expiresAt: string }> {
-  await enforce(`forgot:${identifier.trim().toLowerCase()}`, 5, 3600);
+  await enforce(`forgot:${identifier.trim().toLowerCase()}`, 10, 3600);
 
   const user = await findUserByIdentifier(identifier);
   if (!user || user.status !== 'active') throw accountNotFound();

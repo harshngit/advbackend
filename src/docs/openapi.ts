@@ -248,12 +248,15 @@ registry.registerPath({
   path: '/v1/auth/password/reset',
   tags: ['Auth'],
   summary: 'Step 2 of reset: set the new password (signs out every device; then log in)',
+  description:
+    'Replace the example `resetToken` with the one returned by /v1/auth/password/forgot ' +
+    '(valid 10 minutes, single use; only the newest one works). Password: at least 8 characters.',
   request: {
     body: {
       content: {
         'application/json': {
           schema: s.resetPasswordBody,
-          example: { resetToken: 'PASTE_RESET_TOKEN_HERE', newPassword: 'MyNewPass@2026' },
+          example: { resetToken: 'REPLACE_WITH_resetToken_FROM_STEP_1', newPassword: 'MyNewPass@2026' },
         },
       },
     },
