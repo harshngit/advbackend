@@ -21,29 +21,43 @@ const refreshLimit = rateLimit({
 /** Mounted at /v1/auth. */
 export const authRouter = Router();
 
-// Phone numbers are not a sign-in method: OTP is only used to verify / change the phone number of
-// an account that is already signed in (with Google).
-authRouter.post(
-  '/otp/send',
-  authIpLimit,
-  authenticate(),
-  validate({ body: s.otpSendBody }),
-  asyncHandler(c.sendOtp),
-);
-authRouter.post(
-  '/otp/verify',
-  authIpLimit,
-  authenticate(),
-  validate({ body: s.otpVerifyBody }),
-  asyncHandler(c.verifyOtp),
-);
-
 authRouter.post('/google', authIpLimit, validate({ body: s.googleBody }), asyncHandler(c.google));
 
 // Apple sign-in is disabled for now. To re-enable, uncomment this route together with
 // `appleBody` (auth.schemas.ts), `apple` (auth.controller.ts), `appleSignIn`
 // (social-auth.service.ts) and `verifyApple` (lib/social.ts).
 // authRouter.post('/apple', authIpLimit, validate({ body: s.appleBody }), asyncHandler(c.apple));
+
+authRouter.post(
+  '/email/signup',
+  authIpLimit,
+  validate({ body: s.emailSignupBody }),
+  asyncHandler(c.emailSignup),
+);
+authRouter.post(
+  '/email/login',
+  authIpLimit,
+  validate({ body: s.emailLoginBody }),
+  asyncHandler(c.emailLogin),
+);
+authRouter.post(
+  '/email/verify',
+  authIpLimit,
+  validate({ body: s.tokenBody }),
+  asyncHandler(c.verifyEmail),
+);
+authRouter.post(
+  '/password/forgot',
+  authIpLimit,
+  validate({ body: s.forgotPasswordBody }),
+  asyncHandler(c.forgotPassword),
+);
+authRouter.post(
+  '/password/reset',
+  authIpLimit,
+  validate({ body: s.resetPasswordBody }),
+  asyncHandler(c.resetPassword),
+);
 
 authRouter.post(
   '/refresh',

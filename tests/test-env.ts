@@ -18,6 +18,7 @@ export const testEnv: Record<string, string> = {
   DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
   HMAC_KEY: 'test-hmac-key-0000000000000000000000000000',
   SMS_PRIMARY_PROVIDER: 'log',
+  PASSWORD_BREACH_CHECK: 'off',
   EMAIL_PROVIDER: 'log',
   GOOGLE_OAUTH_CLIENT_IDS: 'test-google-client.apps.googleusercontent.com',
   APPLE_SIGNIN_CLIENT_IDS: 'in.advo360.app',

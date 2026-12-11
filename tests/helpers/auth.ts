@@ -3,16 +3,7 @@ import type { Express } from 'express';
 import request from 'supertest';
 import { vi } from 'vitest';
 import { db } from '../../src/db/kysely.js';
-import { sms } from '../../src/lib/sms.js';
 import { socialAuth } from '../../src/lib/social.js';
-
-let phoneCounter = 0;
-
-/** A fresh valid Indian mobile number per call. */
-export function nextPhone(): string {
-  phoneCounter += 1;
-  return `+9198${String(10_000_000 + phoneCounter).slice(-8)}`;
-}
 
 export function testDevice(overrides: Record<string, unknown> = {}) {
   return {
@@ -21,19 +12,6 @@ export function testDevice(overrides: Record<string, unknown> = {}) {
     model: 'Pixel 8',
     appVersion: '1.0.0',
     ...overrides,
-  };
-}
-
-/** Captures OTP codes instead of sending SMS. Returns a getter for the latest code per phone. */
-export function captureOtps() {
-  const codes = new Map<string, string>();
-  vi.spyOn(sms, 'sendOtp').mockImplementation(async (phone, code) => {
-    codes.set(phone, code);
-  });
-  return (phone: string) => {
-    const code = codes.get(phone);
-    if (!code) throw new Error(`no OTP captured for ${phone}`);
-    return code;
   };
 }
 

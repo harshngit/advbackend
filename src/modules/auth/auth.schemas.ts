@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { indianMobile } from '../../lib/phone.js';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../../lib/password.js';
 
 export const role = z.enum(['client', 'advocate']);
 
@@ -12,18 +12,12 @@ export const device = z.object({
   pushToken: z.string().trim().min(1).max(4096).optional(),
 });
 
-export const otpSendBody = z.object({
-  phone: indianMobile,
-  purpose: z.enum(['verify_phone', 'change_phone']),
-});
-
-export const otpVerifyBody = z.object({
-  otpRequestId: z.string().uuid(),
-  code: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'Enter the 6-digit code.'),
-});
+const emailAddress = z.string().trim().toLowerCase().email().max(254);
+const password = z
+  .string()
+  .min(PASSWORD_MIN_LENGTH, `Use at least ${PASSWORD_MIN_LENGTH} characters.`)
+  .max(PASSWORD_MAX_LENGTH);
+const opaqueToken = z.string().trim().min(16).max(512);
 
 export const googleBody = z.object({
   idToken: z.string().min(20).max(8192),
@@ -39,6 +33,24 @@ export const googleBody = z.object({
 //   role: role.optional(),
 //   device,
 // });
+
+export const emailSignupBody = z.object({
+  fullName: z.string().trim().min(2).max(100),
+  email: emailAddress,
+  password,
+  role,
+  device,
+});
+
+export const emailLoginBody = z.object({
+  email: emailAddress,
+  password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+  device,
+});
+
+export const tokenBody = z.object({ token: opaqueToken });
+export const forgotPasswordBody = z.object({ email: emailAddress });
+export const resetPasswordBody = z.object({ token: opaqueToken, newPassword: password });
 
 export const refreshBody = z.object({ refreshToken: z.string().min(1).max(512) });
 
@@ -58,8 +70,8 @@ export const updateDeviceBody = z
   })
   .refine((v) => Object.keys(v).length > 0, 'Send at least one field.');
 
-export type OtpSendBody = z.infer<typeof otpSendBody>;
-export type OtpVerifyBody = z.infer<typeof otpVerifyBody>;
 export type GoogleBody = z.infer<typeof googleBody>;
 // export type AppleBody = z.infer<typeof appleBody>;
+export type EmailSignupBody = z.infer<typeof emailSignupBody>;
+export type EmailLoginBody = z.infer<typeof emailLoginBody>;
 export type UpdateDeviceBody = z.infer<typeof updateDeviceBody>;

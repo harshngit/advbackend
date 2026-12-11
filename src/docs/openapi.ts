@@ -61,7 +61,7 @@ const AuthResult = registry.register(
     refreshToken: z.string(),
     expiresIn: z.number().int().openapi({ description: 'Access token lifetime in seconds.' }),
     isNewUser: z.boolean(),
-    next: z.enum(['verify_phone', 'enrolment', 'permissions', 'home']),
+    next: z.enum(['enrolment', 'permissions', 'home']),
     user: AuthUser,
   }),
 );
@@ -69,16 +69,6 @@ const AuthResult = registry.register(
 const TokenPair = registry.register(
   'TokenPair',
   z.object({ accessToken: z.string(), refreshToken: z.string(), expiresIn: z.number().int() }),
-);
-
-const OtpSent = registry.register(
-  'OtpSent',
-  z.object({
-    otpRequestId: z.string().uuid(),
-    expiresAt: z.string().datetime(),
-    resendAfterSec: z.number().int(),
-    codeLength: z.number().int(),
-  }),
 );
 
 const Session = registry.register(
@@ -127,7 +117,8 @@ const json = <T extends z.ZodTypeAny>(schema: T, description: string) => ({
 const errors = (...codes: number[]): RouteConfig['responses'] => {
   const text: Record<number, string> = {
     400: 'Validation failed',
-    401: 'Missing or invalid access token',
+    401: 'Missing or invalid credentials / access token',
+    403: 'Account suspended or not allowed',
     404: 'Not found',
     409: 'Conflict',
     422: 'Business rule violated',
@@ -171,21 +162,46 @@ registry.registerPath({
 });
 registry.registerPath({
   method: 'post',
-  path: '/v1/auth/otp/send',
+  path: '/v1/auth/email/signup',
   tags: ['Auth'],
-  summary: 'Send an OTP to verify or change the phone number of the signed-in account',
-  security: secured,
-  request: body(s.otpSendBody),
-  responses: { 200: json(OtpSent, 'OTP sent'), ...errors(400, 401, 409, 429) },
+  summary: 'Create an account with email and password (sends a verification email)',
+  request: body(s.emailSignupBody),
+  responses: {
+    201: json(AuthResult, 'Account created'),
+    ...errors(400, 409, 422, 429),
+  },
 });
 registry.registerPath({
   method: 'post',
-  path: '/v1/auth/otp/verify',
+  path: '/v1/auth/email/login',
   tags: ['Auth'],
-  summary: 'Verify the OTP',
-  security: secured,
-  request: body(s.otpVerifyBody),
-  responses: { 200: json(AuthResult, 'Phone verified'), ...errors(400, 401, 422, 429) },
+  summary: 'Log in with email and password',
+  request: body(s.emailLoginBody),
+  responses: { 200: json(AuthResult, 'Logged in'), ...errors(400, 401, 403, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/auth/email/verify',
+  tags: ['Auth'],
+  summary: 'Verify the email address with the token from the verification email',
+  request: body(s.tokenBody),
+  responses: { 204: { description: 'Email verified' }, ...errors(400, 422, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/auth/password/forgot',
+  tags: ['Auth'],
+  summary: 'Email a password reset link (always 204, so it cannot reveal accounts)',
+  request: body(s.forgotPasswordBody),
+  responses: { 204: { description: 'Reset email sent if the account exists' }, ...errors(400, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/auth/password/reset',
+  tags: ['Auth'],
+  summary: 'Set a new password with the token from the reset email (signs out every device)',
+  request: body(s.resetPasswordBody),
+  responses: { 204: { description: 'Password changed' }, ...errors(400, 422, 429) },
 });
 registry.registerPath({
   method: 'post',
@@ -258,7 +274,7 @@ export function buildOpenApiDocument() {
     info: {
       title: 'AdvocateSOS API',
       version: '0.1.0',
-      description: 'Authenticate with **Authorize** using an access token from `/v1/auth/google`.',
+      description: 'Sign in with `/v1/auth/email/login` (or `/v1/auth/google`), copy `accessToken`, then click **Authorize** and paste it.',
     },
     servers: [{ url: '/' }],
   });

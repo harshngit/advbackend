@@ -28,7 +28,7 @@ interface SocialSignInOptions {
  *  - known provider id → log in;
  *  - new id whose email belongs to another account → 409 ACCOUNT_EXISTS (the user logs in with an
  *    existing method instead);
- *  - otherwise sign up (role required) → next = verify_phone.
+ *  - otherwise sign up (role required) → next = enrolment / permissions.
  */
 async function signIn(
   profile: SocialProfile,

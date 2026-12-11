@@ -11,7 +11,7 @@ import type { AuthSubject, DeviceInfo, Executor } from './auth.repo.js';
 const REFRESH_TTL_MS = 60 * 24 * 60 * 60 * 1000; // 60-day sliding expiry
 const REFRESH_TOKEN = /^rt_([0-9a-f-]{36})\.([A-Za-z0-9_-]{43})$/;
 
-export type NextStep = 'verify_phone' | 'enrolment' | 'permissions' | 'home';
+export type NextStep = 'enrolment' | 'permissions' | 'home';
 
 export interface AuthResult {
   accessToken: string;
@@ -37,11 +37,10 @@ export interface RequestMeta {
 }
 
 /**
- * Where the app should go next (spec §3): phone verification is mandatory for every account;
- * a fresh sign-up then goes to enrolment (new advocate) or the permissions screen; logins go home.
+ * Where the app should go next: a fresh sign-up goes to enrolment (new advocate) or the
+ * permissions screen; logins go home. (Phone OTP verification has been removed.)
  */
 export function nextStep(subject: AuthSubject, signupFlow: boolean): NextStep {
-  if (!subject.phoneVerifiedAt) return 'verify_phone';
   if (!signupFlow) return 'home';
   return subject.role === 'advocate' && subject.advStatus === 'not_started'
     ? 'enrolment'

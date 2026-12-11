@@ -29,7 +29,7 @@ const google = (body: Record<string, unknown> = {}) =>
     .send({ idToken: 'x'.repeat(40), device: testDevice(), ...body });
 
 describe('Google sign-in', () => {
-  it('requires a role for a new account, then creates it with next = verify_phone', async () => {
+  it('requires a role for a new account, then creates it with next = enrolment', async () => {
     vi.spyOn(socialAuth, 'verifyGoogle').mockResolvedValue(googleProfile);
 
     const noRole = await google();
@@ -40,7 +40,7 @@ describe('Google sign-in', () => {
     expect(created.status).toBe(201);
     expect(created.body).toMatchObject({
       isNewUser: true,
-      next: 'verify_phone',
+      next: 'enrolment',
       user: {
         fullName: 'Rohan Deshpande',
         email: 'rohan@gmail.com',
@@ -53,7 +53,7 @@ describe('Google sign-in', () => {
     expect(again.status).toBe(200);
     expect(again.body).toMatchObject({
       isNewUser: false,
-      next: 'verify_phone',
+      next: 'home',
       user: { id: created.body.user.id },
     });
   });
