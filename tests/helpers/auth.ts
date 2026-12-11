@@ -4,6 +4,7 @@ import request from 'supertest';
 import { vi } from 'vitest';
 import { db } from '../../src/db/kysely.js';
 import { sms } from '../../src/lib/sms.js';
+import { socialAuth } from '../../src/lib/social.js';
 
 let phoneCounter = 0;
 
@@ -36,31 +37,69 @@ export function captureOtps() {
   };
 }
 
-/** Phone sign-up end to end; returns the AuthResult body. */
-export async function signUpWithPhone(
+const GOOGLE_TEST_PREFIX = 'google-test-token:';
+let googleCounter = 0;
+
+/** A fresh Google ID token; with `mockGoogleSignIn` it verifies as a new Google account. */
+export function nextGoogleIdToken(): string {
+  googleCounter += 1;
+  return `${GOOGLE_TEST_PREFIX}user${googleCounter}-${randomUUID()}`;
+}
+
+/**
+ * Stubs Google token verification: a token from `nextGoogleIdToken` verifies as its own Google
+ * account (sub = the part after the prefix, email = <sub>@gmail.com).
+ */
+export function mockGoogleSignIn() {
+  vi.spyOn(socialAuth, 'verifyGoogle').mockImplementation(async (idToken: string) => {
+    const sub = idToken.slice(GOOGLE_TEST_PREFIX.length);
+    return {
+      provider: 'google',
+      sub,
+      email: `${sub}@gmail.com`,
+      emailVerified: true,
+      isPrivateEmail: false,
+      name: 'Test User',
+    };
+  });
+}
+
+interface TestAuthResult {
+  accessToken: string;
+  refreshToken: string;
+  user: { id: string };
+  next: string;
+  idToken: string;
+}
+
+/** Google sign-up end to end (with a stubbed Google token); returns the AuthResult body. */
+export async function signUpWithGoogle(
   app: Express,
-  otpFor: (phone: string) => string,
-  options: { role?: 'client' | 'advocate'; phone?: string; device?: Record<string, unknown> } = {},
-) {
-  const phone = options.phone ?? nextPhone();
-  const sent = await request(app).post('/v1/auth/otp/send').send({ phone, purpose: 'signup' });
-  if (sent.status !== 200) throw new Error(`otp/send ${sent.status}: ${JSON.stringify(sent.body)}`);
+  options: {
+    role?: 'client' | 'advocate';
+    idToken?: string;
+    device?: Record<string, unknown>;
+  } = {},
+): Promise<TestAuthResult> {
+  mockGoogleSignIn();
+  const idToken = options.idToken ?? nextGoogleIdToken();
   const res = await request(app)
-    .post('/v1/auth/otp/verify')
-    .send({
-      otpRequestId: sent.body.otpRequestId,
-      code: otpFor(phone),
-      role: options.role ?? 'advocate',
-      device: options.device ?? testDevice(),
-    });
-  if (res.status !== 201) throw new Error(`otp/verify ${res.status}: ${JSON.stringify(res.body)}`);
-  return { ...res.body, phone } as {
-    accessToken: string;
-    refreshToken: string;
-    user: { id: string };
-    phone: string;
-    next: string;
-  };
+    .post('/v1/auth/google')
+    .send({ idToken, role: options.role ?? 'advocate', device: options.device ?? testDevice() });
+  if (res.status !== 201) throw new Error(`google ${res.status}: ${JSON.stringify(res.body)}`);
+  return { ...res.body, idToken };
+}
+
+/** Signs an existing Google account in again (e.g. on another device). */
+export async function signInWithGoogle(
+  app: Express,
+  idToken: string,
+  device: Record<string, unknown> = testDevice(),
+): Promise<TestAuthResult> {
+  mockGoogleSignIn();
+  const res = await request(app).post('/v1/auth/google').send({ idToken, device });
+  if (res.status !== 200) throw new Error(`google ${res.status}: ${JSON.stringify(res.body)}`);
+  return { ...res.body, idToken };
 }
 
 export async function setAdvocateStatus(userId: string, status: string) {

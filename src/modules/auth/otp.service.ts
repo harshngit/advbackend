@@ -8,7 +8,7 @@ import { sms } from '../../lib/sms.js';
 import { uuidv7 } from '../../lib/uuid.js';
 import type { AuthContext } from '../../middleware/auth.js';
 import * as repo from './auth.repo.js';
-import type { DeviceInfo, OtpPurpose } from './auth.repo.js';
+import type { OtpPurpose } from './auth.repo.js';
 import { isUniqueViolation } from './auth.errors.js';
 import * as sessions from './session.service.js';
 import type { AuthResult, RequestMeta } from './session.service.js';
@@ -36,55 +36,32 @@ export interface SendOtpResult {
   codeLength: number;
 }
 
-/** Purpose-specific checks before spending an SMS. */
-async function checkCanSend(
-  input: SendOtpInput,
-  auth: AuthContext | undefined,
-): Promise<string | null> {
+/**
+ * Purpose-specific checks before spending an SMS. Phone numbers are not a sign-in method: an OTP
+ * only verifies or changes the number on the signed-in account.
+ */
+async function checkCanSend(input: SendOtpInput, auth: AuthContext): Promise<string> {
   const owner = await repo.findUserIdByPhone(db, input.phone);
+  if (owner && owner.id !== auth.userId) throw phoneInUse();
 
-  switch (input.purpose) {
-    case 'signup':
-      if (owner && owner.status !== 'deleted') throw phoneInUse();
-      return null;
-
-    case 'login':
-      if (!owner || owner.status === 'deleted') {
-        throw new AppError(
-          404,
-          'ACCOUNT_NOT_FOUND',
-          'No account uses this number. Please sign up.',
-        );
-      }
-      if (owner.status === 'suspended') {
-        throw AppError.forbidden('This account has been suspended.', 'ACCOUNT_SUSPENDED');
-      }
-      return owner.id;
-
-    case 'verify_phone':
-    case 'change_phone': {
-      if (!auth) throw AppError.unauthenticated();
-      if (owner && owner.id !== auth.userId) throw phoneInUse();
-      if (input.purpose === 'verify_phone') {
-        const subject = await repo.loadAuthSubject(db, auth.userId);
-        if (subject?.phoneVerifiedAt) {
-          throw AppError.conflict(
-            'PHONE_ALREADY_VERIFIED',
-            'Your mobile number is already verified. Use "Change number" instead.',
-          );
-        }
-      } else if (owner?.id === auth.userId) {
-        throw AppError.conflict('PHONE_UNCHANGED', 'This is already your mobile number.');
-      }
-      return auth.userId;
+  if (input.purpose === 'verify_phone') {
+    const subject = await repo.loadAuthSubject(db, auth.userId);
+    if (subject?.phoneVerifiedAt) {
+      throw AppError.conflict(
+        'PHONE_ALREADY_VERIFIED',
+        'Your mobile number is already verified. Use "Change number" instead.',
+      );
     }
+  } else if (owner?.id === auth.userId) {
+    throw AppError.conflict('PHONE_UNCHANGED', 'This is already your mobile number.');
   }
+  return auth.userId;
 }
 
 /** POST /v1/auth/otp/send */
 export async function sendOtp(
   input: SendOtpInput,
-  auth: AuthContext | undefined,
+  auth: AuthContext,
   meta: RequestMeta,
 ): Promise<SendOtpResult> {
   const userId = await checkCanSend(input, auth);
@@ -142,8 +119,6 @@ export async function sendOtp(
 export interface VerifyOtpInput {
   otpRequestId: string;
   code: string;
-  role?: 'client' | 'advocate';
-  device?: DeviceInfo;
 }
 
 const otpExpired = () =>
@@ -171,32 +146,16 @@ async function checkCode(input: VerifyOtpInput) {
   return otp;
 }
 
-function requireDevice(device: DeviceInfo | undefined): DeviceInfo {
-  if (!device) {
-    throw AppError.validation([
-      { location: 'body', path: 'device', message: 'Required', code: 'invalid_type' },
-    ]);
-  }
-  return device;
-}
-
 /** POST /v1/auth/otp/verify */
-export async function verifyOtp(
-  input: VerifyOtpInput,
-  auth: AuthContext | undefined,
-  meta: RequestMeta,
-): Promise<AuthResult> {
+export async function verifyOtp(input: VerifyOtpInput, auth: AuthContext): Promise<AuthResult> {
   const otp = await checkCode(input);
   const purpose = otp.purpose as OtpPurpose;
 
-  // Validate purpose-specific inputs before consuming the code, so a missing field is retryable.
-  if (purpose === 'signup' && !input.role) {
-    throw AppError.businessRule('ROLE_REQUIRED', "Choose whether you're an advocate or a client.");
+  if (purpose !== 'verify_phone' && purpose !== 'change_phone') {
+    // Left over from when phone numbers were a sign-in method.
+    throw otpExpired();
   }
-  if (purpose === 'signup' || purpose === 'login') requireDevice(input.device);
-  if (purpose === 'verify_phone' && (!auth || auth.userId !== otp.user_id)) {
-    throw AppError.unauthenticated();
-  }
+  if (auth.userId !== otp.user_id) throw AppError.unauthenticated();
   if (purpose === 'change_phone') {
     throw AppError.businessRule(
       'OTP_PURPOSE_MISMATCH',
@@ -205,57 +164,11 @@ export async function verifyOtp(
   }
 
   if (!(await repo.consumeOtpRequest(db, otp.id))) throw otpExpired();
-
-  switch (purpose) {
-    case 'signup':
-      return signUpWithPhone(otp.phone_e164, input.role!, requireDevice(input.device), meta);
-    case 'login':
-      return logInWithPhone(otp.phone_e164, requireDevice(input.device), meta);
-    case 'verify_phone':
-      return attachVerifiedPhone(auth!, otp.phone_e164);
-  }
-}
-
-async function signUpWithPhone(
-  phone: string,
-  role: 'client' | 'advocate',
-  device: DeviceInfo,
-  meta: RequestMeta,
-): Promise<AuthResult> {
-  try {
-    const { userId, session } = await db.transaction().execute(async (trx) => {
-      const userId = await repo.insertUser(trx, { role, phoneE164: phone, phoneVerified: true });
-      await repo.upsertIdentity(trx, { userId, provider: 'phone', providerUid: phone });
-      await repo.createAccountScaffolding(trx, userId, role);
-      if (role === 'client') await repo.linkInvitedCases(trx, userId, phone);
-      const session = await sessions.createSession(trx, userId, device, meta);
-      return { userId, session };
-    });
-    return sessions.buildAuthResult(userId, session, { isNewUser: true, signupFlow: true });
-  } catch (err) {
-    if (isUniqueViolation(err, 'users_phone_e164_key')) throw phoneInUse();
-    throw err;
-  }
-}
-
-async function logInWithPhone(
-  phone: string,
-  device: DeviceInfo,
-  meta: RequestMeta,
-): Promise<AuthResult> {
-  const owner = await repo.findUserIdByPhone(db, phone);
-  const subject = owner ? await repo.loadAuthSubject(db, owner.id) : undefined;
-  sessions.assertCanSignIn(subject);
-
-  const session = await db.transaction().execute(async (trx) => {
-    if (subject.deletionRequestedAt) await repo.setDeletionRequested(trx, subject.id, false);
-    return sessions.createSession(trx, subject.id, device, meta);
-  });
-  return sessions.buildAuthResult(subject.id, session, { isNewUser: false, signupFlow: false });
+  return attachVerifiedPhone(auth, otp.phone_e164);
 }
 
 /**
- * Completes the mandatory phone step after email / Google / Apple sign-up. Returns a full
+ * Completes the mandatory phone step after Google sign-up. Returns a full
  * AuthResult with a rotated refresh token for the current session.
  */
 async function attachVerifiedPhone(auth: AuthContext, phone: string): Promise<AuthResult> {

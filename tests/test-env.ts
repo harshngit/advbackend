@@ -19,7 +19,6 @@ export const testEnv: Record<string, string> = {
   HMAC_KEY: 'test-hmac-key-0000000000000000000000000000',
   SMS_PRIMARY_PROVIDER: 'log',
   EMAIL_PROVIDER: 'log',
-  PASSWORD_BREACH_CHECK: 'off',
   GOOGLE_OAUTH_CLIENT_IDS: 'test-google-client.apps.googleusercontent.com',
   APPLE_SIGNIN_CLIENT_IDS: 'in.advo360.app',
 };

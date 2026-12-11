@@ -1,9 +1,9 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { captureOtps, testDevice } from '../../../tests/helpers/auth.js';
+import { testDevice } from '../../../tests/helpers/auth.js';
 import { resetState } from '../../../tests/helpers/db.js';
 import { createApp } from '../../app.js';
-import { db } from '../../db/kysely.js';
+// import { db } from '../../db/kysely.js'; // used by the Apple test below
 import { AppError } from '../../lib/errors.js';
 import { socialAuth, type SocialProfile } from '../../lib/social.js';
 
@@ -21,7 +21,6 @@ const googleProfile: SocialProfile = {
 beforeEach(async () => {
   await resetState();
   vi.restoreAllMocks();
-  captureOtps();
 });
 
 const google = (body: Record<string, unknown> = {}) =>
@@ -59,21 +58,17 @@ describe('Google sign-in', () => {
     });
   });
 
-  it('returns 409 ACCOUNT_EXISTS when the email belongs to an email-password account', async () => {
-    await request(app).post('/v1/auth/email/signup').send({
-      fullName: 'Rohan D',
-      email: 'rohan@gmail.com',
-      password: 'correct horse battery',
-      role: 'advocate',
-      device: testDevice(),
-    });
-    vi.spyOn(socialAuth, 'verifyGoogle').mockResolvedValue(googleProfile);
+  it('returns 409 ACCOUNT_EXISTS when the email belongs to another account', async () => {
+    const spy = vi.spyOn(socialAuth, 'verifyGoogle');
+    spy.mockResolvedValueOnce({ ...googleProfile, sub: 'google-sub-other' });
+    expect((await google({ role: 'advocate' })).status).toBe(201);
 
+    spy.mockResolvedValue(googleProfile);
     const res = await google({ role: 'advocate' });
     expect(res.status).toBe(409);
     expect(res.body.error).toMatchObject({
       code: 'ACCOUNT_EXISTS',
-      details: { methods: ['email'] },
+      details: { methods: ['google'] },
     });
   });
 
@@ -87,37 +82,47 @@ describe('Google sign-in', () => {
   });
 });
 
-describe('Apple sign-in', () => {
-  it('uses the name from the first sign-in and stores the Apple sub', async () => {
-    vi.spyOn(socialAuth, 'verifyApple').mockResolvedValue({
-      provider: 'apple',
-      sub: '001234.abcdef.0001',
-      email: 'x7k2@privaterelay.appleid.com',
-      emailVerified: true,
-      isPrivateEmail: true,
-      name: null,
-    });
-
+describe('Apple sign-in (disabled)', () => {
+  it('is not served', async () => {
     const res = await request(app)
       .post('/v1/auth/apple')
-      .send({
-        identityToken: 'x'.repeat(40),
-        authorizationCode: 'c0de',
-        fullName: 'Sana Shaikh',
-        role: 'client',
-        device: testDevice({ platform: 'ios' }),
-      });
-
-    expect(res.status).toBe(201);
-    expect(res.body.user).toMatchObject({
-      fullName: 'Sana Shaikh',
-      email: 'x7k2@privaterelay.appleid.com',
-    });
-    const identity = await db
-      .selectFrom('auth_identities')
-      .select(['provider', 'provider_uid'])
-      .where('user_id', '=', res.body.user.id)
-      .executeTakeFirstOrThrow();
-    expect(identity).toEqual({ provider: 'apple', provider_uid: '001234.abcdef.0001' });
+      .send({ identityToken: 'x'.repeat(40), authorizationCode: 'c0de', device: testDevice() });
+    expect(res.status).toBe(404);
   });
 });
+
+// Re-enable with the Apple route (see auth.routes.ts); `verifyApple` is commented out in lib/social.ts.
+// describe('Apple sign-in', () => {
+//   it('uses the name from the first sign-in and stores the Apple sub', async () => {
+//     vi.spyOn(socialAuth, 'verifyApple').mockResolvedValue({
+//       provider: 'apple',
+//       sub: '001234.abcdef.0001',
+//       email: 'x7k2@privaterelay.appleid.com',
+//       emailVerified: true,
+//       isPrivateEmail: true,
+//       name: null,
+//     });
+//
+//     const res = await request(app)
+//       .post('/v1/auth/apple')
+//       .send({
+//         identityToken: 'x'.repeat(40),
+//         authorizationCode: 'c0de',
+//         fullName: 'Sana Shaikh',
+//         role: 'client',
+//         device: testDevice({ platform: 'ios' }),
+//       });
+//
+//     expect(res.status).toBe(201);
+//     expect(res.body.user).toMatchObject({
+//       fullName: 'Sana Shaikh',
+//       email: 'x7k2@privaterelay.appleid.com',
+//     });
+//     const identity = await db
+//       .selectFrom('auth_identities')
+//       .select(['provider', 'provider_uid'])
+//       .where('user_id', '=', res.body.user.id)
+//       .executeTakeFirstOrThrow();
+//     expect(identity).toEqual({ provider: 'apple', provider_uid: '001234.abcdef.0001' });
+//   });
+// });

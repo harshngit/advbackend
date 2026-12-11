@@ -1,36 +1,31 @@
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { bearer, captureOtps, signUpWithPhone, testDevice } from '../../../tests/helpers/auth.js';
+import {
+  bearer,
+  signInWithGoogle,
+  signUpWithGoogle,
+  testDevice,
+} from '../../../tests/helpers/auth.js';
 import { resetState } from '../../../tests/helpers/db.js';
 import { createApp } from '../../app.js';
 import { db } from '../../db/kysely.js';
-import { redis } from '../../lib/redis.js';
 
 const app = createApp();
-let otpFor: (phone: string) => string;
-
 beforeEach(async () => {
   await resetState();
   vi.restoreAllMocks();
-  otpFor = captureOtps();
 });
 
 const refresh = (refreshToken: string) =>
   request(app).post('/v1/auth/refresh').send({ refreshToken });
 
 /** Log the same account in on a second device. */
-async function secondDevice(phone: string, device = testDevice()) {
-  await redis.flushdb();
-  const sent = await request(app).post('/v1/auth/otp/send').send({ phone, purpose: 'login' });
-  const res = await request(app)
-    .post('/v1/auth/otp/verify')
-    .send({ otpRequestId: sent.body.otpRequestId, code: otpFor(phone), device });
-  return res.body as { accessToken: string; refreshToken: string };
-}
+const secondDevice = (idToken: string, device = testDevice()) =>
+  signInWithGoogle(app, idToken, device);
 
 describe('refresh rotation', () => {
   it('rotates: the old refresh token dies and the new one works', async () => {
-    const { refreshToken } = await signUpWithPhone(app, otpFor);
+    const { refreshToken } = await signUpWithGoogle(app);
 
     const first = await refresh(refreshToken);
     expect(first.status).toBe(200);
@@ -42,7 +37,7 @@ describe('refresh rotation', () => {
   });
 
   it('reuse of a rotated token revokes the whole family', async () => {
-    const { refreshToken, accessToken } = await signUpWithPhone(app, otpFor);
+    const { refreshToken, accessToken } = await signUpWithGoogle(app);
     const rotated = await refresh(refreshToken);
 
     const reuse = await refresh(refreshToken);
@@ -60,7 +55,7 @@ describe('refresh rotation', () => {
 
 describe('logout, sessions and devices', () => {
   it('logout ends the session, clears its push token, and is idempotent', async () => {
-    const { refreshToken, user } = await signUpWithPhone(app, otpFor, {
+    const { refreshToken, user } = await signUpWithGoogle(app, {
       device: testDevice({ pushToken: 'fcm-token-1' }),
     });
 
@@ -77,8 +72,8 @@ describe('logout, sessions and devices', () => {
   });
 
   it('lists sessions with the current one marked, and signs another device out immediately', async () => {
-    const first = await signUpWithPhone(app, otpFor);
-    const second = await secondDevice(first.phone);
+    const first = await signUpWithGoogle(app);
+    const second = await secondDevice(first.idToken);
 
     const list = await request(app).get('/v1/auth/sessions').set(bearer(first.accessToken));
     expect(list.body.items).toHaveLength(2);
@@ -97,8 +92,8 @@ describe('logout, sessions and devices', () => {
 
   it('a new sign-in on the same device replaces that device session', async () => {
     const device = testDevice();
-    const first = await signUpWithPhone(app, otpFor, { device });
-    const again = await secondDevice(first.phone, device);
+    const first = await signUpWithGoogle(app, { device });
+    const again = await secondDevice(first.idToken, device);
 
     expect((await refresh(first.refreshToken)).status).toBe(401);
     const list = await request(app).get('/v1/auth/sessions').set(bearer(again.accessToken));
@@ -107,9 +102,9 @@ describe('logout, sessions and devices', () => {
 
   it('PUT /v1/me/devices/:deviceId updates push settings and moves a shared push token', async () => {
     const device = testDevice({ pushToken: 'shared-token' });
-    const a = await signUpWithPhone(app, otpFor, { device });
+    const a = await signUpWithGoogle(app, { device });
     const deviceB = testDevice();
-    const b = await signUpWithPhone(app, otpFor, { device: deviceB });
+    const b = await signUpWithGoogle(app, { device: deviceB });
 
     const res = await request(app)
       .put(`/v1/me/devices/${deviceB.deviceId}`)
@@ -143,7 +138,7 @@ describe('logout, sessions and devices', () => {
 
 describe('DELETE /v1/me', () => {
   it('accepts with 202, signs out everywhere, and a later sign-in cancels the deletion', async () => {
-    const { accessToken, refreshToken, phone, user } = await signUpWithPhone(app, otpFor);
+    const { accessToken, refreshToken, idToken, user } = await signUpWithGoogle(app);
 
     const res = await request(app)
       .delete('/v1/me')
@@ -159,7 +154,7 @@ describe('DELETE /v1/me', () => {
       .executeTakeFirstOrThrow();
     expect(pending.deletion_requested_at).not.toBeNull();
 
-    await secondDevice(phone);
+    await secondDevice(idToken);
     const restored = await db
       .selectFrom('users')
       .select('deletion_requested_at')

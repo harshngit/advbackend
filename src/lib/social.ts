@@ -15,7 +15,8 @@ export interface SocialProfile {
 }
 
 const googleJwks = createRemoteJWKSet(new URL('https://www.googleapis.com/oauth2/v3/certs'));
-const appleJwks = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'));
+// Apple sign-in is disabled for now (see modules/auth/auth.routes.ts).
+// const appleJwks = createRemoteJWKSet(new URL('https://appleid.apple.com/auth/keys'));
 
 const invalidToken = (provider: string, cause?: unknown) =>
   new AppError(401, 'SOCIAL_TOKEN_INVALID', `${provider} sign-in failed. Please try again.`, {
@@ -69,22 +70,23 @@ export const socialAuth = {
     };
   },
 
-  /** Apple identity token; `aud` is the bundle id (iOS) or services id (Android / web). */
-  async verifyApple(identityToken: string): Promise<SocialProfile> {
-    const p = await verify(
-      identityToken,
-      'Apple',
-      appleJwks,
-      'https://appleid.apple.com',
-      env.APPLE_SIGNIN_CLIENT_IDS,
-    );
-    return {
-      provider: 'apple',
-      sub: p.sub as string,
-      email: str(p.email)?.toLowerCase() ?? null,
-      emailVerified: truthy(p.email_verified),
-      isPrivateEmail: truthy(p.is_private_email),
-      name: null, // Apple only sends the name to the app, on first sign-in
-    };
-  },
+  // Apple sign-in is disabled for now (see modules/auth/auth.routes.ts).
+  // /** Apple identity token; `aud` is the bundle id (iOS) or services id (Android / web). */
+  // async verifyApple(identityToken: string): Promise<SocialProfile> {
+  //   const p = await verify(
+  //     identityToken,
+  //     'Apple',
+  //     appleJwks,
+  //     'https://appleid.apple.com',
+  //     env.APPLE_SIGNIN_CLIENT_IDS,
+  //   );
+  //   return {
+  //     provider: 'apple',
+  //     sub: p.sub as string,
+  //     email: str(p.email)?.toLowerCase() ?? null,
+  //     emailVerified: truthy(p.email_verified),
+  //     isPrivateEmail: truthy(p.is_private_email),
+  //     name: null, // Apple only sends the name to the app, on first sign-in
+  //   };
+  // },
 };

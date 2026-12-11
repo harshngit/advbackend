@@ -9,7 +9,7 @@ import { signAccessToken } from '../src/lib/jwt.js';
 import { allow, authenticate, requireAuth } from '../src/middleware/auth.js';
 import { errorHandler } from '../src/middleware/errorHandler.js';
 import { refreshAuthState } from '../src/modules/auth/auth.cache.js';
-import { bearer, captureOtps, setAdvocateStatus, signUpWithPhone } from './helpers/auth.js';
+import { bearer, setAdvocateStatus, signUpWithGoogle } from './helpers/auth.js';
 import { resetState } from './helpers/db.js';
 
 const app = createApp();
@@ -29,12 +29,9 @@ guarded.get('/clients', authenticate(), allow(['client']), echo);
 guarded.post('/sos', authenticate({ refreshTokenFallback: true }), echo);
 guarded.use(errorHandler);
 
-let otpFor: (phone: string) => string;
-
 beforeEach(async () => {
   await resetState();
   vi.restoreAllMocks();
-  otpFor = captureOtps();
 });
 
 /** Fresh tokens after changing the user's state (claims are read at issue time). */
@@ -52,7 +49,7 @@ describe('authenticate()', () => {
   });
 
   it('401 TOKEN_EXPIRED for an expired token', async () => {
-    const { user } = await signUpWithPhone(app, otpFor);
+    const { user } = await signUpWithGoogle(app);
     const session = await db
       .selectFrom('sessions')
       .select('id')
@@ -75,7 +72,7 @@ describe('authenticate()', () => {
   });
 
   it('sets req.auth from the token claims', async () => {
-    const { accessToken, user } = await signUpWithPhone(app, otpFor);
+    const { accessToken, user } = await signUpWithGoogle(app);
     const res = await request(guarded).get('/any').set(bearer(accessToken));
     expect(res.body).toMatchObject({
       userId: user.id,
@@ -87,7 +84,7 @@ describe('authenticate()', () => {
   });
 
   it('suspension takes effect immediately (403 ACCOUNT_SUSPENDED)', async () => {
-    const { accessToken, user } = await signUpWithPhone(app, otpFor);
+    const { accessToken, user } = await signUpWithGoogle(app);
     await db.updateTable('users').set({ status: 'suspended' }).where('id', '=', user.id).execute();
     await refreshAuthState(user.id);
 
@@ -99,7 +96,7 @@ describe('authenticate()', () => {
 
 describe('allow()', () => {
   it('gates on role, verification and Premium', async () => {
-    const advocate = await signUpWithPhone(app, otpFor, { role: 'advocate' });
+    const advocate = await signUpWithGoogle(app, { role: 'advocate' });
 
     const unverified = await request(guarded).get('/verified').set(bearer(advocate.accessToken));
     expect(unverified.status).toBe(403);
@@ -138,7 +135,7 @@ describe('allow()', () => {
 
 describe('SOS exemption (X-Refresh-Token)', () => {
   it('accepts a valid refresh token when the access token has expired, without rotating it', async () => {
-    const { refreshToken, user } = await signUpWithPhone(app, otpFor);
+    const { refreshToken, user } = await signUpWithGoogle(app);
     const session = await db
       .selectFrom('sessions')
       .select('id')
@@ -168,7 +165,7 @@ describe('SOS exemption (X-Refresh-Token)', () => {
   });
 
   it('is only honoured where enabled', async () => {
-    const { refreshToken } = await signUpWithPhone(app, otpFor);
+    const { refreshToken } = await signUpWithGoogle(app);
     const res = await request(guarded).get('/any').set('X-Refresh-Token', refreshToken);
     expect(res.status).toBe(401);
   });
@@ -176,7 +173,7 @@ describe('SOS exemption (X-Refresh-Token)', () => {
 
 describe('JWKS', () => {
   it('publishes the key that verifies access tokens', async () => {
-    const { accessToken } = await signUpWithPhone(app, otpFor);
+    const { accessToken } = await signUpWithGoogle(app);
     const res = await request(app).get('/.well-known/jwks.json');
     expect(res.status).toBe(200);
     expect(res.body.keys[0]).toMatchObject({

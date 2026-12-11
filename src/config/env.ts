@@ -67,10 +67,8 @@ const schema = z
     HMAC_KEY: secret,
 
     // Auth rate limits (spec §12). Indian mobile carriers use CGNAT, so per-IP limits are shared
-    // by many users; per-phone / per-email limits do most of the work.
+    // by many users; per-phone limits do most of the work.
     AUTH_IP_LIMIT_PER_MIN: positiveInt(10),
-    // Breached-password check: `hibp` queries the Have I Been Pwned range API (k-anonymity).
-    PASSWORD_BREACH_CHECK: z.enum(['hibp', 'off']).default('hibp'),
 
     // SMS (DLT-registered). `log` prints messages instead of sending (development only).
     // A second provider (Gupshup) is added with the notifications module.
@@ -97,7 +95,7 @@ const schema = z
     S3_ENDPOINT: optionalString,
     S3_FORCE_PATH_STYLE: booleanString,
 
-    // Social sign-in: accepted `aud` values.
+    // Social sign-in: accepted `aud` values. Apple sign-in is currently disabled.
     GOOGLE_OAUTH_CLIENT_IDS: csv,
     APPLE_SIGNIN_CLIENT_IDS: csv,
 
@@ -150,8 +148,9 @@ const schema = z
 
     if (cfg.GOOGLE_OAUTH_CLIENT_IDS.length === 0)
       issue('GOOGLE_OAUTH_CLIENT_IDS', 'required in production');
-    if (cfg.APPLE_SIGNIN_CLIENT_IDS.length === 0)
-      issue('APPLE_SIGNIN_CLIENT_IDS', 'required in production');
+    // Apple sign-in is disabled for now; restore this check when it is re-enabled.
+    // if (cfg.APPLE_SIGNIN_CLIENT_IDS.length === 0)
+    //   issue('APPLE_SIGNIN_CLIENT_IDS', 'required in production');
 
     if (cfg.SMS_PRIMARY_PROVIDER === 'log')
       issue('SMS_PRIMARY_PROVIDER', 'log is not allowed in production');
@@ -168,9 +167,6 @@ const schema = z
 
     if (cfg.HMAC_KEY.includes('change-me')) {
       issue('HMAC_KEY', 'placeholder secret is not allowed in production');
-    }
-    if (cfg.PASSWORD_BREACH_CHECK === 'off') {
-      issue('PASSWORD_BREACH_CHECK', 'must be enabled in production');
     }
   });
 

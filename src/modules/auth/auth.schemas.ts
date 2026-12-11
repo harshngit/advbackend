@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../../lib/password.js';
 import { indianMobile } from '../../lib/phone.js';
 
 export const role = z.enum(['client', 'advocate']);
@@ -13,16 +12,9 @@ export const device = z.object({
   pushToken: z.string().trim().min(1).max(4096).optional(),
 });
 
-const emailAddress = z.string().trim().toLowerCase().email().max(254);
-const password = z
-  .string()
-  .min(PASSWORD_MIN_LENGTH, `Use at least ${PASSWORD_MIN_LENGTH} characters.`)
-  .max(PASSWORD_MAX_LENGTH);
-const opaqueToken = z.string().trim().min(16).max(512);
-
 export const otpSendBody = z.object({
   phone: indianMobile,
-  purpose: z.enum(['signup', 'login', 'verify_phone', 'change_phone']),
+  purpose: z.enum(['verify_phone', 'change_phone']),
 });
 
 export const otpVerifyBody = z.object({
@@ -31,8 +23,6 @@ export const otpVerifyBody = z.object({
     .string()
     .trim()
     .regex(/^\d{6}$/, 'Enter the 6-digit code.'),
-  role: role.optional(),
-  device: device.optional(),
 });
 
 export const googleBody = z.object({
@@ -41,31 +31,15 @@ export const googleBody = z.object({
   device,
 });
 
-export const appleBody = z.object({
-  identityToken: z.string().min(20).max(8192),
-  authorizationCode: z.string().min(1).max(1024),
-  fullName: z.string().trim().max(100).optional(),
-  role: role.optional(),
-  device,
-});
+// Apple sign-in is disabled for now (see auth.routes.ts).
+// export const appleBody = z.object({
+//   identityToken: z.string().min(20).max(8192),
+//   authorizationCode: z.string().min(1).max(1024),
+//   fullName: z.string().trim().max(100).optional(),
+//   role: role.optional(),
+//   device,
+// });
 
-export const emailSignupBody = z.object({
-  fullName: z.string().trim().min(2).max(100),
-  email: emailAddress,
-  password,
-  role,
-  device,
-});
-
-export const emailLoginBody = z.object({
-  email: emailAddress,
-  password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
-  device,
-});
-
-export const tokenBody = z.object({ token: opaqueToken });
-export const forgotPasswordBody = z.object({ email: emailAddress });
-export const resetPasswordBody = z.object({ token: opaqueToken, newPassword: password });
 export const refreshBody = z.object({ refreshToken: z.string().min(1).max(512) });
 
 export const sessionParams = z.object({ id: z.string().uuid() });
@@ -87,7 +61,5 @@ export const updateDeviceBody = z
 export type OtpSendBody = z.infer<typeof otpSendBody>;
 export type OtpVerifyBody = z.infer<typeof otpVerifyBody>;
 export type GoogleBody = z.infer<typeof googleBody>;
-export type AppleBody = z.infer<typeof appleBody>;
-export type EmailSignupBody = z.infer<typeof emailSignupBody>;
-export type EmailLoginBody = z.infer<typeof emailLoginBody>;
+// export type AppleBody = z.infer<typeof appleBody>;
 export type UpdateDeviceBody = z.infer<typeof updateDeviceBody>;

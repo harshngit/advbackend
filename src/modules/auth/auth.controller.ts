@@ -2,16 +2,8 @@ import type { Request, Response } from 'express';
 import { sendList, sendNoContent, sendResource } from '../../lib/http.js';
 import { getJwks } from '../../lib/jwt.js';
 import { requireAuth } from '../../middleware/auth.js';
-import type {
-  AppleBody,
-  EmailLoginBody,
-  EmailSignupBody,
-  GoogleBody,
-  OtpSendBody,
-  OtpVerifyBody,
-  UpdateDeviceBody,
-} from './auth.schemas.js';
-import * as emailAuth from './email-auth.service.js';
+import type { GoogleBody, OtpSendBody, OtpVerifyBody, UpdateDeviceBody } from './auth.schemas.js';
+// import type { AppleBody } from './auth.schemas.js';
 import * as otp from './otp.service.js';
 import * as sessions from './session.service.js';
 import type { AuthResult, RequestMeta } from './session.service.js';
@@ -26,46 +18,21 @@ const sendAuthResult = (res: Response, result: AuthResult) =>
   sendResource(res, result, result.isNewUser ? 201 : 200);
 
 export async function sendOtp(req: Body<OtpSendBody>, res: Response) {
-  sendResource(res, await otp.sendOtp(req.body, req.auth, meta(req)));
+  sendResource(res, await otp.sendOtp(req.body, requireAuth(req), meta(req)));
 }
 
 export async function verifyOtp(req: Body<OtpVerifyBody>, res: Response) {
-  sendAuthResult(res, await otp.verifyOtp(req.body, req.auth, meta(req)));
+  sendAuthResult(res, await otp.verifyOtp(req.body, requireAuth(req)));
 }
 
 export async function google(req: Body<GoogleBody>, res: Response) {
   sendAuthResult(res, await social.googleSignIn(req.body, meta(req)));
 }
 
-export async function apple(req: Body<AppleBody>, res: Response) {
-  sendAuthResult(res, await social.appleSignIn(req.body, meta(req)));
-}
-
-export async function emailSignup(req: Body<EmailSignupBody>, res: Response) {
-  sendAuthResult(res, await emailAuth.signup(req.body, meta(req)));
-}
-
-export async function emailLogin(req: Body<EmailLoginBody>, res: Response) {
-  sendAuthResult(res, await emailAuth.login(req.body, meta(req)));
-}
-
-export async function verifyEmail(req: Body<{ token: string }>, res: Response) {
-  await emailAuth.verifyEmail(req.body.token);
-  sendNoContent(res);
-}
-
-export async function forgotPassword(req: Body<{ email: string }>, res: Response) {
-  await emailAuth.forgotPassword(req.body.email);
-  sendNoContent(res);
-}
-
-export async function resetPassword(
-  req: Body<{ token: string; newPassword: string }>,
-  res: Response,
-) {
-  await emailAuth.resetPassword(req.body.token, req.body.newPassword);
-  sendNoContent(res);
-}
+// Apple sign-in is disabled for now (see auth.routes.ts).
+// export async function apple(req: Body<AppleBody>, res: Response) {
+//   sendAuthResult(res, await social.appleSignIn(req.body, meta(req)));
+// }
 
 export async function refresh(req: Body<{ refreshToken: string }>, res: Response) {
   sendResource(res, await sessions.refresh(req.body.refreshToken));

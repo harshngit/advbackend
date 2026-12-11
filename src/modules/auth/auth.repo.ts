@@ -6,6 +6,7 @@ import type { AdvStatus, UserRole } from '../../lib/jwt.js';
 export type Executor = Kysely<DB>;
 
 export type IdentityProvider = 'google' | 'apple' | 'email' | 'phone';
+// 'signup' / 'login' remain in the database CHECK constraint but are no longer issued.
 export type OtpPurpose = 'signup' | 'login' | 'verify_phone' | 'change_phone';
 
 /** Everything needed to issue a token and build an AuthResult. */
@@ -83,7 +84,7 @@ export async function findUserIdByPhone(db: Executor, phoneE164: string) {
 export async function findUserByEmail(db: Executor, email: string) {
   return db
     .selectFrom('users')
-    .select(['id', 'status', 'password_hash'])
+    .select(['id', 'status'])
     .where('email', '=', email)
     .executeTakeFirst();
 }
@@ -97,7 +98,6 @@ export async function insertUser(
     phoneVerified?: boolean;
     email?: string | null;
     emailVerified?: boolean;
-    passwordHash?: string | null;
   },
 ): Promise<string> {
   const now = new Date();
@@ -110,7 +110,6 @@ export async function insertUser(
       phone_verified_at: values.phoneVerified ? now : null,
       email: values.email ?? null,
       email_verified_at: values.emailVerified ? now : null,
-      password_hash: values.passwordHash ?? null,
     })
     .returning('id')
     .executeTakeFirstOrThrow();
@@ -195,24 +194,6 @@ export async function setVerifiedPhone(db: Executor, userId: string, phoneE164: 
   await db
     .updateTable('users')
     .set({ phone_e164: phoneE164, phone_verified_at: new Date() })
-    .where('id', '=', userId)
-    .execute();
-}
-
-export async function setEmailVerified(db: Executor, userId: string, email: string) {
-  const result = await db
-    .updateTable('users')
-    .set({ email_verified_at: new Date() })
-    .where('id', '=', userId)
-    .where('email', '=', email)
-    .executeTakeFirst();
-  return Number(result.numUpdatedRows) > 0;
-}
-
-export async function setPasswordHash(db: Executor, userId: string, passwordHash: string) {
-  await db
-    .updateTable('users')
-    .set({ password_hash: passwordHash })
     .where('id', '=', userId)
     .execute();
 }
@@ -316,65 +297,6 @@ export async function consumeOtpRequest(db: Executor, id: string): Promise<boole
     .where('expires_at', '>', new Date())
     .executeTakeFirst();
   return Number(result.numUpdatedRows) === 1;
-}
-
-// ---------------------------------------------------------------------------
-// One-time email tokens
-// ---------------------------------------------------------------------------
-
-export async function insertAuthToken(
-  db: Executor,
-  values: {
-    userId: string;
-    purpose: 'email_verify' | 'password_reset';
-    tokenHash: string;
-    email: string;
-    expiresAt: Date;
-  },
-) {
-  await db
-    .insertInto('auth_tokens')
-    .values({
-      user_id: values.userId,
-      purpose: values.purpose,
-      token_hash: values.tokenHash,
-      email: values.email,
-      expires_at: values.expiresAt,
-    })
-    .execute();
-}
-
-/** Consumes a valid, unused, unexpired token. Returns its user and email, or undefined. */
-export async function consumeAuthToken(
-  db: Executor,
-  tokenHash: string,
-  purpose: 'email_verify' | 'password_reset',
-) {
-  return db
-    .updateTable('auth_tokens')
-    .set({ used_at: new Date() })
-    .where('token_hash', '=', tokenHash)
-    .where('purpose', '=', purpose)
-    .where('used_at', 'is', null)
-    .where('expires_at', '>', new Date())
-    .returning(['user_id', 'email'])
-    .executeTakeFirst();
-}
-
-/** Older unused reset links stop working once a new one is sent. */
-export async function expireOpenAuthTokens(
-  db: Executor,
-  userId: string,
-  purpose: 'email_verify' | 'password_reset',
-) {
-  await db
-    .updateTable('auth_tokens')
-    .set({ expires_at: new Date() })
-    .where('user_id', '=', userId)
-    .where('purpose', '=', purpose)
-    .where('used_at', 'is', null)
-    .where('expires_at', '>', new Date())
-    .execute();
 }
 
 // ---------------------------------------------------------------------------

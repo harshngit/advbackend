@@ -4,9 +4,18 @@ import { socialAuth, type SocialProfile } from '../../lib/social.js';
 import * as repo from './auth.repo.js';
 import type { DeviceInfo } from './auth.repo.js';
 import { isUniqueViolation } from './auth.errors.js';
-import { accountExists } from './email-auth.service.js';
 import * as sessions from './session.service.js';
 import type { AuthResult, RequestMeta } from './session.service.js';
+
+/** 409 ACCOUNT_EXISTS with the sign-in methods on the account, so the app can offer them. */
+async function accountExists(userId: string): Promise<AppError> {
+  const methods = await repo.listIdentityProviders(db, userId);
+  return AppError.conflict(
+    'ACCOUNT_EXISTS',
+    'An account with this email already exists. Log in to continue.',
+    { methods },
+  );
+}
 
 interface SocialSignInOptions {
   role?: 'client' | 'advocate';
@@ -88,24 +97,25 @@ export async function googleSignIn(
   return signIn(profile, { role: input.role, device: input.device }, meta);
 }
 
-/**
- * POST /v1/auth/apple. Apple sends the user's name to the app only on the first sign-in, so the
- * app forwards it as `fullName`.
- */
-export async function appleSignIn(
-  input: {
-    identityToken: string;
-    authorizationCode: string;
-    fullName?: string;
-    role?: 'client' | 'advocate';
-    device: DeviceInfo;
-  },
-  meta: RequestMeta,
-): Promise<AuthResult> {
-  const profile = await socialAuth.verifyApple(input.identityToken);
-  return signIn(
-    profile,
-    { role: input.role, fullName: input.fullName, device: input.device },
-    meta,
-  );
-}
+// Apple sign-in is disabled for now (see auth.routes.ts).
+// /**
+//  * POST /v1/auth/apple. Apple sends the user's name to the app only on the first sign-in, so the
+//  * app forwards it as `fullName`.
+//  */
+// export async function appleSignIn(
+//   input: {
+//     identityToken: string;
+//     authorizationCode: string;
+//     fullName?: string;
+//     role?: 'client' | 'advocate';
+//     device: DeviceInfo;
+//   },
+//   meta: RequestMeta,
+// ): Promise<AuthResult> {
+//   const profile = await socialAuth.verifyApple(input.identityToken);
+//   return signIn(
+//     profile,
+//     { role: input.role, fullName: input.fullName, device: input.device },
+//     meta,
+//   );
+// }
