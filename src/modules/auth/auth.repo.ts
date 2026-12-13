@@ -17,6 +17,8 @@ export interface AuthSubject {
   emailVerifiedAt: Date | null;
   phoneE164: string | null;
   phoneVerifiedAt: Date | null;
+  languages: string[];
+  city: string | null;
   tokenVersion: number;
   deletionRequestedAt: Date | null;
   advStatus: AdvStatus | null;
@@ -43,6 +45,8 @@ export async function loadAuthSubject(
       'u.email_verified_at',
       'u.phone_e164',
       'u.phone_verified_at',
+      'u.languages',
+      'u.city',
       'u.token_version',
       'u.deletion_requested_at',
       'a.status as adv_status',
@@ -64,6 +68,8 @@ export async function loadAuthSubject(
     emailVerifiedAt: row.email_verified_at,
     phoneE164: row.phone_e164,
     phoneVerifiedAt: row.phone_verified_at,
+    languages: row.languages,
+    city: row.city,
     tokenVersion: row.token_version,
     deletionRequestedAt: row.deletion_requested_at,
     advStatus: row.role === 'advocate' ? ((row.adv_status ?? 'not_started') as AdvStatus) : null,

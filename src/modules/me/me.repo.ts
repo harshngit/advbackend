@@ -1,0 +1,87 @@
+import { sql } from 'kysely';
+import type { Executor } from '../auth/auth.repo.js';
+
+/** Quota for a Premium account (spec-v1: "50 GB vault"); the free quota lives in storage_usage. */
+export const PREMIUM_QUOTA_BYTES = 50 * 1024 ** 3;
+export const FREE_QUOTA_BYTES = 5 * 1024 ** 3;
+
+export async function updateProfile(
+  db: Executor,
+  userId: string,
+  values: { fullName?: string; languages?: string[]; city?: string | null },
+): Promise<void> {
+  const set: { full_name?: string; languages?: string[]; city?: string | null } = {};
+  if (values.fullName !== undefined) set.full_name = values.fullName;
+  if (values.languages !== undefined) set.languages = values.languages;
+  if (values.city !== undefined) set.city = values.city;
+  await db
+    .updateTable('users')
+    .set({ ...set, updated_at: new Date() })
+    .where('id', '=', userId)
+    .execute();
+}
+
+export async function countUnreadNotifications(db: Executor, userId: string): Promise<number> {
+  const row = await db
+    .selectFrom('notifications')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('user_id', '=', userId)
+    .where('read_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}
+
+/**
+ * Threads the user is still a member of that have at least one message from someone else newer
+ * than their read marker. Message ids are UUIDv7 (time-ordered), so `id >` means "newer than".
+ */
+export async function countUnreadChatThreads(db: Executor, userId: string): Promise<number> {
+  const row = await db
+    .selectFrom('chat_members as cm')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('cm.user_id', '=', userId)
+    .where('cm.left_at', 'is', null)
+    .where(({ exists, selectFrom }) =>
+      exists(
+        selectFrom('messages as m')
+          .select(sql`1`.as('one'))
+          .whereRef('m.thread_id', '=', 'cm.thread_id')
+          .where('m.deleted_at', 'is', null)
+          .where((eb) => eb.or([eb('m.sender_id', 'is', null), eb('m.sender_id', '!=', userId)]))
+          .where((eb) =>
+            eb.or([
+              eb('cm.last_read_message_id', 'is', null),
+              eb('m.id', '>', eb.ref('cm.last_read_message_id')),
+            ]),
+          ),
+      ),
+    )
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}
+
+export async function countPendingConsultations(db: Executor, advocateId: string): Promise<number> {
+  const row = await db
+    .selectFrom('consultation_requests')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('advocate_id', '=', advocateId)
+    .where('status', '=', 'pending')
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}
+
+/** bigint columns arrive as strings from pg; byte counts stay well inside Number's safe range. */
+export async function getStorage(
+  db: Executor,
+  userId: string,
+): Promise<{ bytesUsed: number; quotaBytes: number }> {
+  const row = await db
+    .selectFrom('storage_usage')
+    .select(['bytes_used', 'quota_bytes'])
+    .where('user_id', '=', userId)
+    .executeTakeFirst();
+  return {
+    bytesUsed: row ? Number(row.bytes_used) : 0,
+    quotaBytes: row ? Number(row.quota_bytes) : FREE_QUOTA_BYTES,
+  };
+}

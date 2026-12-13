@@ -7,6 +7,7 @@ import {
 import { z } from 'zod';
 import { ADV_STATUSES } from '../lib/jwt.js';
 import * as s from '../modules/auth/auth.schemas.js';
+import * as meSchemas from '../modules/me/me.schemas.js';
 
 extendZodWithOpenApi(z);
 
@@ -51,6 +52,9 @@ const AuthUser = registry.register(
     phoneVerified: z.boolean(),
     advocateStatus: z.enum(ADV_STATUSES).nullable(),
     premium: z.boolean(),
+    avatarUrl: z.string().nullable().openapi({ description: 'Always null until avatar uploads exist.' }),
+    languages: z.array(z.string()),
+    city: z.string().nullable(),
   }),
 );
 
@@ -326,6 +330,65 @@ registry.registerPath({
   tags: ['Public'],
   summary: 'Public keys for verifying access tokens',
   responses: { 200: { description: 'JWK set' } },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/public/jwks.json',
+  tags: ['Public'],
+  summary: 'Same public keys as /.well-known/jwks.json, under the /v1 prefix',
+  responses: { 200: { description: 'JWK set' } },
+});
+
+const MeResponse = registry.register(
+  'MeResponse',
+  z.object({
+    user: AuthUser,
+    counts: z.object({
+      unreadChat: z
+        .number()
+        .int()
+        .openapi({ description: 'Chat threads with messages from others newer than your read marker' }),
+      notifications: z.number().int().openapi({ description: 'Unread notifications' }),
+      newLeads: z.number().int().openapi({ description: 'Always 0 until the Leads module' }),
+      clientRequests: z
+        .number()
+        .int()
+        .openapi({ description: 'Advocates: pending consultation requests. Clients: 0' }),
+    }),
+    storage: z.object({
+      bytesUsed: z.number().int(),
+      quotaBytes: z.number().int().openapi({ description: '5 GB, or 50 GB with Premium' }),
+    }),
+  }),
+);
+registry.registerPath({
+  method: 'get',
+  path: '/v1/me',
+  tags: ['Account'],
+  summary: 'Current account, badge counts and storage (call on app start)',
+  security: secured,
+  responses: { 200: json(MeResponse, 'Account'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/me',
+  tags: ['Account'],
+  summary: 'Edit fullName, languages, city (email, phone, role etc. are locked)',
+  description:
+    'Send at least one field. Any other field returns 400 VALIDATION_FAILED naming it. ' +
+    'Returns the same body as GET /v1/me.',
+  security: secured,
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: meSchemas.patchMeBody,
+          example: { fullName: 'Shivam Wadkar', languages: ['English', 'Marathi'], city: 'Pune' },
+        },
+      },
+    },
+  },
+  responses: { 200: json(MeResponse, 'Updated account'), ...errors(400, 401, 403) },
 });
 
 export function buildOpenApiDocument() {

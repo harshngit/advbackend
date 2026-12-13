@@ -29,6 +29,10 @@ export interface AuthResult {
     phoneVerified: boolean;
     advocateStatus: AdvStatus | null;
     premium: boolean;
+    /** Always null until the uploads module adds avatars. */
+    avatarUrl: string | null;
+    languages: string[];
+    city: string | null;
   };
 }
 
@@ -144,6 +148,9 @@ export function toAuthUser(subject: AuthSubject): AuthResult['user'] {
     phoneVerified: subject.phoneVerifiedAt !== null,
     advocateStatus: subject.advStatus,
     premium: subject.premium,
+    avatarUrl: null, // TODO(Module 2, uploads): presigned URL for users.avatar_file_id
+    languages: subject.languages,
+    city: subject.city,
   };
 }
 
