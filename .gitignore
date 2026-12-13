@@ -7,3 +7,9 @@ coverage/
 *.log
 secrets/
 *.p8
+
+# AI working docs (local only)
+CLAUDE.md
+AUDIT_STATUS_REPORT.md
+CHANGES.md
+plans/
