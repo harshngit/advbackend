@@ -16,7 +16,7 @@ CLAUDE.md
 AUDIT_STATUS_REPORT.md
 CHANGES.md
 plans/
-docs/
+/docs/
 
 # Local file storage (LOCAL_STORAGE_DIR=./storage in development)
 /storage/
