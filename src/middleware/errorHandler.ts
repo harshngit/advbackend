@@ -1,7 +1,7 @@
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import pg from 'pg';
 import { ZodError } from 'zod';
-import { isProduction } from '../config/env.js';
+import { env } from '../config/env.js';
 import { AppError, ErrorCode } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { toFieldErrors } from './validate.js';
@@ -10,9 +10,12 @@ export const notFound: RequestHandler = (req, _res, next) => {
   next(AppError.notFound(`Route ${req.method} ${req.path} not found.`));
 };
 
-/** Postgres errors that reach here are bugs in a service, but some map cleanly to client errors. */
-function fromDatabaseError(err: pg.DatabaseError): AppError | undefined {
-  const details = isProduction ? undefined : { constraint: err.constraint, detail: err.detail };
+/**
+ * Postgres errors that reach here are bugs in a service, but some map cleanly to client errors.
+ * Constraint names / DB messages are internal: only included when `expose` is on.
+ */
+function fromDatabaseError(err: pg.DatabaseError, expose: boolean): AppError | undefined {
+  const details = expose ? { constraint: err.constraint, detail: err.detail } : undefined;
   switch (err.code) {
     case '23505': // unique_violation
       return AppError.conflict(ErrorCode.CONFLICT, 'This already exists.', details);
@@ -34,13 +37,13 @@ function fromDatabaseError(err: pg.DatabaseError): AppError | undefined {
   }
 }
 
-function normalise(err: unknown): AppError {
+function normalise(err: unknown, expose: boolean): AppError {
   if (err instanceof AppError) return err;
 
   if (err instanceof ZodError) return AppError.validation(toFieldErrors('body', err));
 
   if (err instanceof pg.DatabaseError) {
-    const mapped = fromDatabaseError(err);
+    const mapped = fromDatabaseError(err, expose);
     if (mapped) return mapped;
   }
 
@@ -60,37 +63,47 @@ function normalise(err: unknown): AppError {
   });
 }
 
-/** Sends the spec §2 error shape: `{ error: { code, message, details?, requestId } }`. */
-export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
-  if (res.headersSent) {
-    next(err);
-    return;
-  }
+/**
+ * Sends the spec §2 error shape: `{ error: { code, message, details?, requestId } }`.
+ *
+ * Stack traces and internal error messages are NEVER sent unless `exposeDetails` is on
+ * (EXPOSE_ERROR_DETAILS=true, default false in every NODE_ENV). The full error is always logged.
+ */
+export function createErrorHandler(options: { exposeDetails: boolean }): ErrorRequestHandler {
+  const expose = options.exposeDetails;
+  return (err, req, res, next) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
 
-  const appError = normalise(err);
-  const log = req.log ?? logger;
+    const appError = normalise(err, expose);
+    const log = req.log ?? logger;
 
-  if (appError.status >= 500) {
-    log.error({ err }, 'unhandled error');
-  } else if (!(err instanceof AppError)) {
-    log.warn({ err }, 'request error');
-  }
+    if (appError.status >= 500) {
+      log.error({ err }, 'unhandled error');
+    } else if (!(err instanceof AppError)) {
+      log.warn({ err }, 'request error');
+    }
 
-  let details: Record<string, unknown> | undefined = appError.details;
-  if (appError.status >= 500 && !isProduction && err instanceof Error) {
-    details = { message: err.message, stack: err.stack?.split('\n') };
-  }
+    let details: Record<string, unknown> | undefined = appError.details;
+    if (appError.status >= 500 && expose && err instanceof Error) {
+      details = { message: err.message, stack: err.stack?.split('\n') };
+    }
 
-  if (appError.retryAfterSec !== undefined) {
-    res.setHeader('Retry-After', String(Math.ceil(appError.retryAfterSec)));
-  }
+    if (appError.retryAfterSec !== undefined) {
+      res.setHeader('Retry-After', String(Math.ceil(appError.retryAfterSec)));
+    }
 
-  res.status(appError.status).json({
-    error: {
-      code: appError.code,
-      message: appError.message,
-      ...(details !== undefined ? { details } : {}),
-      requestId: String(req.id ?? res.getHeader('X-Request-Id') ?? ''),
-    },
-  });
-};
+    res.status(appError.status).json({
+      error: {
+        code: appError.code,
+        message: appError.message,
+        ...(details !== undefined ? { details } : {}),
+        requestId: String(req.id ?? res.getHeader('X-Request-Id') ?? ''),
+      },
+    });
+  };
+}
+
+export const errorHandler = createErrorHandler({ exposeDetails: env.EXPOSE_ERROR_DETAILS });

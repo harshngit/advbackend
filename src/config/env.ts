@@ -44,6 +44,9 @@ const schema = z
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
+    // Include stack traces / internal error messages in API error responses. Debugging only;
+    // never enable on a server reachable from the internet. Errors are always logged in full.
+    EXPOSE_ERROR_DETAILS: booleanString,
     // Number of reverse-proxy hops in front of the API (nginx = 1). Needed for correct client IPs.
     TRUST_PROXY: z.coerce.number().int().min(0).default(0),
     // Browser origins allowed by CORS (admin console, public verify/share pages).

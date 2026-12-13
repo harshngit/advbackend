@@ -29,10 +29,9 @@ describe('GET /health', () => {
 
     expect(res.status).toBe(503);
     expect(res.body.status).toBe('degraded');
-    expect(res.body.checks.redis).toMatchObject({
-      status: 'down',
-      error: 'connection refused',
-    });
+    expect(res.body.checks.redis).toMatchObject({ status: 'down' });
+    // The dependency's error text is internal: hidden unless EXPOSE_ERROR_DETAILS=true.
+    expect(res.body.checks.redis).not.toHaveProperty('error');
     expect(res.body.checks.database.status).toBe('up');
   });
 });

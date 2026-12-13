@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { isProduction } from '../../config/env.js';
+import { env } from '../../config/env.js';
 import { db } from '../../db/kysely.js';
 import { redis } from '../../lib/redis.js';
 import { withTimeout } from '../../lib/timeout.js';
@@ -28,7 +28,8 @@ async function check(name: string, probe: () => Promise<unknown>): Promise<Depen
     return {
       status: 'down',
       latencyMs: Math.round(performance.now() - started),
-      ...(isProduction ? {} : { error: (err as Error).message }),
+      // Internal error text only when explicitly enabled (see EXPOSE_ERROR_DETAILS).
+      ...(env.EXPOSE_ERROR_DETAILS ? { error: (err as Error).message } : {}),
     };
   }
 }

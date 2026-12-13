@@ -6,6 +6,9 @@ coverage/
 !.env.example
 *.log
 secrets/
+keys/
+*.pem
+*.key
 *.p8
 
 # AI working docs (local only)
