@@ -5,6 +5,7 @@ import { ACCESS_TOKEN_TTL_SEC, signAccessToken, type AdvStatus } from '../../lib
 import { logger } from '../../lib/logger.js';
 import { uuidv7 } from '../../lib/uuid.js';
 import { markSessionsRevoked, refreshAuthState } from './auth.cache.js';
+import { avatarUrlFor } from '../files/files.service.js';
 import * as repo from './auth.repo.js';
 import type { AuthSubject, DeviceInfo, Executor } from './auth.repo.js';
 
@@ -133,11 +134,12 @@ export async function buildAuthResult(
     expiresIn: ACCESS_TOKEN_TTL_SEC,
     isNewUser: options.isNewUser,
     next: nextStep(subject, options.signupFlow || options.isNewUser),
-    user: toAuthUser(subject),
+    user: await toAuthUser(subject),
   };
 }
 
-export function toAuthUser(subject: AuthSubject): AuthResult['user'] {
+/** The user object shared by every AuthResult and GET/PATCH /v1/me. */
+export async function toAuthUser(subject: AuthSubject): Promise<AuthResult['user']> {
   return {
     id: subject.id,
     role: subject.role,
@@ -148,7 +150,7 @@ export function toAuthUser(subject: AuthSubject): AuthResult['user'] {
     phoneVerified: subject.phoneVerifiedAt !== null,
     advocateStatus: subject.advStatus,
     premium: subject.premium,
-    avatarUrl: null, // TODO(Module 2, uploads): presigned URL for users.avatar_file_id
+    avatarUrl: await avatarUrlFor(subject.avatarFileId),
     languages: subject.languages,
     city: subject.city,
   };

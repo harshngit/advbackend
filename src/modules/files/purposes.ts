@@ -1,0 +1,105 @@
+import type { UserRole } from '../../lib/jwt.js';
+import type { BucketKind } from '../../lib/s3.js';
+
+/**
+ * Upload rules per file purpose: the ONE place to change allowed types, sizes and who may upload.
+ * (Approved for Module 2; spec-v1 §2: 25 MB a file, 100 MB for video with Premium.)
+ */
+
+const MB = 1024 * 1024;
+
+const IMAGES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic'] as const;
+const PDF = 'application/pdf';
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const VIDEOS = ['video/mp4', 'video/quicktime'] as const;
+const VOICE = ['audio/mp4', 'audio/m4a', 'audio/aac', 'audio/mpeg'] as const;
+
+export interface MimeRule {
+  maxBytes: number;
+  /** Only Premium accounts may upload this type (403 PREMIUM_REQUIRED otherwise). */
+  premium?: boolean;
+}
+
+export interface PurposeRule {
+  /** Allowed MIME types and their size limits. */
+  mimes: Record<string, MimeRule>;
+  /** Roles that may upload; 'system' purposes are created by the server only (403 for users). */
+  uploaders: UserRole[] | 'any' | 'system';
+  /** Counts toward the user's storage quota (5 GB, 50 GB with Premium). */
+  countsTowardQuota: boolean;
+  /** `durationSec` must be sent, 1..maxDurationSec. */
+  maxDurationSec?: number;
+  bucket: BucketKind;
+  /** Any signed-in user may download it (e.g. profile photos); otherwise owner only for now. */
+  readableByAnyUser?: boolean;
+}
+
+const each = (types: readonly string[], rule: MimeRule): Record<string, MimeRule> =>
+  Object.fromEntries(types.map((t) => [t, rule]));
+
+const generalFiles = each([...IMAGES, PDF, DOCX], { maxBytes: 25 * MB });
+
+export const PURPOSES = {
+  avatar: {
+    mimes: each(IMAGES, { maxBytes: 5 * MB }),
+    uploaders: 'any',
+    countsTowardQuota: false,
+    bucket: 'main',
+    readableByAnyUser: true,
+  },
+  verification: {
+    mimes: each([...IMAGES.filter((t) => t !== 'image/webp'), PDF], { maxBytes: 10 * MB }),
+    uploaders: ['advocate'],
+    countsTowardQuota: false,
+    bucket: 'verification',
+  },
+  resume: {
+    mimes: each([PDF, DOCX], { maxBytes: 10 * MB }),
+    uploaders: ['advocate'],
+    countsTowardQuota: true,
+    bucket: 'main',
+  },
+  document: {
+    mimes: generalFiles,
+    uploaders: ['advocate'],
+    countsTowardQuota: true,
+    bucket: 'main',
+  },
+  chat: {
+    mimes: generalFiles,
+    uploaders: 'any',
+    countsTowardQuota: true,
+    bucket: 'main',
+  },
+  broadcast: {
+    mimes: generalFiles,
+    uploaders: ['advocate'],
+    countsTowardQuota: true,
+    bucket: 'main',
+  },
+  post_media: {
+    mimes: {
+      ...each(IMAGES, { maxBytes: 25 * MB }),
+      ...each(VIDEOS, { maxBytes: 100 * MB, premium: true }),
+    },
+    uploaders: ['advocate'],
+    countsTowardQuota: true,
+    bucket: 'main',
+  },
+  note_voice: {
+    mimes: each(VOICE, { maxBytes: 15 * MB }),
+    uploaders: ['advocate'],
+    countsTowardQuota: true,
+    maxDurationSec: 600,
+    bucket: 'main',
+  },
+  report: { mimes: {}, uploaders: 'system', countsTowardQuota: false, bucket: 'main' },
+  act: { mimes: {}, uploaders: 'system', countsTowardQuota: false, bucket: 'main' },
+} as const satisfies Record<string, PurposeRule>;
+
+export type FilePurpose = keyof typeof PURPOSES;
+export const FILE_PURPOSES = Object.keys(PURPOSES) as [FilePurpose, ...FilePurpose[]];
+
+export function purposeRule(purpose: FilePurpose): PurposeRule {
+  return PURPOSES[purpose];
+}

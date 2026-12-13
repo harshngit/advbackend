@@ -96,6 +96,10 @@ const schema = z
     S3_SECRET_ACCESS_KEY: optionalString,
     S3_ENDPOINT: optionalString,
     S3_FORCE_PATH_STYLE: booleanString,
+    // Presigned URL lifetimes (seconds): upload (PUT), download (GET), and avatar download.
+    S3_UPLOAD_URL_TTL_SEC: positiveInt(600),
+    S3_DOWNLOAD_URL_TTL_SEC: positiveInt(300),
+    S3_AVATAR_URL_TTL_SEC: positiveInt(3600),
 
     // Social sign-in: accepted `aud` values. Apple sign-in is currently disabled.
     GOOGLE_OAUTH_CLIENT_IDS: csv,

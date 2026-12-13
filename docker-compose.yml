@@ -36,6 +36,23 @@ services:
       timeout: 3s
       retries: 20
 
+  # S3-compatible object storage for local development and tests (production uses AWS S3).
+  # RustFS is a MinIO-compatible server (MinIO no longer publishes Docker images).
+  # Console: http://localhost:9001 (rustfsadmin / rustfsadmin). Buckets: `npm run s3:init`;
+  # the test suite creates its own buckets.
+  s3:
+    image: rustfs/rustfs:latest
+    restart: unless-stopped
+    environment:
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+      RUSTFS_CONSOLE_ENABLE: 'true'
+    ports:
+      - '${S3_PORT:-9000}:9000'
+      - '${S3_CONSOLE_PORT:-9001}:9001'
+    volumes:
+      - s3data:/data
+
   # `npm run test:docker`: runs the suite on Linux/Node 22 against the services above.
   test:
     image: node:22-bookworm-slim
@@ -47,13 +64,17 @@ services:
     environment:
       TEST_DATABASE_URL: postgres://advocatesos:advocatesos@postgres:5432/advocatesos_test
       TEST_REDIS_URL: redis://redis:6379/1
+      TEST_S3_ENDPOINT: http://s3:9000
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      s3:
+        condition: service_started
     command: ['sh', '-c', 'npm ci --no-audit --no-fund --loglevel=error && npx vitest run']
 
 volumes:
   pgdata:
   redisdata:
+  s3data:

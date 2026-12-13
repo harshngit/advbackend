@@ -8,12 +8,23 @@ export const FREE_QUOTA_BYTES = 5 * 1024 ** 3;
 export async function updateProfile(
   db: Executor,
   userId: string,
-  values: { fullName?: string; languages?: string[]; city?: string | null },
+  values: {
+    fullName?: string;
+    languages?: string[];
+    city?: string | null;
+    avatarFileId?: string | null;
+  },
 ): Promise<void> {
-  const set: { full_name?: string; languages?: string[]; city?: string | null } = {};
+  const set: {
+    full_name?: string;
+    languages?: string[];
+    city?: string | null;
+    avatar_file_id?: string | null;
+  } = {};
   if (values.fullName !== undefined) set.full_name = values.fullName;
   if (values.languages !== undefined) set.languages = values.languages;
   if (values.city !== undefined) set.city = values.city;
+  if (values.avatarFileId !== undefined) set.avatar_file_id = values.avatarFileId;
   await db
     .updateTable('users')
     .set({ ...set, updated_at: new Date() })

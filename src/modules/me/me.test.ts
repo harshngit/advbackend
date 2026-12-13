@@ -267,13 +267,11 @@ describe('PATCH /v1/me', () => {
   it('the new values show up in the next sign-in response too (shared serializer)', async () => {
     const { accessToken } = await signUpClient();
     await patchMe(accessToken, { city: 'Mumbai' });
-    const login = await request(app)
-      .post('/v1/auth/login')
-      .send({
-        identifier: 'client1@example.com',
-        password: 'correct horse battery',
-        device: testDevice(),
-      });
+    const login = await request(app).post('/v1/auth/login').send({
+      identifier: 'client1@example.com',
+      password: 'correct horse battery',
+      device: testDevice(),
+    });
     expect(login.body.user.city).toBe('Mumbai');
   });
 
@@ -303,9 +301,9 @@ describe('PATCH /v1/me', () => {
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
   });
 
-  it('400 naming each locked field: email, phone, role, avatarFileId, advocateStatus, premium', async () => {
+  it('400 naming each locked field: email, phone, role, advocateStatus, premium', async () => {
     const { accessToken, user } = await signUpClient();
-    for (const field of ['email', 'phone', 'role', 'avatarFileId', 'advocateStatus', 'premium']) {
+    for (const field of ['email', 'phone', 'role', 'advocateStatus', 'premium']) {
       const res = await patchMe(accessToken, { [field]: 'x', city: 'Pune' });
       expect(res.status, field).toBe(400);
       expect(res.body.error.details.fields).toEqual([

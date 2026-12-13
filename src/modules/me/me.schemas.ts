@@ -17,11 +17,13 @@ const editable = {
       });
     }),
   city: z.string().trim().min(1).max(100).nullable(),
+  // From the upload flow (purpose avatar); null removes the photo.
+  avatarFileId: z.string().uuid().nullable(),
 };
 const EDITABLE_KEYS = new Set(Object.keys(editable));
 
 /**
- * Unknown or locked keys (email, phone, role, avatarFileId, ...) are rejected one by one, so the
+ * Unknown or locked keys (email, phone, role, ...) are rejected one by one, so the
  * 400 names each offending field in `details.fields[].path`.
  */
 export const patchMeBody = z
@@ -47,6 +49,7 @@ export const patchMeBody = z
     fullName: value.fullName,
     languages: value.languages,
     city: value.city,
+    avatarFileId: value.avatarFileId,
   }));
 
 export type PatchMeBody = z.infer<typeof patchMeBody>;

@@ -7,6 +7,7 @@ import {
 import { z } from 'zod';
 import { ADV_STATUSES } from '../lib/jwt.js';
 import * as s from '../modules/auth/auth.schemas.js';
+import * as filesSchemas from '../modules/files/files.schemas.js';
 import * as meSchemas from '../modules/me/me.schemas.js';
 
 extendZodWithOpenApi(z);
@@ -52,7 +53,14 @@ const AuthUser = registry.register(
     phoneVerified: z.boolean(),
     advocateStatus: z.enum(ADV_STATUSES).nullable(),
     premium: z.boolean(),
-    avatarUrl: z.string().nullable().openapi({ description: 'Always null until avatar uploads exist.' }),
+    avatarUrl: z
+      .string()
+      .nullable()
+      .openapi({
+        description:
+          'Presigned link to the profile photo (valid 1 hour by default); null when none is set. ' +
+          'Do not store it: get a fresh one from GET /v1/me.',
+      }),
     languages: z.array(z.string()),
     city: z.string().nullable(),
   }),
@@ -373,9 +381,11 @@ registry.registerPath({
   method: 'patch',
   path: '/v1/me',
   tags: ['Account'],
-  summary: 'Edit fullName, languages, city (email, phone, role etc. are locked)',
+  summary: 'Edit fullName, languages, city, avatarFileId (email, phone, role etc. are locked)',
   description:
     'Send at least one field. Any other field returns 400 VALIDATION_FAILED naming it. ' +
+    '`avatarFileId`: a completed upload with purpose `avatar` owned by you (someone else\'s or ' +
+    'unknown id → 404, not completed → 409 UPLOAD_NOT_COMPLETE); `null` removes the photo. ' +
     'Returns the same body as GET /v1/me.',
   security: secured,
   request: {
@@ -388,7 +398,127 @@ registry.registerPath({
       },
     },
   },
-  responses: { 200: json(MeResponse, 'Updated account'), ...errors(400, 401, 403) },
+  responses: { 200: json(MeResponse, 'Updated account'), ...errors(400, 401, 403, 404, 409) },
+});
+
+// ---------------------------------------------------------------------------
+// Files (Module 2): presigned S3 uploads
+// ---------------------------------------------------------------------------
+const UploadTicket = registry.register(
+  'UploadTicket',
+  z.object({
+    fileId: z.string().uuid(),
+    uploadUrl: z.string().url().openapi({ description: 'PUT the raw file bytes here.' }),
+    method: z.literal('PUT'),
+    headers: z.record(z.string()).openapi({
+      description: 'Send exactly these headers with the PUT (Content-Type, Content-Length, x-amz-checksum-sha256).',
+    }),
+    expiresAt: z.string().datetime().openapi({ description: 'uploadUrl stops working after this (10 min).' }),
+  }),
+);
+const FileBody = registry.register(
+  'File',
+  z.object({
+    id: z.string().uuid(),
+    purpose: z.enum(filesSchemas.createUploadBody.shape.purpose.options),
+    mime: z.string(),
+    sizeBytes: z.number().int(),
+    sha256: z.string().nullable(),
+    durationSec: z.number().int().nullable(),
+    uploadStatus: z.enum(['pending', 'uploaded']),
+    scanStatus: z.enum(['pending', 'clean', 'infected']),
+    createdAt: z.string().datetime(),
+    completedAt: z.string().datetime().nullable(),
+  }),
+);
+const filesDescription =
+  'Flow: 1) POST /v1/files/uploads → 2) PUT the bytes to uploadUrl with the returned headers → ' +
+  '3) POST /v1/files/{id}/complete → 4) send fileId to the feature route (e.g. PATCH /v1/me).';
+
+registry.registerPath({
+  method: 'post',
+  path: '/v1/files/uploads',
+  tags: ['Files'],
+  summary: 'Step 1: get a presigned upload URL',
+  description:
+    filesDescription +
+    ' Limits per purpose: avatar images 5 MB; verification images/PDF 10 MB; resume PDF/DOCX 10 MB; ' +
+    'document, chat, broadcast images/PDF/DOCX 25 MB; post_media images 25 MB, MP4/MOV 100 MB (Premium); ' +
+    'note_voice audio 15 MB with durationSec 1-600. report and act are system-only (403). ' +
+    'sha256 = hex SHA-256 of the file. Accepts Idempotency-Key.',
+  security: secured,
+  request: {
+    headers: z.object({
+      'Idempotency-Key': z.string().optional().openapi({ description: 'Optional; a UUID. Replays the first response for 24 h.' }),
+    }),
+    body: {
+      content: {
+        'application/json': {
+          schema: filesSchemas.createUploadBody,
+          example: {
+            purpose: 'avatar',
+            mime: 'image/jpeg',
+            sizeBytes: 182044,
+            sha256: '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08',
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    201: json(UploadTicket, 'Upload URL issued'),
+    403: json(ErrorBody, 'FORBIDDEN (role / system purpose) or PREMIUM_REQUIRED (video)'),
+    409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
+    422: json(ErrorBody, 'STORAGE_QUOTA_EXCEEDED (details: bytesUsed, quotaBytes) or IDEMPOTENCY_KEY_REUSED'),
+    503: json(ErrorBody, 'Storage is not configured on this server'),
+    ...errors(400, 401, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/files/{id}/complete',
+  tags: ['Files'],
+  summary: 'Step 3: confirm the upload after the PUT',
+  description:
+    'Checks the object in storage matches the declared size, type and checksum and counts it ' +
+    'toward your storage. Calling it again returns the same file.',
+  security: secured,
+  request: { params: filesSchemas.fileParams },
+  responses: {
+    200: json(FileBody, 'File uploaded'),
+    409: json(ErrorBody, 'UPLOAD_NOT_FOUND: nothing was PUT yet'),
+    422: json(ErrorBody, 'UPLOAD_MISMATCH (start again) or STORAGE_QUOTA_EXCEEDED'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/files/{id}/url',
+  tags: ['Files'],
+  summary: 'Short-lived download link (5 min; avatars 1 hour)',
+  description: 'Your own files; avatars can be read by any signed-in user. Others get 404.',
+  security: secured,
+  request: { params: filesSchemas.fileParams },
+  responses: {
+    200: json(z.object({ url: z.string().url(), expiresAt: z.string().datetime() }), 'Download link'),
+    403: json(ErrorBody, 'FILE_INFECTED'),
+    409: json(ErrorBody, 'UPLOAD_NOT_COMPLETE'),
+    ...errors(400, 401, 404),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/files/{id}',
+  tags: ['Files'],
+  summary: 'Delete one of your files that is not used anywhere',
+  description: 'Frees its storage. A file still in use (avatar, document, message, ...) → 409 FILE_IN_USE.',
+  security: secured,
+  request: { params: filesSchemas.fileParams },
+  responses: {
+    204: { description: 'Deleted' },
+    409: json(ErrorBody, 'FILE_IN_USE'),
+    ...errors(400, 401, 403, 404),
+  },
 });
 
 export function buildOpenApiDocument() {

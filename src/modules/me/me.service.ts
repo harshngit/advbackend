@@ -1,6 +1,8 @@
 import { db } from '../../db/kysely.js';
 import { AppError } from '../../lib/errors.js';
 import * as authRepo from '../auth/auth.repo.js';
+import * as filesRepo from '../files/files.repo.js';
+import { assertOwnFile } from '../files/files.service.js';
 import { toAuthUser, type AuthResult } from '../auth/session.service.js';
 import * as repo from './me.repo.js';
 import type { PatchMeBody } from './me.schemas.js';
@@ -28,7 +30,7 @@ export async function getMe(userId: string): Promise<MeResponse> {
   ]);
 
   return {
-    user: toAuthUser(subject),
+    user: await toAuthUser(subject),
     counts: {
       unreadChat,
       notifications,
@@ -44,8 +46,31 @@ export async function getMe(userId: string): Promise<MeResponse> {
   };
 }
 
-/** PATCH /v1/me: fullName, languages, city. Returns the same body as GET. */
+/**
+ * PATCH /v1/me: fullName, languages, city, avatarFileId. Returns the same body as GET.
+ * A new avatar must be the caller's own uploaded avatar file; the previous one is soft-deleted
+ * (avatars don't count toward the storage quota, so there is no space to give back).
+ */
 export async function updateMe(userId: string, patch: PatchMeBody): Promise<MeResponse> {
-  await repo.updateProfile(db, userId, patch);
+  if (patch.avatarFileId) {
+    await assertOwnFile(userId, patch.avatarFileId, 'avatar', 'avatarFileId');
+  }
+
+  await db.transaction().execute(async (trx) => {
+    let previousAvatar: string | null = null;
+    if (patch.avatarFileId !== undefined) {
+      const row = await trx
+        .selectFrom('users')
+        .select('avatar_file_id')
+        .where('id', '=', userId)
+        .forUpdate()
+        .executeTakeFirst();
+      previousAvatar = row?.avatar_file_id ?? null;
+    }
+    await repo.updateProfile(trx, userId, patch);
+    if (previousAvatar && previousAvatar !== patch.avatarFileId) {
+      await filesRepo.softDelete(trx, previousAvatar);
+    }
+  });
   return getMe(userId);
 }

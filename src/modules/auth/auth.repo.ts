@@ -19,6 +19,7 @@ export interface AuthSubject {
   phoneVerifiedAt: Date | null;
   languages: string[];
   city: string | null;
+  avatarFileId: string | null;
   tokenVersion: number;
   deletionRequestedAt: Date | null;
   advStatus: AdvStatus | null;
@@ -47,6 +48,7 @@ export async function loadAuthSubject(
       'u.phone_verified_at',
       'u.languages',
       'u.city',
+      'u.avatar_file_id',
       'u.token_version',
       'u.deletion_requested_at',
       'a.status as adv_status',
@@ -70,6 +72,7 @@ export async function loadAuthSubject(
     phoneVerifiedAt: row.phone_verified_at,
     languages: row.languages,
     city: row.city,
+    avatarFileId: row.avatar_file_id,
     tokenVersion: row.token_version,
     deletionRequestedAt: row.deletion_requested_at,
     advStatus: row.role === 'advocate' ? ((row.adv_status ?? 'not_started') as AdvStatus) : null,

@@ -381,6 +381,7 @@ export interface Files {
   completed_at: Timestamp | null;
   created_at: Generated<Timestamp>;
   deleted_at: Timestamp | null;
+  duration_sec: number | null;
   encrypted: Generated<boolean>;
   id: Generated<string>;
   key: string;
