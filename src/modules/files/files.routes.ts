@@ -37,6 +37,19 @@ filesRouter.get(
   validate({ params: s.fileParams }),
   asyncHandler(c.getDownloadUrl),
 );
+// Byte routes behind uploadUrl / download links: the signed ?token= is the credential (no bearer token).
+filesRouter.put(
+  '/:id/content',
+  rateLimit({ name: 'files-put', limit: 120, windowSec: 60 }),
+  validate({ params: s.fileParams, query: s.contentQuery }),
+  asyncHandler(c.putContent),
+);
+filesRouter.get(
+  '/:id/content',
+  rateLimit({ name: 'files-get', limit: 600, windowSec: 60 }),
+  validate({ params: s.fileParams, query: s.contentQuery }),
+  asyncHandler(c.getContent),
+);
 filesRouter.delete(
   '/:id',
   authenticate(),

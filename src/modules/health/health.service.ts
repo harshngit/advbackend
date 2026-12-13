@@ -2,6 +2,7 @@ import { sql } from 'kysely';
 import { env } from '../../config/env.js';
 import { db } from '../../db/kysely.js';
 import { redis } from '../../lib/redis.js';
+import { storageHealth, type StorageHealth } from '../../lib/storage.js';
 import { withTimeout } from '../../lib/timeout.js';
 
 const CHECK_TIMEOUT_MS = 2_000;
@@ -12,11 +13,17 @@ export interface DependencyCheck {
   error?: string;
 }
 
+/**
+ * File storage (disk). Only 'down' (configured but not writable) degrades /health; 'not_configured'
+ * and 'low' (uploads refused) keep it 200 so a deploy health check still passes. No paths shown.
+ */
+export type StorageCheck = StorageHealth;
+
 export interface HealthReport {
   status: 'ok' | 'degraded';
   uptimeSec: number;
   timestamp: string;
-  checks: { database: DependencyCheck; redis: DependencyCheck };
+  checks: { database: DependencyCheck; redis: DependencyCheck; storage: StorageCheck };
 }
 
 async function check(name: string, probe: () => Promise<unknown>): Promise<DependencyCheck> {
@@ -35,15 +42,16 @@ async function check(name: string, probe: () => Promise<unknown>): Promise<Depen
 }
 
 export async function getHealth(): Promise<HealthReport> {
-  const [database, redisCheck] = await Promise.all([
+  const [database, redisCheck, storage] = await Promise.all([
     check('database', () => sql`SELECT 1`.execute(db)),
     check('redis', () => redis.ping()),
+    storageHealth(),
   ]);
-  const allUp = database.status === 'up' && redisCheck.status === 'up';
+  const allUp = database.status === 'up' && redisCheck.status === 'up' && storage.status !== 'down';
   return {
     status: allUp ? 'ok' : 'degraded',
     uptimeSec: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
-    checks: { database, redis: redisCheck },
+    checks: { database, redis: redisCheck, storage },
   };
 }

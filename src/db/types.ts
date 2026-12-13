@@ -383,6 +383,7 @@ export interface Files {
   deleted_at: Timestamp | null;
   duration_sec: number | null;
   encrypted: Generated<boolean>;
+  encryption_key_version: number | null;
   id: Generated<string>;
   key: string;
   mime: string;

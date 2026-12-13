@@ -64,7 +64,8 @@ const schema = z
     JWT_KEY_ID: z.string().default('dev'),
     JWT_ISSUER: z.string().default('https://api.advo360.in'),
 
-    // Column-level encryption (trusted-contact phones, case notes).
+    // Column-level encryption (trusted-contact phones, case notes) and encryption of stored
+    // verification documents. Back it up separately: losing it loses that data for good.
     DATA_ENCRYPTION_KEY: aes256Key,
     // Keyed hashes: OTP codes, phone hashes for dedupe/linking.
     HMAC_KEY: secret,
@@ -91,18 +92,16 @@ const schema = z
     FCM_PROJECT_ID: optionalString,
     FCM_SERVICE_ACCOUNT_PATH: optionalString,
 
-    // Object storage: AWS S3 Mumbai by default; set S3_ENDPOINT for MinIO in local development.
-    S3_REGION: z.string().default('ap-south-1'),
-    S3_BUCKET: optionalString,
-    S3_VERIFICATION_BUCKET: optionalString, // separate bucket with tighter IAM
-    S3_ACCESS_KEY_ID: optionalString, // omit on AWS to use the task/instance role
-    S3_SECRET_ACCESS_KEY: optionalString,
-    S3_ENDPOINT: optionalString,
-    S3_FORCE_PATH_STYLE: booleanString,
-    // Presigned URL lifetimes (seconds): upload (PUT), download (GET), and avatar download.
-    S3_UPLOAD_URL_TTL_SEC: positiveInt(600),
-    S3_DOWNLOAD_URL_TTL_SEC: positiveInt(300),
-    S3_AVATAR_URL_TTL_SEC: positiveInt(3600),
+    // File storage on the server's disk. Missing settings never stop the app: file routes answer
+    // 503 STORAGE_UNAVAILABLE, avatarUrl is null and /health shows storage "not_configured".
+    LOCAL_STORAGE_DIR: optionalString, // e.g. /var/advo360/files
+    LOCAL_STORAGE_MIN_FREE_GB: z.coerce.number().min(0).default(5), // uploads refused below this
+    FILE_URL_SECRET: optionalString, // signs upload/download links; at least 32 characters
+    API_BASE_URL: optionalString, // public API origin for file links, e.g. https://api.advsos360.com
+    // Link lifetimes (seconds): upload, download, avatar (avatar expiry is rounded to the hour).
+    FILE_UPLOAD_URL_TTL_SEC: positiveInt(600),
+    FILE_DOWNLOAD_URL_TTL_SEC: positiveInt(300),
+    FILE_AVATAR_URL_TTL_SEC: positiveInt(3600),
 
     // Social sign-in: accepted `aud` values. Apple sign-in is currently disabled.
     GOOGLE_OAUTH_CLIENT_IDS: csv,
@@ -140,8 +139,6 @@ const schema = z
       'JWT_PRIVATE_KEY_PATH',
       'FCM_PROJECT_ID',
       'FCM_SERVICE_ACCOUNT_PATH',
-      'S3_BUCKET',
-      'S3_VERIFICATION_BUCKET',
       'GOOGLE_MAPS_API_KEY',
       'APPLE_IAP_ISSUER_ID',
       'APPLE_IAP_KEY_ID',

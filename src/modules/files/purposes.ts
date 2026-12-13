@@ -1,5 +1,5 @@
 import type { UserRole } from '../../lib/jwt.js';
-import type { BucketKind } from '../../lib/s3.js';
+import type { StorageArea } from '../../lib/storage.js';
 
 /**
  * Upload rules per file purpose: the ONE place to change allowed types, sizes and who may upload.
@@ -29,7 +29,7 @@ export interface PurposeRule {
   countsTowardQuota: boolean;
   /** `durationSec` must be sent, 1..maxDurationSec. */
   maxDurationSec?: number;
-  bucket: BucketKind;
+  bucket: StorageArea;
   /** Any signed-in user may download it (e.g. profile photos); otherwise owner only for now. */
   readableByAnyUser?: boolean;
 }

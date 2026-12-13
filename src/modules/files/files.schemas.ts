@@ -26,3 +26,7 @@ export type CreateUploadBody = z.infer<typeof createUploadBody>;
 
 export const fileParams = z.object({ id: z.string().uuid() });
 export type FileParams = z.infer<typeof fileParams>;
+
+/** Signed link token for the local driver content routes. */
+export const contentQuery = z.object({ token: z.string().max(200).optional() });
+export type ContentQuery = z.infer<typeof contentQuery>;

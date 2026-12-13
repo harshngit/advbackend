@@ -1,9 +1,8 @@
-import { env } from '../../config/env.js';
 import { db } from '../../db/kysely.js';
 import { AppError } from '../../lib/errors.js';
 import type { UserRole } from '../../lib/jwt.js';
 import { logger } from '../../lib/logger.js';
-import * as s3 from '../../lib/s3.js';
+import * as storage from '../../lib/storage.js';
 import { uuidv7 } from '../../lib/uuid.js';
 import * as authRepo from '../auth/auth.repo.js';
 import { PREMIUM_QUOTA_BYTES } from '../me/me.repo.js';
@@ -87,7 +86,7 @@ async function usageFor(
 
 /**
  * POST /v1/files/uploads (spec-v1 §2, §8.4): checks the purpose's rules and the quota, records a
- * pending file and returns a presigned PUT that accepts exactly the declared bytes.
+ * pending file and returns a signed PUT link (our own /v1/files/{id}/content) for exactly those bytes.
  */
 export async function createUpload(caller: Caller, body: CreateUploadBody): Promise<UploadTicket> {
   const rule = purposeRule(body.purpose);
@@ -129,16 +128,24 @@ export async function createUpload(caller: Caller, body: CreateUploadBody): Prom
     throw quotaExceeded({ bytesUsed: usage.bytesUsed, quotaBytes: usage.quotaBytes });
   }
 
-  const bucket = s3.requireBucket(rule.bucket);
+  // Storage checks (503 STORAGE_UNAVAILABLE): configured, key available, disk space.
+  storage.requireStorage();
+  const bucket = rule.bucket;
+  const encryption = storage.encryptionFor(rule.bucket);
+  await storage.checkCapacity(body.sizeBytes);
+
   const id = uuidv7();
   // The key never contains anything the user typed (no filenames).
   const key = `${body.purpose}/${caller.userId}/${id}`;
-  const put = await s3.presignPut({
+  const put = storage.uploadTarget({
+    id,
     bucket,
     key,
     mime: body.mime,
     sizeBytes: body.sizeBytes,
-    sha256Hex: body.sha256,
+    sha256: body.sha256,
+    encrypted: encryption.encrypted,
+    keyVersion: encryption.keyVersion,
   });
   await repo.insertFile(db, {
     id,
@@ -150,6 +157,8 @@ export async function createUpload(caller: Caller, body: CreateUploadBody): Prom
     sha256: body.sha256,
     purpose: body.purpose,
     durationSec: body.durationSec ?? null,
+    encrypted: encryption.encrypted,
+    keyVersion: encryption.keyVersion,
   });
 
   return {
@@ -169,7 +178,7 @@ async function ownFile(userId: string, fileId: string): Promise<repo.FileRow> {
 }
 
 /**
- * POST /v1/files/:id/complete: confirms the object landed in S3 with the declared size, type and
+ * POST /v1/files/:id/complete: confirms the object landed in storage with the declared size, type and
  * checksum, counts it toward the quota and marks it uploaded. Calling it again is a no-op.
  * Virus scanning is not wired up yet: scan_status stays 'pending' (TODO: ClamAV).
  */
@@ -177,19 +186,16 @@ export async function completeUpload(caller: Caller, fileId: string): Promise<Fi
   const file = await ownFile(caller.userId, fileId);
   if (file.upload_status === 'uploaded') return toFileView(file);
 
-  const object = await s3.headObject(file.bucket, file.key);
-  if (!object) {
+  const size = await storage.storedSize(storage.toStoredFile(file));
+  if (size === null) {
     throw AppError.conflict(
       'UPLOAD_NOT_FOUND',
       "We haven't received the file yet. Upload it to uploadUrl, then try again.",
     );
   }
-  const expectedSha = file.sha256 ? s3.hexToBase64(file.sha256) : undefined;
-  const mismatch =
-    object.sizeBytes !== Number(file.size_bytes) ||
-    (object.mime !== undefined && object.mime.split(';')[0]?.trim().toLowerCase() !== file.mime) ||
-    (object.sha256 !== undefined && expectedSha !== undefined && object.sha256 !== expectedSha);
-  if (mismatch) {
+  // The PUT already checked size and SHA-256 before the file was moved into place; this guards
+  // against a file changed on disk meanwhile.
+  if (size !== Number(file.size_bytes)) {
     await repo.softDelete(db, file.id); // the cleanup script removes the object
     throw AppError.businessRule(
       'UPLOAD_MISMATCH',
@@ -252,15 +258,17 @@ export async function getDownloadUrl(
     throw AppError.forbidden('This file was flagged by the virus scan.', 'FILE_INFECTED');
   }
 
-  const ttlSec =
-    file.purpose === 'avatar' ? env.S3_AVATAR_URL_TTL_SEC : env.S3_DOWNLOAD_URL_TTL_SEC;
-  const signed = await s3.presignGet({ bucket: file.bucket, key: file.key, ttlSec });
+  const isAvatar = file.purpose === 'avatar';
+  const signed = storage.downloadUrl(storage.toStoredFile(file), {
+    ttlSec: isAvatar ? storage.fileTtls.avatar : storage.fileTtls.download,
+    stable: isAvatar,
+  });
   return { url: signed.url, expiresAt: signed.expiresAt.toISOString() };
 }
 
 /**
  * DELETE /v1/files/:id: owner only, and only while nothing references the file (409 FILE_IN_USE).
- * Soft delete + quota back; the S3 object is removed by the cleanup script.
+ * Soft delete + quota back; the stored bytes are removed by the cleanup script.
  */
 export async function deleteFile(caller: Caller, fileId: string): Promise<void> {
   await db.transaction().execute(async (trx) => {
@@ -307,15 +315,19 @@ export async function assertOwnFile(
 }
 
 /**
- * Presigned avatar URL for the shared user serializer; null when unset or storage is off.
+ * Signed avatar URL for the shared user serializer; null when unset or storage is off.
  * Never throws: a storage problem must not break sign-in or GET /v1/me (it is logged instead).
  */
 export async function avatarUrlFor(avatarFileId: string | null): Promise<string | null> {
-  if (!avatarFileId || !s3.bucketName('main')) return null;
+  if (!avatarFileId) return null;
   const object = await repo.findAvatarObject(db, avatarFileId);
   if (!object) return null;
+  if (!storage.isStorageConfigured()) return null;
   try {
-    const signed = await s3.presignGet({ ...object, ttlSec: env.S3_AVATAR_URL_TTL_SEC });
+    const signed = storage.downloadUrl(storage.toStoredFile(object), {
+      ttlSec: storage.fileTtls.avatar,
+      stable: true,
+    });
     return signed.url;
   } catch (err) {
     logger.warn({ err, avatarFileId }, 'avatarUrl: could not sign the avatar link');

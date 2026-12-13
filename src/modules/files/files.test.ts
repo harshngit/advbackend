@@ -1,21 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { PutObjectCommand } from '@aws-sdk/client-s3';
 import { sql } from 'kysely';
 import request from 'supertest';
-import { beforeEach, describe, expect, inject, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { bearer, signUpWithGoogle, testDevice } from '../../../tests/helpers/auth.js';
 import { resetState } from '../../../tests/helpers/db.js';
-import { TEST_S3 } from '../../../tests/test-env.js';
+import {
+  getBytes,
+  objectExists,
+  putBytes,
+  writeRawObject,
+} from '../../../tests/helpers/storage.js';
 import { createApp } from '../../app.js';
 import { db } from '../../db/kysely.js';
-import { headObject, s3Client } from '../../lib/s3.js';
 import { refreshAuthState } from '../auth/auth.cache.js';
 import { runFileCleanup } from './files.cleanup.js';
 
 const app = createApp();
 const FIVE_GB = 5_368_709_120;
-const s3Available = inject('s3Available');
-const withS3 = describe.skipIf(!s3Available);
 
 beforeEach(async () => {
   await resetState();
@@ -43,16 +44,9 @@ function uploadBody(bytes: Buffer, purpose = 'document', mime = 'application/pdf
   return { purpose, mime, sizeBytes: bytes.length, sha256: sha256(bytes), ...extra };
 }
 
-/** PUT to S3 like the app does: only the returned headers (fetch sets Content-Length itself). */
-async function putToS3(
-  ticket: Ticket,
-  bytes: Buffer,
-  headerOverrides: Record<string, string> = {},
-) {
-  const headers = { ...ticket.headers, ...headerOverrides };
-  delete headers['Content-Length'];
-  return fetch(ticket.uploadUrl, { method: 'PUT', body: bytes, headers });
-}
+/** PUT to uploadUrl like the app does: the returned headers, optionally overridden. */
+const putUpload = (ticket: Ticket, bytes: Buffer, headerOverrides: Record<string, string> = {}) =>
+  putBytes(app, ticket.uploadUrl, { ...ticket.headers, ...headerOverrides }, bytes);
 
 const complete = (token: string, fileId: string) =>
   request(app).post(`/v1/files/${fileId}/complete`).set(bearer(token));
@@ -71,8 +65,8 @@ async function uploadFile(
 ): Promise<string> {
   const res = await requestUpload(token, uploadBody(bytes, purpose, mime, extra));
   if (res.status !== 201) throw new Error(`uploads ${res.status}: ${JSON.stringify(res.body)}`);
-  const put = await putToS3(res.body as Ticket, bytes);
-  if (!put.ok) throw new Error(`PUT ${put.status}: ${await put.text()}`);
+  const put = await putUpload(res.body as Ticket, bytes);
+  if (!put.ok) throw new Error(`PUT ${put.status}: ${put.body.toString()}`);
   const done = await complete(token, res.body.fileId);
   if (done.status !== 200) throw new Error(`complete ${done.status}: ${JSON.stringify(done.body)}`);
   return res.body.fileId as string;
@@ -247,7 +241,7 @@ describe('POST /v1/files/uploads: validation and rules', () => {
   });
 });
 
-withS3('upload flow (real S3)', () => {
+describe('upload flow', () => {
   it('happy path: request → PUT → complete → download returns the same bytes; quota counted', async () => {
     const { accessToken, user } = await advocate();
     const bytes = bytesOf('%PDF-1.4 a tiny test document');
@@ -256,22 +250,28 @@ withS3('upload flow (real S3)', () => {
     expect(ticketRes.status).toBe(201);
     const ticket = ticketRes.body as Ticket;
     expect(ticket).toMatchObject({ method: 'PUT', fileId: expect.any(String) });
+    expect(ticket.uploadUrl).toBe(
+      `http://api.test/v1/files/${ticket.fileId}/content?token=${encodeURIComponent(
+        new URL(ticket.uploadUrl).searchParams.get('token') ?? '',
+      )}`,
+    );
     expect(ticket.headers).toEqual({
       'Content-Type': 'application/pdf',
       'Content-Length': String(bytes.length),
-      'x-amz-checksum-sha256': Buffer.from(sha256(bytes), 'hex').toString('base64'),
     });
     expect(new Date(ticket.expiresAt).getTime()).toBeGreaterThan(Date.now());
     const pending = await fileRow(ticket.fileId);
     expect(pending).toMatchObject({
       owner_id: user.id,
-      bucket: TEST_S3.bucket,
+      bucket: 'main',
+      encrypted: false,
+      encryption_key_version: null,
       key: `document/${user.id}/${ticket.fileId}`,
       upload_status: 'pending',
       scan_status: 'pending',
     });
 
-    expect((await putToS3(ticket, bytes)).status).toBe(200);
+    expect((await putUpload(ticket, bytes)).status).toBe(200);
     const done = await complete(accessToken, ticket.fileId);
     expect(done.status).toBe(200);
     expect(done.body).toMatchObject({
@@ -293,8 +293,9 @@ withS3('upload flow (real S3)', () => {
     const expiresInSec = (new Date(link.body.expiresAt).getTime() - Date.now()) / 1000;
     expect(expiresInSec).toBeGreaterThan(250);
     expect(expiresInSec).toBeLessThanOrEqual(300);
-    const download = await fetch(link.body.url);
-    expect(Buffer.from(await download.arrayBuffer()).equals(bytes)).toBe(true);
+    const download = await getBytes(app, link.body.url);
+    expect(download.status).toBe(200);
+    expect(download.body.equals(bytes)).toBe(true);
   });
 
   it('complete twice is a no-op (quota counted once)', async () => {
@@ -314,26 +315,22 @@ withS3('upload flow (real S3)', () => {
     expect(res.body.error.code).toBe('UPLOAD_NOT_FOUND');
   });
 
-  it('S3 rejects a PUT with other bytes or another content type', async () => {
+  it('the PUT rejects other bytes (422) or another content type (400)', async () => {
     const { accessToken } = await advocate();
     const bytes = bytesOf('original!');
     const ticket = (await requestUpload(accessToken, uploadBody(bytes))).body as Ticket;
-    expect((await putToS3(ticket, bytesOf('tampered!'))).ok).toBe(false);
-    expect((await putToS3(ticket, bytes, { 'Content-Type': 'text/html' })).ok).toBe(false);
+    expect((await putUpload(ticket, bytesOf('tampered!'))).status).toBe(422);
+    expect((await putUpload(ticket, bytes, { 'Content-Type': 'text/html' })).status).toBe(400);
     expect((await complete(accessToken, ticket.fileId)).status).toBe(409);
   });
 
-  it('422 UPLOAD_MISMATCH when the stored object differs; the file is discarded', async () => {
+  it('422 UPLOAD_MISMATCH when the stored file changed; the file is discarded', async () => {
     const { accessToken, user } = await advocate();
     const bytes = bytesOf('declared');
     const ticket = (await requestUpload(accessToken, uploadBody(bytes))).body as Ticket;
-    await s3Client().send(
-      new PutObjectCommand({
-        Bucket: TEST_S3.bucket,
-        Key: `document/${user.id}/${ticket.fileId}`,
-        Body: bytesOf('something else entirely'),
-        ContentType: 'application/pdf',
-      }),
+    await writeRawObject(
+      { bucket: 'main', key: `document/${user.id}/${ticket.fileId}` },
+      bytesOf('something else entirely'),
     );
     const res = await complete(accessToken, ticket.fileId);
     expect(res.status).toBe(422);
@@ -346,7 +343,7 @@ withS3('upload flow (real S3)', () => {
     const { accessToken, user } = await advocate();
     const bytes = bytesOf('racing upload');
     const ticket = (await requestUpload(accessToken, uploadBody(bytes))).body as Ticket;
-    await putToS3(ticket, bytes);
+    await putUpload(ticket, bytes);
     await setBytesUsed(user.id, FIVE_GB - 1);
     const res = await complete(accessToken, ticket.fileId);
     expect(res.status).toBe(422);
@@ -366,14 +363,14 @@ withS3('upload flow (real S3)', () => {
     expect(video.status).toBe(201);
   });
 
-  it('avatar and verification do not count toward the quota; verification uses its own bucket', async () => {
+  it('avatar and verification do not count toward the quota; verification is stored apart', async () => {
     const { accessToken, user } = await advocate();
     await setBytesUsed(user.id, FIVE_GB);
     const avatarId = await uploadFile(accessToken, bytesOf('png'), 'avatar', 'image/png');
     const kycId = await uploadFile(accessToken, bytesOf('pdf'), 'verification', 'application/pdf');
     expect(await bytesUsed(user.id)).toBe(FIVE_GB);
-    expect((await fileRow(kycId))?.bucket).toBe(TEST_S3.verificationBucket);
-    expect((await fileRow(avatarId))?.bucket).toBe(TEST_S3.bucket);
+    expect((await fileRow(kycId))?.bucket).toBe('verification');
+    expect((await fileRow(avatarId))?.bucket).toBe('main');
   });
 
   it('note_voice stores durationSec', async () => {
@@ -385,7 +382,7 @@ withS3('upload flow (real S3)', () => {
   });
 });
 
-withS3('access to other users’ files', () => {
+describe('access to other users’ files', () => {
   it('404 on complete / url / delete for someone else’s file', async () => {
     const owner = await advocate();
     const other = await advocate();
@@ -431,7 +428,7 @@ withS3('access to other users’ files', () => {
   });
 });
 
-withS3('DELETE /v1/files/:id', () => {
+describe('DELETE /v1/files/:id', () => {
   it('soft-deletes an unused file and gives the space back', async () => {
     const { accessToken, user } = await advocate();
     const bytes = bytesOf('to be deleted');
@@ -456,7 +453,7 @@ withS3('DELETE /v1/files/:id', () => {
   });
 });
 
-withS3('Idempotency-Key on POST /v1/files/uploads', () => {
+describe('Idempotency-Key on POST /v1/files/uploads', () => {
   it('a repeat returns the first response; a different body is 422; no key creates new files', async () => {
     const { accessToken } = await advocate();
     const body = uploadBody(bytesOf('idem'));
@@ -512,7 +509,7 @@ withS3('Idempotency-Key on POST /v1/files/uploads', () => {
   });
 });
 
-withS3('PATCH /v1/me avatarFileId', () => {
+describe('PATCH /v1/me avatarFileId', () => {
   const patchMe = (token: string, body: unknown) =>
     request(app)
       .patch('/v1/me')
@@ -527,8 +524,8 @@ withS3('PATCH /v1/me avatarFileId', () => {
     const res = await patchMe(accessToken, { avatarFileId: avatarId });
     expect(res.status).toBe(200);
     expect(res.body.user.avatarUrl).toEqual(expect.stringContaining(avatarId));
-    const photo = await fetch(res.body.user.avatarUrl);
-    expect(Buffer.from(await photo.arrayBuffer()).equals(bytes)).toBe(true);
+    const photo = await getBytes(app, res.body.user.avatarUrl);
+    expect(photo.body.equals(bytes)).toBe(true);
 
     const row = await db
       .selectFrom('users')
@@ -584,7 +581,7 @@ withS3('PATCH /v1/me avatarFileId', () => {
   });
 });
 
-withS3('cleanup', () => {
+describe('cleanup', () => {
   it('removes stale pending uploads, soft-deleted files (rows + objects) and expired keys', async () => {
     const { accessToken, user } = await advocate();
     const keep = await uploadFile(accessToken, bytesOf('keep me'));
@@ -609,7 +606,7 @@ withS3('cleanup', () => {
       })
       .execute();
 
-    const goneKey = (await fileRow(gone))!.key;
+    const goneRow = (await fileRow(gone))!;
     const report = await runFileCleanup();
     expect(report.stalePending).toEqual({ removed: 1, failed: 0 });
     expect(report.softDeleted).toEqual({ removed: 1, failed: 0 });
@@ -619,6 +616,7 @@ withS3('cleanup', () => {
     expect(await fileRow(gone)).toBeUndefined();
     expect(await fileRow(fresh)).toBeDefined();
     expect(await fileRow(keep)).toBeDefined();
-    expect(await headObject(TEST_S3.bucket, goneKey)).toBeNull();
+    expect(await objectExists(goneRow)).toBe(false);
+    expect(await objectExists((await fileRow(keep))!)).toBe(true);
   });
 });

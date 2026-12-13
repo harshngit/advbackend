@@ -58,7 +58,7 @@ const AuthUser = registry.register(
       .nullable()
       .openapi({
         description:
-          'Presigned link to the profile photo (valid 1 hour by default); null when none is set. ' +
+          'Signed link to the profile photo (expiry rounded to the hour, at least 1 hour left); null when none is set. ' +
           'Do not store it: get a fresh one from GET /v1/me.',
       }),
     languages: z.array(z.string()),
@@ -116,7 +116,17 @@ const HealthBody = z.object({
   status: z.enum(['ok', 'degraded']),
   uptimeSec: z.number(),
   timestamp: z.string().datetime(),
-  checks: z.record(z.object({ status: z.string(), latencyMs: z.number().optional() })),
+  checks: z.record(
+    z.object({
+      status: z.string(),
+      latencyMs: z.number().optional(),
+      freeBytes: z.number().optional(),
+    }),
+  ).openapi({
+    description:
+      'database, redis, storage. storage.status: up | low (uploads refused) | down | not_configured; ' +
+      'only down makes /health 503.',
+  }),
 });
 
 // ---------------------------------------------------------------------------
@@ -402,16 +412,20 @@ registry.registerPath({
 });
 
 // ---------------------------------------------------------------------------
-// Files (Module 2): presigned S3 uploads
+// Files (Module 2): uploads to the server's disk through signed links
 // ---------------------------------------------------------------------------
 const UploadTicket = registry.register(
   'UploadTicket',
   z.object({
     fileId: z.string().uuid(),
-    uploadUrl: z.string().url().openapi({ description: 'PUT the raw file bytes here.' }),
+    uploadUrl: z.string().url().openapi({
+      description:
+        'PUT the raw file bytes here: our own PUT /v1/files/{id}/content?token=… (the token is the credential; no bearer token).',
+    }),
     method: z.literal('PUT'),
     headers: z.record(z.string()).openapi({
-      description: 'Send exactly these headers with the PUT (Content-Type, Content-Length, x-amz-checksum-sha256).',
+      description:
+        'Send exactly these headers with the PUT (Content-Type, Content-Length).',
     }),
     expiresAt: z.string().datetime().openapi({ description: 'uploadUrl stops working after this (10 min).' }),
   }),
@@ -439,7 +453,7 @@ registry.registerPath({
   method: 'post',
   path: '/v1/files/uploads',
   tags: ['Files'],
-  summary: 'Step 1: get a presigned upload URL',
+  summary: 'Step 1: get a signed upload URL',
   description:
     filesDescription +
     ' Limits per purpose: avatar images 5 MB; verification images/PDF 10 MB; resume PDF/DOCX 10 MB; ' +
@@ -470,7 +484,7 @@ registry.registerPath({
     403: json(ErrorBody, 'FORBIDDEN (role / system purpose) or PREMIUM_REQUIRED (video)'),
     409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
     422: json(ErrorBody, 'STORAGE_QUOTA_EXCEEDED (details: bytesUsed, quotaBytes) or IDEMPOTENCY_KEY_REUSED'),
-    503: json(ErrorBody, 'Storage is not configured on this server'),
+    503: json(ErrorBody, 'STORAGE_UNAVAILABLE: storage not configured, disk almost full, or encryption key missing'),
     ...errors(400, 401, 429),
   },
 });
@@ -518,6 +532,56 @@ registry.registerPath({
     204: { description: 'Deleted' },
     409: json(ErrorBody, 'FILE_IN_USE'),
     ...errors(400, 401, 403, 404),
+  },
+});
+
+const contentRequest = {
+  params: filesSchemas.fileParams,
+  query: filesSchemas.contentQuery,
+};
+registry.registerPath({
+  method: 'put',
+  path: '/v1/files/{id}/content',
+  tags: ['Files'],
+  summary: 'Step 2: upload the raw bytes to the signed uploadUrl',
+  description:
+    'Use the exact uploadUrl and headers from POST /v1/files/uploads. No Authorization header: the ' +
+    'signed token is the credential (valid 10 min). Body = the file bytes (not JSON, not multipart). ' +
+    'The server checks size and SHA-256 while streaming. Can be retried until /complete.',
+  request: {
+    ...contentRequest,
+    body: { content: { 'application/octet-stream': { schema: z.string().openapi({ format: 'binary' }) } } },
+  },
+  responses: {
+    200: { description: 'Stored' },
+    400: json(ErrorBody, 'Content-Type or Content-Length differs from what was declared'),
+    403: json(ErrorBody, 'LINK_INVALID: token expired, tampered or for another file'),
+    404: json(ErrorBody, 'File not found'),
+    409: json(ErrorBody, 'UPLOAD_ALREADY_COMPLETE'),
+    413: json(ErrorBody, 'PAYLOAD_TOO_LARGE: more bytes than declared'),
+    422: json(ErrorBody, 'UPLOAD_MISMATCH: size or SHA-256 differs'),
+    503: json(ErrorBody, 'STORAGE_UNAVAILABLE'),
+    ...errors(429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/files/{id}/content',
+  tags: ['Files'],
+  summary: 'Download through a signed link',
+  description:
+    'The url from GET /v1/files/{id}/url or user.avatarUrl. Supports Range requests (206), except ' +
+    'for encrypted verification documents.',
+  request: contentRequest,
+  responses: {
+    200: { description: 'File bytes' },
+    206: { description: 'Partial content (Range)' },
+    403: json(ErrorBody, 'LINK_INVALID or FILE_INFECTED'),
+    404: json(ErrorBody, 'File not found'),
+    416: { description: 'Range not satisfiable' },
+    500: json(ErrorBody, 'FILE_INTEGRITY_FAILED: an encrypted file failed its integrity check'),
+    503: json(ErrorBody, 'STORAGE_UNAVAILABLE'),
+    ...errors(429),
   },
 });
 

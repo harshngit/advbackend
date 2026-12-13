@@ -13,6 +13,8 @@ export interface FileRow {
   upload_status: string;
   scan_status: string;
   duration_sec: number | null;
+  encrypted: boolean;
+  encryption_key_version: number | null;
   completed_at: Date | null;
   deleted_at: Date | null;
   created_at: Date;
@@ -30,6 +32,8 @@ const COLUMNS = [
   'upload_status',
   'scan_status',
   'duration_sec',
+  'encrypted',
+  'encryption_key_version',
   'completed_at',
   'deleted_at',
   'created_at',
@@ -47,6 +51,8 @@ export async function insertFile(
     sha256: string;
     purpose: string;
     durationSec: number | null;
+    encrypted: boolean;
+    keyVersion: number | null;
   },
 ): Promise<FileRow> {
   return db
@@ -61,6 +67,8 @@ export async function insertFile(
       sha256: row.sha256,
       purpose: row.purpose,
       duration_sec: row.durationSec,
+      encrypted: row.encrypted,
+      encryption_key_version: row.keyVersion,
     })
     .returning(COLUMNS)
     .executeTakeFirstOrThrow();
@@ -90,7 +98,7 @@ export async function markUploaded(db: Executor, id: string): Promise<FileRow> {
     .executeTakeFirstOrThrow();
 }
 
-/** Soft delete: the cleanup script removes the S3 object later. */
+/** Soft delete: the cleanup script removes the stored bytes later. */
 export async function softDelete(db: Executor, id: string): Promise<void> {
   await db
     .updateTable('files')
@@ -173,13 +181,10 @@ export async function isAttached(db: Executor, fileId: string): Promise<boolean>
 }
 
 /** For the avatar in the shared user serializer. */
-export async function findAvatarObject(
-  db: Executor,
-  fileId: string,
-): Promise<{ bucket: string; key: string } | undefined> {
+export async function findAvatarObject(db: Executor, fileId: string): Promise<FileRow | undefined> {
   return db
     .selectFrom('files')
-    .select(['bucket', 'key'])
+    .select(COLUMNS)
     .where('id', '=', fileId)
     .where('deleted_at', 'is', null)
     .where('upload_status', '=', 'uploaded')

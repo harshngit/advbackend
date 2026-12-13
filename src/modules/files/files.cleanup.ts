@@ -1,17 +1,20 @@
 import { sql } from 'kysely';
 import { db } from '../../db/kysely.js';
 import { logger } from '../../lib/logger.js';
-import { deleteObject } from '../../lib/s3.js';
+import { isStorageConfigured, removeStored, sweepTempFiles } from '../../lib/storage.js';
 
 /**
  * File cleanup (run by cron through src/scripts/cleanup-files.ts):
- *   1. uploads never confirmed (`pending`) for more than 24 h: S3 object (if any) and row removed;
- *   2. soft-deleted files: S3 object removed, then the row;
- *   3. expired Idempotency-Key rows.
+ *   1. uploads never confirmed (`pending`) for more than 24 h: stored object (if any) and row removed;
+ *   2. soft-deleted files: stored object removed, then the row;
+ *   3. expired Idempotency-Key rows;
+ *   4. `.tmp` upload leftovers older than 1 h.
+ * Without storage settings nothing is removed (rows stay until the files can be deleted too).
  * Safe to run repeatedly; deleting an object that is already gone is not an error.
  */
 const BATCH = 200;
 export const PENDING_MAX_AGE_HOURS = 24;
+const TEMP_MAX_AGE_MS = 60 * 60 * 1000;
 
 interface Candidate {
   id: string;
@@ -23,6 +26,7 @@ export interface CleanupReport {
   stalePending: { removed: number; failed: number };
   softDeleted: { removed: number; failed: number };
   idempotencyKeys: number;
+  tempFiles: number;
 }
 
 async function sweep(
@@ -35,7 +39,7 @@ async function sweep(
     const rows = await load(afterId);
     for (const row of rows) {
       try {
-        await deleteObject(row.bucket, row.key);
+        await removeStored(row);
         await db.deleteFrom('files').where('id', '=', row.id).execute();
         removed += 1;
       } catch (err) {
@@ -50,34 +54,49 @@ async function sweep(
 }
 
 export async function runFileCleanup(): Promise<CleanupReport> {
-  const stalePending = await sweep((afterId) => {
-    let q = db
-      .selectFrom('files')
-      .select(['id', 'bucket', 'key'])
-      .where('upload_status', '=', 'pending')
-      .where('deleted_at', 'is', null)
-      .where(
-        'created_at',
-        '<',
-        sql<Date>`now() - make_interval(hours => ${PENDING_MAX_AGE_HOURS})`,
-      );
-    if (afterId) q = q.where('id', '>', afterId);
-    return q.orderBy('id').limit(BATCH).execute();
-  });
+  const filesOn = isStorageConfigured();
+  if (!filesOn) logger.warn('file cleanup: storage is not configured; skipping stored files');
+  const none = async () => ({ removed: 0, failed: 0 });
 
-  const softDeleted = await sweep((afterId) => {
-    let q = db
-      .selectFrom('files')
-      .select(['id', 'bucket', 'key'])
-      .where('deleted_at', 'is not', null);
-    if (afterId) q = q.where('id', '>', afterId);
-    return q.orderBy('id').limit(BATCH).execute();
-  });
+  const stalePending = !filesOn
+    ? await none()
+    : await sweep((afterId) => {
+        let q = db
+          .selectFrom('files')
+          .select(['id', 'bucket', 'key'])
+          .where('upload_status', '=', 'pending')
+          .where('deleted_at', 'is', null)
+          .where(
+            'created_at',
+            '<',
+            sql<Date>`now() - make_interval(hours => ${PENDING_MAX_AGE_HOURS})`,
+          );
+        if (afterId) q = q.where('id', '>', afterId);
+        return q.orderBy('id').limit(BATCH).execute();
+      });
+
+  const softDeleted = !filesOn
+    ? await none()
+    : await sweep((afterId) => {
+        let q = db
+          .selectFrom('files')
+          .select(['id', 'bucket', 'key'])
+          .where('deleted_at', 'is not', null);
+        if (afterId) q = q.where('id', '>', afterId);
+        return q.orderBy('id').limit(BATCH).execute();
+      });
 
   const keys = await db
     .deleteFrom('idempotency_keys')
     .where('expires_at', '<=', sql<Date>`now()`)
     .executeTakeFirst();
 
-  return { stalePending, softDeleted, idempotencyKeys: Number(keys.numDeletedRows) };
+  const tempFiles = await sweepTempFiles(TEMP_MAX_AGE_MS);
+
+  return {
+    stalePending,
+    softDeleted,
+    idempotencyKeys: Number(keys.numDeletedRows),
+    tempFiles,
+  };
 }
