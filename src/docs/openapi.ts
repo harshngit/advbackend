@@ -7,6 +7,9 @@ import {
 import { z } from 'zod';
 import { ADV_STATUSES } from '../lib/jwt.js';
 import * as s from '../modules/auth/auth.schemas.js';
+import * as courtsSchemas from '../modules/courts/courts.schemas.js';
+import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.config.js';
+import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
 import * as meSchemas from '../modules/me/me.schemas.js';
 
@@ -116,17 +119,19 @@ const HealthBody = z.object({
   status: z.enum(['ok', 'degraded']),
   uptimeSec: z.number(),
   timestamp: z.string().datetime(),
-  checks: z.record(
-    z.object({
-      status: z.string(),
-      latencyMs: z.number().optional(),
-      freeBytes: z.number().optional(),
+  checks: z
+    .record(
+      z.object({
+        status: z.string(),
+        latencyMs: z.number().optional(),
+        freeBytes: z.number().optional(),
+      }),
+    )
+    .openapi({
+      description:
+        'database, redis, storage. storage.status: up | low (uploads refused) | down | not_configured; ' +
+        'only down makes /health 503.',
     }),
-  ).openapi({
-    description:
-      'database, redis, storage. storage.status: up | low (uploads refused) | down | not_configured; ' +
-      'only down makes /health 503.',
-  }),
 });
 
 // ---------------------------------------------------------------------------
@@ -278,7 +283,10 @@ registry.registerPath({
       content: {
         'application/json': {
           schema: s.resetPasswordBody,
-          example: { resetToken: 'REPLACE_WITH_resetToken_FROM_STEP_1', newPassword: 'MyNewPass@2026' },
+          example: {
+            resetToken: 'REPLACE_WITH_resetToken_FROM_STEP_1',
+            newPassword: 'MyNewPass@2026',
+          },
         },
       },
     },
@@ -308,10 +316,7 @@ registry.registerPath({
   summary: "List the signed-in user's active sessions",
   security: secured,
   responses: {
-    200: json(
-      z.object({ items: z.array(Session), nextCursor: z.string().nullable() }),
-      'Sessions',
-    ),
+    200: json(z.object({ items: z.array(Session), nextCursor: z.string().nullable() }), 'Sessions'),
     ...errors(401),
   },
 });
@@ -365,7 +370,9 @@ const MeResponse = registry.register(
       unreadChat: z
         .number()
         .int()
-        .openapi({ description: 'Chat threads with messages from others newer than your read marker' }),
+        .openapi({
+          description: 'Chat threads with messages from others newer than your read marker',
+        }),
       notifications: z.number().int().openapi({ description: 'Unread notifications' }),
       newLeads: z.number().int().openapi({ description: 'Always 0 until the Leads module' }),
       clientRequests: z
@@ -394,7 +401,7 @@ registry.registerPath({
   summary: 'Edit fullName, languages, city, avatarFileId (email, phone, role etc. are locked)',
   description:
     'Send at least one field. Any other field returns 400 VALIDATION_FAILED naming it. ' +
-    '`avatarFileId`: a completed upload with purpose `avatar` owned by you (someone else\'s or ' +
+    "`avatarFileId`: a completed upload with purpose `avatar` owned by you (someone else's or " +
     'unknown id → 404, not completed → 409 UPLOAD_NOT_COMPLETE); `null` removes the photo. ' +
     'Returns the same body as GET /v1/me.',
   security: secured,
@@ -424,10 +431,12 @@ const UploadTicket = registry.register(
     }),
     method: z.literal('PUT'),
     headers: z.record(z.string()).openapi({
-      description:
-        'Send exactly these headers with the PUT (Content-Type, Content-Length).',
+      description: 'Send exactly these headers with the PUT (Content-Type, Content-Length).',
     }),
-    expiresAt: z.string().datetime().openapi({ description: 'uploadUrl stops working after this (10 min).' }),
+    expiresAt: z
+      .string()
+      .datetime()
+      .openapi({ description: 'uploadUrl stops working after this (10 min).' }),
   }),
 );
 const FileBody = registry.register(
@@ -463,7 +472,10 @@ registry.registerPath({
   security: secured,
   request: {
     headers: z.object({
-      'Idempotency-Key': z.string().optional().openapi({ description: 'Optional; a UUID. Replays the first response for 24 h.' }),
+      'Idempotency-Key': z
+        .string()
+        .optional()
+        .openapi({ description: 'Optional; a UUID. Replays the first response for 24 h.' }),
     }),
     body: {
       content: {
@@ -483,8 +495,14 @@ registry.registerPath({
     201: json(UploadTicket, 'Upload URL issued'),
     403: json(ErrorBody, 'FORBIDDEN (role / system purpose) or PREMIUM_REQUIRED (video)'),
     409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
-    422: json(ErrorBody, 'STORAGE_QUOTA_EXCEEDED (details: bytesUsed, quotaBytes) or IDEMPOTENCY_KEY_REUSED'),
-    503: json(ErrorBody, 'STORAGE_UNAVAILABLE: storage not configured, disk almost full, or encryption key missing'),
+    422: json(
+      ErrorBody,
+      'STORAGE_QUOTA_EXCEEDED (details: bytesUsed, quotaBytes) or IDEMPOTENCY_KEY_REUSED',
+    ),
+    503: json(
+      ErrorBody,
+      'STORAGE_UNAVAILABLE: storage not configured, disk almost full, or encryption key missing',
+    ),
     ...errors(400, 401, 429),
   },
 });
@@ -514,7 +532,10 @@ registry.registerPath({
   security: secured,
   request: { params: filesSchemas.fileParams },
   responses: {
-    200: json(z.object({ url: z.string().url(), expiresAt: z.string().datetime() }), 'Download link'),
+    200: json(
+      z.object({ url: z.string().url(), expiresAt: z.string().datetime() }),
+      'Download link',
+    ),
     403: json(ErrorBody, 'FILE_INFECTED'),
     409: json(ErrorBody, 'UPLOAD_NOT_COMPLETE'),
     ...errors(400, 401, 404),
@@ -525,7 +546,8 @@ registry.registerPath({
   path: '/v1/files/{id}',
   tags: ['Files'],
   summary: 'Delete one of your files that is not used anywhere',
-  description: 'Frees its storage. A file still in use (avatar, document, message, ...) → 409 FILE_IN_USE.',
+  description:
+    'Frees its storage. A file still in use (avatar, document, message, ...) → 409 FILE_IN_USE.',
   security: secured,
   request: { params: filesSchemas.fileParams },
   responses: {
@@ -550,7 +572,9 @@ registry.registerPath({
     'The server checks size and SHA-256 while streaming. Can be retried until /complete.',
   request: {
     ...contentRequest,
-    body: { content: { 'application/octet-stream': { schema: z.string().openapi({ format: 'binary' }) } } },
+    body: {
+      content: { 'application/octet-stream': { schema: z.string().openapi({ format: 'binary' }) } },
+    },
   },
   responses: {
     200: { description: 'Stored' },
@@ -585,13 +609,192 @@ registry.registerPath({
   },
 });
 
+// ---------------------------------------------------------------------------
+// Advocate enrolment (verification) and courts
+// ---------------------------------------------------------------------------
+const Verification = registry.register(
+  'Verification',
+  z.object({
+    status: z.enum(ADV_STATUSES).openapi({ description: 'Same value as user.advocateStatus.' }),
+    submissionStatus: z
+      .enum(['draft', 'submitted', 'in_review', 'approved', 'rejected'])
+      .nullable()
+      .openapi({
+        description: 'Status of the current (or latest) submission; null before any step is saved.',
+      }),
+    completedSteps: z.number().int().min(0).max(4),
+    totalSteps: z.literal(4),
+    steps: z.object({
+      photo: z.object({ complete: z.boolean(), fileId: z.string().uuid().nullable() }),
+      details: z.object({
+        complete: z.boolean(),
+        rollName: z.string().nullable(),
+        stateBarCouncil: z.enum(COUNCIL_CODES).nullable(),
+        enrolmentNo: z
+          .string()
+          .nullable()
+          .openapi({ description: 'Normalised, e.g. MAH/1234/2015.' }),
+        enrolmentYear: z.number().int().nullable(),
+        primaryCourtId: z.string().uuid().nullable(),
+        barAssociation: z.string().nullable(),
+        practiceAreas: z.array(z.enum(PRACTICE_AREAS)).nullable(),
+      }),
+      certificate: z.object({ complete: z.boolean(), fileId: z.string().uuid().nullable() }),
+      idCard: z.object({
+        complete: z.boolean(),
+        frontFileId: z.string().uuid().nullable(),
+        backFileId: z.string().uuid().nullable(),
+      }),
+    }),
+    submittedAt: z.string().datetime().nullable(),
+    reviewedAt: z.string().datetime().nullable(),
+    rejectReason: z.string().nullable(),
+    fieldsToFix: z.array(z.string()),
+    timeline: z.array(
+      z.object({
+        key: z.enum([
+          'account_created',
+          'documents_submitted',
+          'roll_checked',
+          'digital_id_issued',
+        ]),
+        label: z.string(),
+        at: z.string().datetime().nullable().openapi({ description: 'null = not reached yet.' }),
+      }),
+    ),
+  }),
+);
+
+const verificationDescription =
+  'Advocates only (clients → 403). Flow: upload each file with POST /v1/files/uploads ' +
+  '(purpose "verification"; the photo must be an image) → save each step with its PUT → POST submit. ' +
+  'Steps can be saved in any order and saved again while the status is not_started or rejected. ' +
+  'While pending → 409 VERIFICATION_PENDING; verified → 409 ALREADY_VERIFIED; suspended → 409 VERIFICATION_LOCKED.';
+const stepErrors = (extra: RouteConfig['responses'] = {}): RouteConfig['responses'] => ({
+  409: json(
+    ErrorBody,
+    'VERIFICATION_PENDING / ALREADY_VERIFIED / VERIFICATION_LOCKED / UPLOAD_NOT_COMPLETE',
+  ),
+  ...errors(400, 401, 403, 404, 429),
+  ...extra,
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/advocates/me/verification',
+  tags: ['Advocate verification'],
+  summary: 'Your enrolment steps, status and timeline',
+  description: verificationDescription,
+  security: secured,
+  responses: { 200: json(Verification, 'Verification state'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/advocates/me/verification/photo',
+  tags: ['Advocate verification'],
+  summary: 'Step 1: profile photo (an image file, purpose verification)',
+  description: verificationDescription,
+  security: secured,
+  request: body(enrolSchemas.photoBody),
+  responses: { 200: json(Verification, 'Saved'), ...stepErrors() },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/advocates/me/verification/details',
+  tags: ['Advocate verification'],
+  summary: 'Step 2: enrolment details',
+  description:
+    verificationDescription +
+    ' enrolmentNo is normalised (upper case, separators → "/") and must look like MAH/1234/2015 → ' +
+    'else 422 ENROLMENT_NUMBER_INVALID. Number used by another account → 409 ENROLMENT_NUMBER_IN_USE. ' +
+    'primaryCourtId must be an active court from GET /v1/courts.',
+  security: secured,
+  request: body(enrolSchemas.detailsBody),
+  responses: {
+    200: json(Verification, 'Saved'),
+    ...stepErrors({
+      409: json(
+        ErrorBody,
+        'ENROLMENT_NUMBER_IN_USE / VERIFICATION_PENDING / ALREADY_VERIFIED / VERIFICATION_LOCKED',
+      ),
+      422: json(ErrorBody, 'ENROLMENT_NUMBER_INVALID'),
+    }),
+  },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/advocates/me/verification/certificate',
+  tags: ['Advocate verification'],
+  summary: 'Step 3: enrolment certificate (image or PDF, purpose verification)',
+  description: verificationDescription,
+  security: secured,
+  request: body(enrolSchemas.certificateBody),
+  responses: { 200: json(Verification, 'Saved'), ...stepErrors() },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/advocates/me/verification/id-card',
+  tags: ['Advocate verification'],
+  summary: 'Step 4: Bar Council ID card, front and back (two different files)',
+  description: verificationDescription,
+  security: secured,
+  request: body(enrolSchemas.idCardBody),
+  responses: { 200: json(Verification, 'Saved'), ...stepErrors() },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/advocates/me/verification/submit',
+  tags: ['Advocate verification'],
+  summary: 'Submit all 4 steps for review',
+  description:
+    verificationDescription +
+    ' Missing steps → 422 VERIFICATION_INCOMPLETE (details.missingSteps). On success the status ' +
+    'becomes pending at once (GET /v1/me shows it with the same token). Accepts Idempotency-Key.',
+  security: secured,
+  request: {
+    headers: z.object({
+      'Idempotency-Key': z
+        .string()
+        .optional()
+        .openapi({ description: 'Optional; a UUID. Replays the first response for 24 h.' }),
+    }),
+  },
+  responses: {
+    200: json(Verification, 'Submitted (status pending)'),
+    ...stepErrors({
+      409: json(
+        ErrorBody,
+        'ENROLMENT_NUMBER_IN_USE / VERIFICATION_PENDING / ALREADY_VERIFIED / VERIFICATION_LOCKED / UPLOAD_NOT_COMPLETE',
+      ),
+      422: json(ErrorBody, 'VERIFICATION_INCOMPLETE / ENROLMENT_NUMBER_INVALID'),
+    }),
+  },
+});
+
+const Court = registry.register('Court', courtsSchemas.courtItem);
+registry.registerPath({
+  method: 'get',
+  path: '/v1/courts',
+  tags: ['Courts'],
+  summary: 'Search active courts (for the primary-court picker)',
+  description:
+    'Any signed-in user. q matches name, district or state. Sorted by name (A→Z); page with nextCursor.',
+  security: secured,
+  request: { query: courtsSchemas.listCourtsQuery },
+  responses: {
+    200: json(z.object({ items: z.array(Court), nextCursor: z.string().nullable() }), 'Courts'),
+    ...errors(400, 401, 429),
+  },
+});
+
 export function buildOpenApiDocument() {
   return new OpenApiGeneratorV3(registry.definitions).generateDocument({
     openapi: '3.0.3',
     info: {
       title: 'AdvocateSOS API',
       version: '0.1.0',
-      description: 'Sign in with `/v1/auth/login` (or `/v1/auth/google`), copy `accessToken`, then click **Authorize** and paste it.',
+      description:
+        'Sign in with `/v1/auth/login` (or `/v1/auth/google`), copy `accessToken`, then click **Authorize** and paste it.',
     },
     servers: [
       { url: 'https://api.advsos360.com', description: 'Production server' },

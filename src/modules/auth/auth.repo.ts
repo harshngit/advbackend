@@ -245,9 +245,10 @@ export async function setDeletionRequested(db: Executor, userId: string, request
 
 export async function getAuthState(db: Executor, userId: string) {
   return db
-    .selectFrom('users')
-    .select(['token_version', 'status'])
-    .where('id', '=', userId)
+    .selectFrom('users as u')
+    .leftJoin('advocate_profiles as a', 'a.user_id', 'u.id')
+    .select(['u.token_version', 'u.status', 'u.role', 'a.status as adv_status'])
+    .where('u.id', '=', userId)
     .executeTakeFirst();
 }
 

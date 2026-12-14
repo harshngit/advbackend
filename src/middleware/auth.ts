@@ -36,7 +36,8 @@ async function fromAccessToken(token: string): Promise<AuthContext> {
   return {
     userId: claims.sub,
     role: claims.role,
-    advStatus: claims.advStatus,
+    // The cached state is current (refreshed on every status change); the claim may be 15 min old.
+    advStatus: state.advStatus !== undefined ? state.advStatus : claims.advStatus,
     premium: claims.premium,
     sessionId: claims.sid,
     via: 'access_token',

@@ -3,6 +3,7 @@ import type { Express } from 'express';
 import request from 'supertest';
 import { vi } from 'vitest';
 import { db } from '../../src/db/kysely.js';
+import { refreshAuthState } from '../../src/modules/auth/auth.cache.js';
 import { socialAuth } from '../../src/lib/social.js';
 
 export function testDevice(overrides: Record<string, unknown> = {}) {
@@ -82,6 +83,7 @@ export async function signInWithGoogle(
 
 export async function setAdvocateStatus(userId: string, status: string) {
   await db.updateTable('advocate_profiles').set({ status }).where('user_id', '=', userId).execute();
+  await refreshAuthState(userId); // as the real status transitions do
 }
 
 export const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
