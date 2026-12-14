@@ -47,11 +47,19 @@ export async function getMe(userId: string): Promise<MeResponse> {
 }
 
 /**
- * PATCH /v1/me: fullName, languages, city, avatarFileId. Returns the same body as GET.
+ * PATCH /v1/me: fullName, languages, city, avatarFileId, bio (advocates only; a client sending
+ * bio gets 403). Returns the same body as GET.
  * A new avatar must be the caller's own uploaded avatar file; the previous one is soft-deleted
  * (avatars don't count toward the storage quota, so there is no space to give back).
  */
-export async function updateMe(userId: string, patch: PatchMeBody): Promise<MeResponse> {
+export async function updateMe(
+  auth: { userId: string; role: 'client' | 'advocate' },
+  patch: PatchMeBody,
+): Promise<MeResponse> {
+  const { userId } = auth;
+  if (patch.bio !== undefined && auth.role !== 'advocate') {
+    throw AppError.forbidden('Only advocates have an About section.');
+  }
   if (patch.avatarFileId) {
     await assertOwnFile(userId, patch.avatarFileId, 'avatar', 'avatarFileId');
   }
@@ -68,6 +76,7 @@ export async function updateMe(userId: string, patch: PatchMeBody): Promise<MeRe
       previousAvatar = row?.avatar_file_id ?? null;
     }
     await repo.updateProfile(trx, userId, patch);
+    if (patch.bio !== undefined) await repo.updateAdvocateBio(trx, userId, patch.bio);
     if (previousAvatar && previousAvatar !== patch.avatarFileId) {
       await filesRepo.softDelete(trx, previousAvatar);
     }

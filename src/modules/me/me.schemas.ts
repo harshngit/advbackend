@@ -1,5 +1,35 @@
 import { z } from 'zod';
 
+export const BIO_MAX = 500;
+
+/**
+ * Plain-text "About" (advocates only). CRLF/CR become LF, control characters other than LF are
+ * removed, 3+ line breaks in a row become 2 (one blank line), and the ends are trimmed.
+ * No HTML handling: the app shows it as plain text.
+ */
+export function normalizeBio(text: string): string {
+  return (
+    text
+      .replace(/\r\n?/g, '\n')
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g, '')
+      .replace(/\n[ \t]*\n(?:[ \t]*\n)+/g, '\n\n')
+      .trim()
+  );
+}
+
+const bio = z
+  .string()
+  .max(20_000)
+  .transform(normalizeBio)
+  .pipe(
+    z.string().refine((v) => Array.from(v).length <= BIO_MAX, {
+      message: `About can be at most ${BIO_MAX} characters.`,
+    }),
+  )
+  .transform((v) => (v === '' ? null : v))
+  .nullable();
+
 /** Fields PATCH /v1/me may change. Everything else on the account is locked here. */
 const editable = {
   fullName: z.string().trim().min(2).max(100),
@@ -19,6 +49,8 @@ const editable = {
   city: z.string().trim().min(1).max(100).nullable(),
   // From the upload flow (purpose avatar); null removes the photo.
   avatarFileId: z.string().uuid().nullable(),
+  // Advocates only (spec-v1 advocate_profiles.bio). null or "" clears it.
+  bio,
 };
 const EDITABLE_KEYS = new Set(Object.keys(editable));
 
@@ -50,6 +82,7 @@ export const patchMeBody = z
     languages: value.languages,
     city: value.city,
     avatarFileId: value.avatarFileId,
+    bio: value.bio,
   }));
 
 export type PatchMeBody = z.infer<typeof patchMeBody>;

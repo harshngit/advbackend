@@ -69,6 +69,10 @@ const AuthUser = registry.register(
       }),
     languages: z.array(z.string()),
     city: z.string().nullable(),
+    bio: z.string().nullable().openapi({
+      description:
+        'Advocate "About" text, plain text with line breaks (max 500 characters). Always null for clients.',
+    }),
   }),
 );
 
@@ -398,11 +402,14 @@ registry.registerPath({
   method: 'patch',
   path: '/v1/me',
   tags: ['Account'],
-  summary: 'Edit fullName, languages, city, avatarFileId (email, phone, role etc. are locked)',
+  summary: 'Edit fullName, languages, city, avatarFileId, bio (email, phone, role etc. are locked)',
   description:
     'Send at least one field. Any other field returns 400 VALIDATION_FAILED naming it. ' +
     "`avatarFileId`: a completed upload with purpose `avatar` owned by you (someone else's or " +
     'unknown id → 404, not completed → 409 UPLOAD_NOT_COMPLETE); `null` removes the photo. ' +
+    '`bio` (advocates only; a client gets 403 FORBIDDEN): plain text, trimmed, control characters ' +
+    'removed except line breaks, 3+ line breaks in a row become 2, max 500 characters (else 400 ' +
+    'with path `bio`); `null` or `""` clears it. ' +
     'Returns the same body as GET /v1/me.',
   security: secured,
   request: {

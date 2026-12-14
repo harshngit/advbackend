@@ -12,5 +12,5 @@ export async function patchMe(
   req: Request<Record<string, string>, unknown, PatchMeBody>,
   res: Response,
 ) {
-  sendResource(res, await service.updateMe(requireAuth(req).userId, req.body));
+  sendResource(res, await service.updateMe(requireAuth(req), req.body));
 }

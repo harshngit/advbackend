@@ -19,6 +19,8 @@ export interface AuthSubject {
   phoneVerifiedAt: Date | null;
   languages: string[];
   city: string | null;
+  /** advocate_profiles.bio; always null for clients. */
+  bio: string | null;
   avatarFileId: string | null;
   tokenVersion: number;
   deletionRequestedAt: Date | null;
@@ -52,6 +54,7 @@ export async function loadAuthSubject(
       'u.token_version',
       'u.deletion_requested_at',
       'a.status as adv_status',
+      'a.bio as adv_bio',
       sql<boolean>`exists (
         select 1 from subscriptions s
         where s.user_id = u.id and s.status in ('active', 'grace')
@@ -72,6 +75,7 @@ export async function loadAuthSubject(
     phoneVerifiedAt: row.phone_verified_at,
     languages: row.languages,
     city: row.city,
+    bio: row.role === 'advocate' ? (row.adv_bio ?? null) : null,
     avatarFileId: row.avatar_file_id,
     tokenVersion: row.token_version,
     deletionRequestedAt: row.deletion_requested_at,

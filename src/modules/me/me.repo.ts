@@ -32,6 +32,15 @@ export async function updateProfile(
     .execute();
 }
 
+/** advocate_profiles.bio ("About"). The profile row is created at advocate sign-up. */
+export async function updateAdvocateBio(db: Executor, userId: string, bio: string | null) {
+  await db
+    .updateTable('advocate_profiles')
+    .set({ bio, updated_at: new Date() })
+    .where('user_id', '=', userId)
+    .execute();
+}
+
 export async function countUnreadNotifications(db: Executor, userId: string): Promise<number> {
   const row = await db
     .selectFrom('notifications')

@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { bearer, signUpWithGoogle, testDevice } from '../../../tests/helpers/auth.js';
+import {
+  bearer,
+  signInWithGoogle,
+  signUpWithGoogle,
+  testDevice,
+} from '../../../tests/helpers/auth.js';
 import { resetState } from '../../../tests/helpers/db.js';
 import { createApp } from '../../app.js';
 import { db } from '../../db/kysely.js';
@@ -336,5 +341,99 @@ describe('PATCH /v1/me', () => {
       fullName: 'Client 2',
       city: null,
     });
+  });
+});
+
+describe('bio ("About", advocates only)', () => {
+  const bioOf = async (userId: string) =>
+    (
+      await db
+        .selectFrom('advocate_profiles')
+        .select('bio')
+        .where('user_id', '=', userId)
+        .executeTakeFirstOrThrow()
+    ).bio;
+
+  it('401 without a token', async () => {
+    const res = await request(app).patch('/v1/me').send({ bio: 'Hello' });
+    expect(res.status).toBe(401);
+  });
+
+  it('advocate: set, edit, shows in GET /v1/me and the next sign-in response', async () => {
+    const { accessToken, user, idToken } = await signUpWithGoogle(app, { role: 'advocate' });
+    expect((await getMe(accessToken)).body.user.bio).toBeNull();
+
+    const set = await patchMe(accessToken, { bio: 'Criminal lawyer in Pune.' });
+    expect(set.status).toBe(200);
+    expect(set.body.user.bio).toBe('Criminal lawyer in Pune.');
+
+    const edit = await patchMe(accessToken, { bio: 'Criminal and family law, Pune.' });
+    expect(edit.body.user.bio).toBe('Criminal and family law, Pune.');
+    expect(await bioOf(user.id)).toBe('Criminal and family law, Pune.');
+    expect((await getMe(accessToken)).body.user.bio).toBe('Criminal and family law, Pune.');
+
+    const again = await signInWithGoogle(app, idToken);
+    expect((again.user as { bio?: string | null }).bio).toBe('Criminal and family law, Pune.');
+  });
+
+  it('null and "" both clear it; whitespace-only clears it too', async () => {
+    const { accessToken, user } = await signUpWithGoogle(app, { role: 'advocate' });
+    for (const empty of [null, '', '   \n\n  ']) {
+      await patchMe(accessToken, { bio: 'Something' });
+      const res = await patchMe(accessToken, { bio: empty });
+      expect(res.status, JSON.stringify(empty)).toBe(200);
+      expect(res.body.user.bio).toBeNull();
+      expect(await bioOf(user.id)).toBeNull();
+    }
+  });
+
+  it('trims, removes control characters (keeps line breaks), collapses 3+ line breaks to 2', async () => {
+    const { accessToken } = await signUpWithGoogle(app, { role: 'advocate' });
+    const res = await patchMe(accessToken, {
+      bio: '  Line one\u0007\u0000\tend\r\nLine two\n\n\n\n\nLine three\n \n \nLast  ',
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.user.bio).toBe('Line oneend\nLine two\n\nLine three\n\nLast');
+  });
+
+  it('keeps HTML as plain text (no server-side processing)', async () => {
+    const { accessToken } = await signUpWithGoogle(app, { role: 'advocate' });
+    const res = await patchMe(accessToken, { bio: '<b>Hi</b> & welcome' });
+    expect(res.body.user.bio).toBe('<b>Hi</b> & welcome');
+  });
+
+  it('500 characters ok (counted after trimming); 501 → 400 with path bio', async () => {
+    const { accessToken } = await signUpWithGoogle(app, { role: 'advocate' });
+    const ok = await patchMe(accessToken, { bio: `  ${'a'.repeat(500)}  ` });
+    expect(ok.status).toBe(200);
+    expect(ok.body.user.bio).toHaveLength(500);
+
+    const tooLong = await patchMe(accessToken, { bio: 'a'.repeat(501) });
+    expect(tooLong.status).toBe(400);
+    expect(tooLong.body.error.code).toBe('VALIDATION_FAILED');
+    expect(tooLong.body.error.details.fields.map((f: { path: string }) => f.path)).toContain('bio');
+
+    const notString = await patchMe(accessToken, { bio: 42 });
+    expect(notString.status).toBe(400);
+    expect(notString.body.error.details.fields[0].path).toBe('bio');
+  });
+
+  it('client: bio is always null; sending it → 403 and nothing changes', async () => {
+    const { accessToken } = await signUpClient();
+    expect((await getMe(accessToken)).body.user.bio).toBeNull();
+    const res = await patchMe(accessToken, { bio: 'Hello', city: 'Pune' });
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+    const after = (await getMe(accessToken)).body.user;
+    expect(after.bio).toBeNull();
+    expect(after.city).toBeNull();
+  });
+
+  it('only changes the caller: another advocate keeps their bio', async () => {
+    const a = await signUpWithGoogle(app, { role: 'advocate' });
+    const b = await signUpWithGoogle(app, { role: 'advocate' });
+    await patchMe(b.accessToken, { bio: 'B bio' });
+    await patchMe(a.accessToken, { bio: 'A bio' });
+    expect(await bioOf(b.user.id)).toBe('B bio');
   });
 });

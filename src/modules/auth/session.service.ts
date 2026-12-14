@@ -34,6 +34,8 @@ export interface AuthResult {
     avatarUrl: string | null;
     languages: string[];
     city: string | null;
+    /** Advocate "About" text (advocate_profiles.bio); always null for clients. */
+    bio: string | null;
   };
 }
 
@@ -153,6 +155,7 @@ export async function toAuthUser(subject: AuthSubject): Promise<AuthResult['user
     avatarUrl: await avatarUrlFor(subject.avatarFileId),
     languages: subject.languages,
     city: subject.city,
+    bio: subject.bio,
   };
 }
 
