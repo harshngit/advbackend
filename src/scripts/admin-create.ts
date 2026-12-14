@@ -14,7 +14,7 @@ import { createAdmin } from '../modules/admin-auth/admin-auth.service.js';
  *   node dist/scripts/admin-create.js --email ops@example.com --name "Ops Lead" --roles verifier,super
  *
  * Prints a one-time temporary password ONCE (to this terminal only; it is never logged or stored
- * in clear). The admin signs in, sets up two-step verification, then changes the password.
+ * in clear). The admin signs in, then changes the password.
  */
 export async function main(argv: string[]): Promise<number> {
   const { values } = parseArgs({
@@ -50,7 +50,7 @@ export async function main(argv: string[]): Promise<number> {
       [
         `Admin created: ${admin.email} (${admin.roles.join(', ')}), id ${admin.id}`,
         `Temporary password (shown once): ${temporaryPassword}`,
-        'Next: sign in at POST /v1/admin/auth/login, set up two-step verification, then change the password.',
+        'Next: sign in at POST /v1/admin/auth/login, then change the password (POST /v1/admin/auth/password).',
         '',
       ].join('\n'),
     );

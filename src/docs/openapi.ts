@@ -862,7 +862,7 @@ const adminBearer = registry.registerComponent('securitySchemes', 'adminBearer',
   scheme: 'bearer',
   bearerFormat: 'JWT',
   description:
-    'Admin access token from POST /v1/admin/auth/mfa/verify (audience advo360-admin). App tokens are refused.',
+    'Admin access token from POST /v1/admin/auth/login (audience advo360-admin). App tokens are refused.',
 });
 const adminSecured = [{ [adminBearer.name]: [] }];
 const ADMIN = ['Admin'];
@@ -890,17 +890,6 @@ const AdminView = registry.register(
     createdAt: z.string().datetime(),
   }),
 );
-const AdminLoginStep = registry.register(
-  'AdminLoginStep',
-  z.object({
-    mfaToken: z.string(),
-    mfaSetupRequired: z.boolean().openapi({
-      description:
-        'true on the first login: call mfa/setup, add the key to an authenticator app, then mfa/verify.',
-    }),
-    expiresIn: z.number().int().openapi({ description: 'mfaToken lifetime in seconds (300).' }),
-  }),
-);
 const AdminAuthResult = registry.register(
   'AdminAuthResult',
   z.object({
@@ -915,43 +904,17 @@ registry.registerPath({
   method: 'post',
   path: '/v1/admin/auth/login',
   tags: ADMIN,
-  summary: 'Admin sign-in, step 1: email + password → mfaToken',
+  summary: 'Admin sign-in: email + password → tokens',
   description:
-    'Wrong email or password → 401 INVALID_CREDENTIALS (same for both). 5 wrong passwords or codes → ' +
-    'locked 15 min (429). 10 / min / IP.' +
+    'Wrong email or password → 401 INVALID_CREDENTIALS (same for both). 5 wrong passwords → locked ' +
+    '15 min (429). 10 / min / IP. Access token 15 min; the refresh token rotates; the session ends ' +
+    'after 30 min idle or 8 h. Two-step verification is off for now.' +
     adminNote,
   request: body(adminSchemas.adminLoginBody),
   responses: {
-    200: json(AdminLoginStep, 'Password OK; now the 6-digit code'),
+    200: json(AdminAuthResult, 'Signed in'),
     ...errors(400, 401, 403, 429),
   },
-});
-registry.registerPath({
-  method: 'post',
-  path: '/v1/admin/auth/mfa/setup',
-  tags: ADMIN,
-  summary: 'Admin sign-in, first time: get the authenticator key',
-  description:
-    'Returns a TOTP secret and an otpauth:// URI (turn it into a QR code, or type the secret into ' +
-    'Google Authenticator / Microsoft Authenticator / 1Password). Already set up → 409 MFA_ALREADY_ENABLED.' +
-    adminNote,
-  request: body(adminSchemas.mfaSetupBody),
-  responses: {
-    200: json(z.object({ secret: z.string(), otpauthUri: z.string() }), 'Authenticator key'),
-    ...errors(400, 401, 403, 409, 429),
-  },
-});
-registry.registerPath({
-  method: 'post',
-  path: '/v1/admin/auth/mfa/verify',
-  tags: ADMIN,
-  summary: 'Admin sign-in, step 2: 6-digit code → tokens',
-  description:
-    'Wrong or reused code → 401 MFA_CODE_INVALID. No key yet → 409 MFA_SETUP_REQUIRED. Access token ' +
-    '15 min; refresh token rotates; the session ends after 30 min idle or 8 h.' +
-    adminNote,
-  request: body(adminSchemas.mfaVerifyBody),
-  responses: { 200: json(AdminAuthResult, 'Signed in'), ...errors(400, 401, 403, 409, 429) },
 });
 registry.registerPath({
   method: 'post',
@@ -1294,8 +1257,7 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'Create an admin (returns a one-time password)',
   description:
-    'The temporary password is shown once; the new admin sets up two-step verification at the first ' +
-    'login and then changes it. Email taken → 409 ADMIN_EXISTS. No Idempotency-Key (the response holds ' +
+    'The temporary password is shown once; the new admin signs in and then changes it. Email taken → 409 ADMIN_EXISTS. No Idempotency-Key (the response holds ' +
     'a password and is never stored); the unique email makes a retry safe.' +
     superNote,
   security: adminSecured,
@@ -1314,16 +1276,6 @@ registry.registerPath({
   security: adminSecured,
   request: { params: adminSchemas.adminIdParams },
   responses: { 200: json(AdminView, 'Disabled'), ...adminErrors(400, 404, 409) },
-});
-registry.registerPath({
-  method: 'post',
-  path: '/v1/admin/admins/{id}/reset-mfa',
-  tags: ADMIN,
-  summary: "Reset an admin's two-step verification (lost phone)",
-  description: 'They set it up again at the next login; their sessions end.' + superNote,
-  security: adminSecured,
-  request: { params: adminSchemas.adminIdParams },
-  responses: { 200: json(AdminView, 'Reset'), ...adminErrors(400, 404) },
 });
 
 /**
@@ -1361,7 +1313,7 @@ export function buildOpenApiDocument() {
         version: '0.1.0',
         description:
           'App: sign in with `/v1/auth/login` (or `/v1/auth/google`), copy `accessToken`, click **Authorize** and paste it under bearerAuth. ' +
-          'Admin: `/v1/admin/auth/login` → `/v1/admin/auth/mfa/setup` (first time) → `/v1/admin/auth/mfa/verify`, then paste the admin `accessToken` under adminBearer.',
+          'Admin: `/v1/admin/auth/login`, then paste the admin `accessToken` under adminBearer.',
       },
       servers: [
         { url: 'https://api.advsos360.com', description: 'Production server' },

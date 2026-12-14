@@ -35,18 +35,22 @@ adminRouter.post(
   validate({ body: as.adminLoginBody }),
   asyncHandler(ac.login),
 );
-adminRouter.post(
-  '/auth/mfa/setup',
-  authIpLimit,
-  validate({ body: as.mfaSetupBody }),
-  asyncHandler(ac.mfaSetup),
-);
-adminRouter.post(
-  '/auth/mfa/verify',
-  authIpLimit,
-  validate({ body: as.mfaVerifyBody }),
-  asyncHandler(ac.mfaVerify),
-);
+// Two-step verification is off for now (ADMIN_MFA_REQUIRED in admin-auth.service.ts). To turn it
+// on, set that flag to true and uncomment these two routes (and their OpenAPI entries).
+// adminRouter.post(
+//   '/auth/mfa/setup',
+//   authIpLimit,
+//   validate({ body: as.mfaSetupBody }),
+//   asyncHandler(ac.mfaSetup),
+// );
+// Two-step verification is off for now (ADMIN_MFA_REQUIRED in admin-auth.service.ts). To turn it
+// on, set that flag to true and uncomment these two routes (and their OpenAPI entries).
+// adminRouter.post(
+//   '/auth/mfa/verify',
+//   authIpLimit,
+//   validate({ body: as.mfaVerifyBody }),
+//   asyncHandler(ac.mfaVerify),
+// );
 adminRouter.post(
   '/auth/refresh',
   refreshLimit,
@@ -152,9 +156,10 @@ adminRouter.post(
   validate({ params: as.adminIdParams }),
   asyncHandler(ac.disableAdmin),
 );
-adminRouter.post(
-  '/admins/:id/reset-mfa',
-  ...superOnly,
-  validate({ params: as.adminIdParams }),
-  asyncHandler(ac.resetMfa),
-);
+// Off with two-step verification (see above):
+// adminRouter.post(
+//   '/admins/:id/reset-mfa',
+//   ...superOnly,
+//   validate({ params: as.adminIdParams }),
+//   asyncHandler(ac.resetMfa),
+// );

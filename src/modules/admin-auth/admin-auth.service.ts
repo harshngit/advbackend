@@ -106,7 +106,18 @@ export interface LoginStep {
 }
 
 /** Step 1: email + password. Unknown, disabled and wrong all give the same 401. */
-export async function login(email: string, password: string, meta: AdminMeta): Promise<LoginStep> {
+/**
+ * Two-step verification (TOTP) for admins. OFF for now by decision (14 Dec 2026): login returns
+ * tokens right after the password. The TOTP code (setupMfa / verifyMfa, the mfa/* routes) is kept
+ * for later; to turn it on, set this to true and uncomment the mfa routes in admin.routes.ts.
+ */
+export const ADMIN_MFA_REQUIRED = false;
+
+export async function login(
+  email: string,
+  password: string,
+  meta: AdminMeta,
+): Promise<AdminAuthResult | LoginStep> {
   const admin = await repo.findAdminByEmail(db, email);
   if (!admin || !admin.password_hash || admin.status !== 'active') {
     await verifyAgainstDummy(password);
@@ -117,6 +128,7 @@ export async function login(email: string, password: string, meta: AdminMeta): P
     await failure(admin.id, meta, 'password');
     throw invalidCredentials();
   }
+  if (!ADMIN_MFA_REQUIRED) return startSession(admin.id, meta, { mfaSetup: false });
   return {
     mfaToken: await signAdminMfaToken(admin.id, admin.token_version),
     mfaSetupRequired: admin.mfa_enabled_at === null,
@@ -185,7 +197,17 @@ export async function verifyMfa(
     throw invalidCode();
   }
 
-  const firstSetup = admin.mfa_enabled_at === null;
+  return startSession(admin.id, meta, { mfaSetup: admin.mfa_enabled_at === null });
+}
+
+/** A new admin session after a successful sign-in: tokens, failures reset, audited. */
+async function startSession(
+  adminId: string,
+  meta: AdminMeta,
+  options: { mfaSetup: boolean },
+): Promise<AdminAuthResult> {
+  const firstSetup = options.mfaSetup;
+  const admin = { id: adminId };
   const sessionId = uuidv7();
   const refresh = newRefreshToken(sessionId);
   await db.transaction().execute(async (trx) => {
