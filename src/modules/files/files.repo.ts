@@ -165,7 +165,9 @@ export async function isAttached(db: Executor, fileId: string): Promise<boolean>
     select (
          exists (select 1 from users where avatar_file_id = ${fileId}::uuid)
       or exists (select 1 from verification_submissions
-                 where ${fileId}::uuid in (photo_file_id, certificate_file_id, id_front_file_id, id_back_file_id))
+                 where documents_purged_at is null
+                   and ${fileId}::uuid in (photo_file_id, certificate_file_id, id_front_file_id, id_back_file_id))
+      or exists (select 1 from digital_ids where photo_file_id = ${fileId}::uuid)
       or exists (select 1 from sos_incidents where report_file_id = ${fileId}::uuid)
       or exists (select 1 from documents where file_id = ${fileId}::uuid)
       or exists (select 1 from messages where file_id = ${fileId}::uuid)

@@ -95,6 +95,9 @@ export const PURPOSES = {
   },
   report: { mimes: {}, uploaders: 'system', countsTowardQuota: false, bucket: 'main' },
   act: { mimes: {}, uploaders: 'system', countsTowardQuota: false, bucket: 'main' },
+  // Copy of the verified enrolment photo, made by the server on approval (Module 4). Shown only on
+  // the public Digital ID verify page; never uploaded by the app, not counted in storage.
+  public_photo: { mimes: {}, uploaders: 'system', countsTowardQuota: false, bucket: 'main' },
 } as const satisfies Record<string, PurposeRule>;
 
 export type FilePurpose = keyof typeof PURPOSES;

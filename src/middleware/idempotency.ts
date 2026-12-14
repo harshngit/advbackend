@@ -8,6 +8,8 @@ import { logger } from '../lib/logger.js';
 const TTL_MS = 24 * 60 * 60 * 1000;
 const KEY_PATTERN = /^[A-Za-z0-9_.:-]{1,255}$/;
 
+type Scope = 'user' | 'admin';
+
 /**
  * `Idempotency-Key` support for create routes (spec-v1 §2): a repeat of the same request with the
  * same key within 24 h returns the first response (header `Idempotent-Replayed: true`) instead of
@@ -19,9 +21,11 @@ const KEY_PATTERN = /^[A-Za-z0-9_.:-]{1,255}$/;
  * - Only successful (2xx) responses are stored; after an error the key is freed so the app can
  *   retry with it.
  *
- * Put it after `authenticate()` and `validate()` (keys are per user; the parsed body is hashed).
+ * Put it after `authenticate()` / `authenticateAdmin()` and `validate()` (keys are per caller; the
+ * parsed body is hashed). `scope: 'admin'` keys belong to admin accounts (admin routes).
  */
-export function idempotency(): RequestHandler {
+export function idempotency(options: { scope?: Scope } = {}): RequestHandler {
+  const scope: Scope = options.scope ?? 'user';
   return (req, res, next) => {
     const run = async () => {
       const header = req.headers['idempotency-key'];
@@ -37,7 +41,7 @@ export function idempotency(): RequestHandler {
           },
         ]);
       }
-      const userId = req.auth?.userId;
+      const userId = scope === 'admin' ? req.admin?.adminId : req.auth?.userId;
       if (!userId) throw AppError.unauthenticated();
 
       const path = req.baseUrl + req.path;
@@ -48,6 +52,7 @@ export function idempotency(): RequestHandler {
       const claimed = await db
         .insertInto('idempotency_keys')
         .values({
+          scope,
           user_id: userId,
           key,
           method: req.method,
@@ -57,7 +62,7 @@ export function idempotency(): RequestHandler {
         })
         .onConflict((oc) =>
           oc
-            .columns(['user_id', 'key'])
+            .columns(['scope', 'user_id', 'key'])
             .doUpdateSet({
               method: req.method,
               path,
@@ -76,6 +81,7 @@ export function idempotency(): RequestHandler {
         const existing = await db
           .selectFrom('idempotency_keys')
           .select(['request_hash', 'response_status', 'response_body'])
+          .where('scope', '=', scope)
           .where('user_id', '=', userId)
           .where('key', '=', key)
           .executeTakeFirst();
@@ -97,7 +103,7 @@ export function idempotency(): RequestHandler {
         return false;
       }
 
-      captureResponse(res, userId, key);
+      captureResponse(res, scope, userId, key);
       return true;
     };
     run().then((proceed) => {
@@ -107,7 +113,7 @@ export function idempotency(): RequestHandler {
 }
 
 /** Stores a 2xx JSON response before it is sent; frees the key for any other outcome. */
-function captureResponse(res: Response, userId: string, key: string): void {
+function captureResponse(res: Response, scope: Scope, userId: string, key: string): void {
   const originalJson = res.json.bind(res);
   let settled = false;
 
@@ -115,6 +121,7 @@ function captureResponse(res: Response, userId: string, key: string): void {
     if (settled) return;
     settled = true;
     db.deleteFrom('idempotency_keys')
+      .where('scope', '=', scope)
       .where('user_id', '=', userId)
       .where('key', '=', key)
       .where('response_status', 'is', null)
@@ -130,6 +137,7 @@ function captureResponse(res: Response, userId: string, key: string): void {
     settled = true;
     db.updateTable('idempotency_keys')
       .set({ response_status: res.statusCode, response_body: JSON.stringify(body ?? null) })
+      .where('scope', '=', scope)
       .where('user_id', '=', userId)
       .where('key', '=', key)
       .execute()

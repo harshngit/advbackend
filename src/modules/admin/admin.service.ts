@@ -1,0 +1,425 @@
+import { db } from '../../db/kysely.js';
+import { AppError } from '../../lib/errors.js';
+import * as storage from '../../lib/storage.js';
+import { insertAudit, listAudit } from '../audit/audit.repo.js';
+import { qrUrlFor } from '../digital-id/digital-id.config.js';
+import * as digitalIdRepo from '../digital-id/digital-id.repo.js';
+import * as enrolment from '../enrolment/enrolment.service.js';
+import type { AdminActor, RollCheck, SubmissionDetails } from '../enrolment/enrolment.service.js';
+import * as enrolmentRepo from '../enrolment/enrolment.repo.js';
+import * as filesRepo from '../files/files.repo.js';
+import * as repo from './admin.repo.js';
+import type { AuditLogsQuery, RejectBody, VerificationsQuery } from './admin.schemas.js';
+
+/**
+ * Admin review API (spec-v1 §6.4): the queue, one submission with its documents, the decisions,
+ * suspend / reinstate, and the audit log. Every read of advocate data and every document link is
+ * written to audit_logs ("every admin read of user data writes an audit_logs row", §4).
+ */
+
+/** Review SLA (spec-v1 §6.3: "ops notified; SLA 24 h"). */
+export const REVIEW_SLA_SEC = 24 * 60 * 60;
+/** Admin document links are short-lived: the link itself is the credential. */
+export const ADMIN_FILE_LINK_TTL_SEC = 5 * 60;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
+
+/** Cursors carry the timestamp with microseconds (as Postgres stores it), so no row is skipped. */
+function encodeCursor(row: { at: string; id: string }): string {
+  return Buffer.from(JSON.stringify([row.at, row.id]), 'utf8').toString('base64url');
+}
+
+function decodeCursor(cursor: string): { at: string; id: string } {
+  try {
+    const value: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (
+      Array.isArray(value) &&
+      value.length === 2 &&
+      typeof value[0] === 'string' &&
+      typeof value[1] === 'string' &&
+      UUID.test(value[1]) &&
+      !Number.isNaN(Date.parse(value[0]))
+    ) {
+      return { at: value[0], id: value[1] };
+    }
+  } catch {
+    // fall through
+  }
+  throw AppError.validation([
+    { location: 'query', path: 'cursor', message: 'Invalid cursor.', code: 'invalid_string' },
+  ]);
+}
+
+const waiting = (submittedAt: Date | string | null) => {
+  const waitingSec = submittedAt
+    ? Math.max(0, Math.floor((Date.now() - new Date(submittedAt).getTime()) / 1000))
+    : 0;
+  return { waitingSec, overdue: waitingSec > REVIEW_SLA_SEC };
+};
+
+const reviewerOf = (id: string | null, name: string | null) => (id ? { id, name } : null);
+
+// ---------------------------------------------------------------------------------------------
+// Queue
+
+export interface QueueItem {
+  id: string;
+  advocateId: string;
+  status: 'submitted' | 'in_review';
+  name: string | null;
+  rollName: string | null;
+  stateBarCouncil: string | null;
+  enrolmentNo: string | null;
+  court: { name: string; district: string | null; state: string } | null;
+  submittedAt: string;
+  waitingSec: number;
+  overdue: boolean;
+  reviewer: { id: string; name: string | null } | null;
+  claimedAt: string | null;
+}
+
+/** GET /v1/admin/verifications: oldest first (first in, first reviewed). */
+export async function queue(query: VerificationsQuery) {
+  const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+  const rows = await repo.listQueue(db, {
+    statuses: query.status ? [query.status] : ['submitted', 'in_review'],
+    council: query.council,
+    state: query.state,
+    district: query.district,
+    after: after ? { submittedAt: after.at, id: after.id } : undefined,
+    limit: query.limit,
+  });
+  const page = rows.slice(0, query.limit);
+  const items: QueueItem[] = page.map((r) => {
+    const details = r.details as unknown as Partial<SubmissionDetails> | null;
+    return {
+      id: r.id,
+      advocateId: r.advocate_id,
+      status: r.status as QueueItem['status'],
+      name: r.full_name,
+      rollName: details?.rollName ?? null,
+      stateBarCouncil: details?.stateBarCouncil ?? null,
+      enrolmentNo: details?.enrolmentNo ?? null,
+      court: r.court_name
+        ? { name: r.court_name, district: r.court_district, state: r.court_state as string }
+        : null,
+      submittedAt: iso(r.submitted_at) as string,
+      ...waiting(r.submitted_at),
+      reviewer: reviewerOf(r.reviewer_id, r.reviewer_name),
+      claimedAt: r.status === 'in_review' ? iso(r.updated_at) : null,
+    };
+  });
+  const last = page.at(-1);
+  return {
+    items,
+    nextCursor:
+      rows.length > query.limit && last ? encodeCursor({ at: last.cursor_at, id: last.id }) : null,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------
+// One submission + document links
+
+const DOCUMENTS = {
+  photo: 'photo_file_id',
+  certificate: 'certificate_file_id',
+  idFront: 'id_front_file_id',
+  idBack: 'id_back_file_id',
+} as const;
+type DocumentKey = keyof typeof DOCUMENTS;
+
+export interface DocumentLink {
+  fileId: string;
+  mime: string;
+  sizeBytes: number;
+  sha256: string | null;
+  url: string;
+  expiresAt: string;
+}
+
+async function signDocument(fileId: string | null): Promise<DocumentLink | null> {
+  if (!fileId) return null;
+  const file = await filesRepo.findLiveFile(db, fileId);
+  if (!file || file.upload_status !== 'uploaded') return null;
+  const signed = storage.downloadUrl(storage.toStoredFile(file), {
+    ttlSec: ADMIN_FILE_LINK_TTL_SEC,
+  });
+  return {
+    fileId: file.id,
+    mime: file.mime,
+    sizeBytes: Number(file.size_bytes),
+    sha256: file.sha256,
+    url: signed.url,
+    expiresAt: signed.expiresAt.toISOString(),
+  };
+}
+
+async function digitalIdView(advocateId: string) {
+  const row = await digitalIdRepo.findLatest(db, advocateId);
+  if (!row) return null;
+  return {
+    id: row.id,
+    idNumber: row.id_number,
+    status: row.revoked_at === null ? ('active' as const) : ('revoked' as const),
+    issuedAt: iso(row.issued_at) as string,
+    revokedAt: iso(row.revoked_at),
+    qrUrl: qrUrlFor(row.qr_token),
+    hasPublicPhoto: row.photo_file_id !== null,
+  };
+}
+
+async function submissionOrThrow(submissionId: string) {
+  const submission = await enrolmentRepo.findSubmissionById(db, submissionId);
+  if (!submission || submission.status === 'draft') {
+    throw AppError.notFound('Submission not found.');
+  }
+  return submission;
+}
+
+/** GET /v1/admin/verifications/:id. Audited: one view row + one row per document link. */
+export async function getSubmission(submissionId: string, actor: AdminActor) {
+  const submission = await submissionOrThrow(submissionId);
+  const details = submission.details as unknown as SubmissionDetails | null;
+  const purged = submission.documents_purged_at !== null;
+
+  const documents = {} as Record<DocumentKey, DocumentLink | null>;
+  for (const key of Object.keys(DOCUMENTS) as DocumentKey[]) {
+    documents[key] = purged ? null : await signDocument(submission[DOCUMENTS[key]]);
+  }
+
+  const [account, history, court, digitalId, reviewer] = await Promise.all([
+    repo.findAccount(db, submission.advocate_id),
+    repo.listHistory(db, submission.advocate_id),
+    details?.primaryCourtId ? repo.findCourt(db, details.primaryCourtId) : undefined,
+    digitalIdView(submission.advocate_id),
+    submission.reviewer_id
+      ? db
+          .selectFrom('admin_users')
+          .select('name')
+          .where('id', '=', submission.reviewer_id)
+          .executeTakeFirst()
+      : undefined,
+  ]);
+
+  const base = { actorType: 'admin' as const, actorId: actor.adminId, ip: actor.ip };
+  await insertAudit(
+    db,
+    {
+      ...base,
+      action: 'verification.view',
+      targetType: 'verification_submission',
+      targetId: submission.id,
+      meta: { advocateId: submission.advocate_id },
+    },
+    ...(Object.entries(documents) as [DocumentKey, DocumentLink | null][])
+      .filter(([, link]) => link !== null)
+      .map(([key, link]) => ({
+        ...base,
+        action: 'verification.file_link',
+        targetType: 'file',
+        targetId: (link as DocumentLink).fileId,
+        meta: { submissionId: submission.id, document: key },
+      })),
+  );
+
+  return {
+    id: submission.id,
+    advocateId: submission.advocate_id,
+    status: submission.status,
+    submittedAt: iso(submission.submitted_at),
+    ...(['submitted', 'in_review'].includes(submission.status)
+      ? waiting(submission.submitted_at)
+      : { waitingSec: null, overdue: false }),
+    reviewer: reviewerOf(submission.reviewer_id, reviewer?.name ?? null),
+    reviewedAt: iso(submission.reviewed_at),
+    details,
+    court: court ?? null,
+    rollCheck: submission.roll_check ?? null,
+    rejectReason: submission.reject_reason,
+    fieldsToFix: submission.fields_to_fix,
+    documents,
+    documentsPurgedAt: iso(submission.documents_purged_at),
+    account: account
+      ? {
+          id: account.id,
+          fullName: account.full_name,
+          email: account.email,
+          phone: account.phone_e164,
+          accountStatus: account.account_status,
+          advocateStatus: account.advocate_status,
+          createdAt: iso(account.created_at),
+        }
+      : null,
+    history: history
+      .filter((h) => h.id !== submission.id)
+      .map((h) => ({
+        id: h.id,
+        status: h.status,
+        submittedAt: iso(h.submitted_at),
+        reviewedAt: iso(h.reviewed_at),
+        rejectReason: h.reject_reason,
+        fieldsToFix: h.fields_to_fix,
+        reviewer: reviewerOf(h.reviewer_id, h.reviewer_name),
+      })),
+    digitalId,
+  };
+}
+
+/** GET /v1/admin/verifications/:id/files/:fileId/url: a fresh 5-minute link (audited). */
+export async function fileLink(submissionId: string, fileId: string, actor: AdminActor) {
+  const submission = await submissionOrThrow(submissionId);
+  const key = (Object.keys(DOCUMENTS) as DocumentKey[]).find(
+    (k) => submission[DOCUMENTS[k]] === fileId,
+  );
+  if (!key || submission.documents_purged_at !== null) {
+    throw AppError.notFound('File not found.');
+  }
+  const link = await signDocument(fileId);
+  if (!link) throw AppError.notFound('File not found.');
+  await insertAudit(db, {
+    actorType: 'admin',
+    actorId: actor.adminId,
+    ip: actor.ip,
+    action: 'verification.file_link',
+    targetType: 'file',
+    targetId: fileId,
+    meta: { submissionId, document: key },
+  });
+  return link;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Decisions (the state machine lives in the enrolment service)
+
+/** The state after a decision: what the admin console shows next. */
+export async function decisionResult(submissionId: string) {
+  const submission = await submissionOrThrow(submissionId);
+  const [account, digitalId] = await Promise.all([
+    repo.findAccount(db, submission.advocate_id),
+    digitalIdView(submission.advocate_id),
+  ]);
+  return {
+    id: submission.id,
+    advocateId: submission.advocate_id,
+    status: submission.status,
+    advocateStatus: account?.advocate_status ?? null,
+    reviewerId: submission.reviewer_id,
+    reviewedAt: iso(submission.reviewed_at),
+    rejectReason: submission.reject_reason,
+    fieldsToFix: submission.fields_to_fix,
+    digitalId,
+  };
+}
+
+export async function startReview(submissionId: string, actor: AdminActor, takeover?: boolean) {
+  await submissionOrThrow(submissionId);
+  await enrolment.startReview(submissionId, actor, { takeover });
+  return decisionResult(submissionId);
+}
+
+export async function approve(submissionId: string, actor: AdminActor, rollCheck: RollCheck) {
+  await submissionOrThrow(submissionId);
+  await enrolment.approve(submissionId, actor, rollCheck);
+  return decisionResult(submissionId);
+}
+
+export async function reject(submissionId: string, actor: AdminActor, body: RejectBody) {
+  await submissionOrThrow(submissionId);
+  await enrolment.reject(submissionId, actor, body);
+  return decisionResult(submissionId);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Advocates
+
+async function advocateView(advocateId: string) {
+  const account = await repo.findAccount(db, advocateId);
+  if (!account || account.role !== 'advocate' || account.advocate_status === null) {
+    throw AppError.notFound('Advocate not found.');
+  }
+  const [digitalId, history] = await Promise.all([
+    digitalIdView(advocateId),
+    repo.listHistory(db, advocateId),
+  ]);
+  return {
+    id: account.id,
+    fullName: account.full_name,
+    email: account.email,
+    phone: account.phone_e164,
+    accountStatus: account.account_status,
+    advocateStatus: account.advocate_status,
+    rollName: account.roll_name,
+    enrolmentNo: account.enrolment_no,
+    stateBarCouncil: account.state_bar_council,
+    verifiedAt: iso(account.verified_at),
+    suspendedAt: iso(account.suspended_at),
+    createdAt: iso(account.created_at),
+    digitalId,
+    submissions: history.map((h) => ({
+      id: h.id,
+      status: h.status,
+      submittedAt: iso(h.submitted_at),
+      reviewedAt: iso(h.reviewed_at),
+    })),
+  };
+}
+
+/** GET /v1/admin/advocates/:id (audited). */
+export async function getAdvocate(advocateId: string, actor: AdminActor) {
+  const view = await advocateView(advocateId);
+  await insertAudit(db, {
+    actorType: 'admin',
+    actorId: actor.adminId,
+    ip: actor.ip,
+    action: 'advocate.view',
+    targetType: 'advocate',
+    targetId: advocateId,
+  });
+  return view;
+}
+
+export async function suspend(advocateId: string, actor: AdminActor, reason: string) {
+  await advocateView(advocateId);
+  await enrolment.suspend(advocateId, actor, reason);
+  return advocateView(advocateId);
+}
+
+export async function reinstate(advocateId: string, actor: AdminActor) {
+  await advocateView(advocateId);
+  await enrolment.reinstate(advocateId, actor);
+  return advocateView(advocateId);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Audit log (super only; reading it is not itself logged)
+
+export async function auditLogs(query: AuditLogsQuery) {
+  const before = query.cursor ? decodeCursor(query.cursor) : undefined;
+  const rows = await listAudit(db, {
+    actorType: query.actorType,
+    actorId: query.actorId,
+    action: query.action,
+    targetType: query.targetType,
+    targetId: query.targetId,
+    before: before ? { createdAt: before.at, id: before.id } : undefined,
+    limit: query.limit,
+  });
+  const page = rows.slice(0, query.limit);
+  const last = page.at(-1);
+  return {
+    items: page.map((r) => ({
+      id: r.id,
+      actorType: r.actor_type,
+      actorId: r.actor_id,
+      action: r.action,
+      targetType: r.target_type,
+      targetId: r.target_id,
+      ip: r.ip,
+      meta: r.meta,
+      createdAt: iso(r.created_at) as string,
+    })),
+    nextCursor:
+      rows.length > query.limit && last ? encodeCursor({ at: last.cursor_at, id: last.id }) : null,
+  };
+}

@@ -6,8 +6,11 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { ADV_STATUSES } from '../lib/jwt.js';
+import * as adminSchemas from '../modules/admin-auth/admin-auth.schemas.js';
+import * as adminReviewSchemas from '../modules/admin/admin.schemas.js';
 import * as s from '../modules/auth/auth.schemas.js';
 import * as courtsSchemas from '../modules/courts/courts.schemas.js';
+import * as digitalIdSchemas from '../modules/digital-id/digital-id.schemas.js';
 import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.config.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
@@ -367,12 +370,9 @@ const MeResponse = registry.register(
   z.object({
     user: AuthUser,
     counts: z.object({
-      unreadChat: z
-        .number()
-        .int()
-        .openapi({
-          description: 'Chat threads with messages from others newer than your read marker',
-        }),
+      unreadChat: z.number().int().openapi({
+        description: 'Chat threads with messages from others newer than your read marker',
+      }),
       notifications: z.number().int().openapi({ description: 'Unread notifications' }),
       newLeads: z.number().int().openapi({ description: 'Always 0 until the Leads module' }),
       clientRequests: z
@@ -649,7 +649,14 @@ const Verification = registry.register(
     submittedAt: z.string().datetime().nullable(),
     reviewedAt: z.string().datetime().nullable(),
     rejectReason: z.string().nullable(),
-    fieldsToFix: z.array(z.string()),
+    fieldsToFix: z.array(z.string()).openapi({
+      description:
+        'From the last rejection; still shown on the new draft while the advocate fixes it.',
+    }),
+    lastDecision: z
+      .object({ status: z.enum(['approved', 'rejected']), reviewedAt: z.string().datetime() })
+      .nullable()
+      .openapi({ description: 'The last admin decision; null before the first one.' }),
     timeline: z.array(
       z.object({
         key: z.enum([
@@ -675,7 +682,7 @@ const stepErrors = (extra: RouteConfig['responses'] = {}): RouteConfig['response
     ErrorBody,
     'VERIFICATION_PENDING / ALREADY_VERIFIED / VERIFICATION_LOCKED / UPLOAD_NOT_COMPLETE',
   ),
-  ...errors(400, 401, 403, 404, 429),
+  ...errors(400, 401, 403, 404),
   ...extra,
 });
 
@@ -783,22 +790,583 @@ registry.registerPath({
   request: { query: courtsSchemas.listCourtsQuery },
   responses: {
     200: json(z.object({ items: z.array(Court), nextCursor: z.string().nullable() }), 'Courts'),
-    ...errors(400, 401, 429),
+    ...errors(400, 401),
   },
 });
 
-export function buildOpenApiDocument() {
-  return new OpenApiGeneratorV3(registry.definitions).generateDocument({
-    openapi: '3.0.3',
-    info: {
-      title: 'AdvocateSOS API',
-      version: '0.1.0',
-      description:
-        'Sign in with `/v1/auth/login` (or `/v1/auth/google`), copy `accessToken`, then click **Authorize** and paste it.',
+// ---------------------------------------------------------------------------
+// Digital ID (advocate) and public verify
+// ---------------------------------------------------------------------------
+const MyDigitalId = registry.register('MyDigitalId', digitalIdSchemas.myDigitalIdResponse);
+const PublicVerification = registry.register(
+  'PublicVerification',
+  digitalIdSchemas.publicVerificationResponse.extend({
+    photoUrl: z.string().url().nullable().openapi({
+      description: 'Public copy of the verified photo; only while status is verified.',
+    }),
+  }),
+);
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/advocates/me/digital-id',
+  tags: ['Advocate verification'],
+  summary: 'Your Digital ID (verified advocates)',
+  description:
+    'Issued when an admin approves the enrolment. Not verified → 403 ADVOCATE_NOT_VERIFIED; ' +
+    'clients → 403 FORBIDDEN; no ID → 404. qrUrl opens the public verify page. walletPassUrl is ' +
+    'null for now.',
+  security: secured,
+  responses: { 200: json(MyDigitalId, 'Digital ID'), ...errors(401, 403, 404) },
+});
+const qrParams = { params: digitalIdSchemas.qrTokenParams };
+registry.registerPath({
+  method: 'get',
+  path: '/v1/public/verify/{qrToken}',
+  tags: ['Public'],
+  summary: 'Check a Digital ID (JSON, no sign-in)',
+  description:
+    'What the QR page shows, as JSON: name on the roll, enrolment no., State Bar Council, ID number, ' +
+    'status verified | suspended | revoked. Never phone, email, documents or ids. 60 / min / IP. ' +
+    'Header X-Robots-Tag: noindex.',
+  request: qrParams,
+  responses: { 200: json(PublicVerification, 'Verification'), ...errors(404, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v/{qrToken}',
+  tags: ['Public'],
+  summary: 'Digital ID verify page (HTML; the QR code target)',
+  description:
+    'Plain HTML page, no scripts, not indexed. The QR code on the Digital ID is ' +
+    'PUBLIC_VERIFY_BASE_URL + /v/{qrToken}. 404 and 429 are HTML pages too.',
+  request: qrParams,
+  responses: {
+    200: { description: 'HTML page', content: { 'text/html': { schema: z.string() } } },
+    404: {
+      description: 'HTML "ID not found" page',
+      content: { 'text/html': { schema: z.string() } },
     },
-    servers: [
-      { url: 'https://api.advsos360.com', description: 'Production server' },
-      { url: 'http://localhost:4000', description: 'Local development' },
-    ],
+    429: {
+      description: 'HTML "Too many checks" page',
+      content: { 'text/html': { schema: z.string() } },
+    },
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Admin API (/v1/admin): admin tokens only (Authorize → adminBearer)
+// ---------------------------------------------------------------------------
+const adminBearer = registry.registerComponent('securitySchemes', 'adminBearer', {
+  type: 'http',
+  scheme: 'bearer',
+  bearerFormat: 'JWT',
+  description:
+    'Admin access token from POST /v1/admin/auth/mfa/verify (audience advo360-admin). App tokens are refused.',
+});
+const adminSecured = [{ [adminBearer.name]: [] }];
+const ADMIN = ['Admin'];
+const adminNote = ' Every /v1/admin route checks the IP allow-list first (403 IP_NOT_ALLOWED).';
+const idempotencyHeader = {
+  headers: z.object({
+    'Idempotency-Key': z
+      .string()
+      .optional()
+      .openapi({ description: 'Optional; a UUID. Replays the first response for 24 h.' }),
+  }),
+};
+const adminErrors = (...codes: number[]) => errors(401, 403, ...codes);
+
+const AdminView = registry.register(
+  'Admin',
+  z.object({
+    id: z.string().uuid(),
+    email: z.string(),
+    name: z.string(),
+    roles: z.array(adminSchemas.adminRole),
+    status: z.enum(['active', 'disabled']),
+    mfaEnabled: z.boolean(),
+    lastLoginAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime(),
+  }),
+);
+const AdminLoginStep = registry.register(
+  'AdminLoginStep',
+  z.object({
+    mfaToken: z.string(),
+    mfaSetupRequired: z.boolean().openapi({
+      description:
+        'true on the first login: call mfa/setup, add the key to an authenticator app, then mfa/verify.',
+    }),
+    expiresIn: z.number().int().openapi({ description: 'mfaToken lifetime in seconds (300).' }),
+  }),
+);
+const AdminAuthResult = registry.register(
+  'AdminAuthResult',
+  z.object({
+    accessToken: z.string(),
+    refreshToken: z.string(),
+    expiresIn: z.number().int(),
+    admin: AdminView,
+  }),
+);
+
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/auth/login',
+  tags: ADMIN,
+  summary: 'Admin sign-in, step 1: email + password → mfaToken',
+  description:
+    'Wrong email or password → 401 INVALID_CREDENTIALS (same for both). 5 wrong passwords or codes → ' +
+    'locked 15 min (429). 10 / min / IP.' +
+    adminNote,
+  request: body(adminSchemas.adminLoginBody),
+  responses: {
+    200: json(AdminLoginStep, 'Password OK; now the 6-digit code'),
+    ...errors(400, 401, 403, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/auth/mfa/setup',
+  tags: ADMIN,
+  summary: 'Admin sign-in, first time: get the authenticator key',
+  description:
+    'Returns a TOTP secret and an otpauth:// URI (turn it into a QR code, or type the secret into ' +
+    'Google Authenticator / Microsoft Authenticator / 1Password). Already set up → 409 MFA_ALREADY_ENABLED.' +
+    adminNote,
+  request: body(adminSchemas.mfaSetupBody),
+  responses: {
+    200: json(z.object({ secret: z.string(), otpauthUri: z.string() }), 'Authenticator key'),
+    ...errors(400, 401, 403, 409, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/auth/mfa/verify',
+  tags: ADMIN,
+  summary: 'Admin sign-in, step 2: 6-digit code → tokens',
+  description:
+    'Wrong or reused code → 401 MFA_CODE_INVALID. No key yet → 409 MFA_SETUP_REQUIRED. Access token ' +
+    '15 min; refresh token rotates; the session ends after 30 min idle or 8 h.' +
+    adminNote,
+  request: body(adminSchemas.mfaVerifyBody),
+  responses: { 200: json(AdminAuthResult, 'Signed in'), ...errors(400, 401, 403, 409, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/auth/refresh',
+  tags: ADMIN,
+  summary: 'New admin tokens (rotates the refresh token)',
+  description: 'Re-use of an old refresh token ends the session.' + adminNote,
+  request: body(adminSchemas.adminRefreshBody),
+  responses: { 200: json(TokenPair, 'New tokens'), ...errors(400, 401, 403, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/auth/logout',
+  tags: ADMIN,
+  summary: 'End this admin session',
+  description: adminNote.trim(),
+  request: body(adminSchemas.adminRefreshBody),
+  responses: { 204: { description: 'Signed out' }, ...errors(400, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/auth/password',
+  tags: ADMIN,
+  summary: 'Change your admin password (min 12 characters)',
+  description: 'Other admin sessions end; this one stays.' + adminNote,
+  security: adminSecured,
+  request: body(adminSchemas.changePasswordBody),
+  responses: { 204: { description: 'Changed' }, ...adminErrors(400, 422, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/me',
+  tags: ADMIN,
+  summary: 'The signed-in admin and roles',
+  description: 'Any admin role.' + adminNote,
+  security: adminSecured,
+  responses: { 200: json(AdminView, 'Admin'), ...adminErrors() },
+});
+
+const Reviewer = z.object({ id: z.string().uuid(), name: z.string().nullable() }).nullable();
+const QueueItem = registry.register(
+  'VerificationQueueItem',
+  z.object({
+    id: z.string().uuid(),
+    advocateId: z.string().uuid(),
+    status: z.enum(['submitted', 'in_review']),
+    name: z.string().nullable(),
+    rollName: z.string().nullable(),
+    stateBarCouncil: z.string().nullable(),
+    enrolmentNo: z.string().nullable(),
+    court: z
+      .object({ name: z.string(), district: z.string().nullable(), state: z.string() })
+      .nullable(),
+    submittedAt: z.string().datetime(),
+    waitingSec: z.number().int(),
+    overdue: z.boolean().openapi({ description: 'Waiting longer than the 24 h SLA.' }),
+    reviewer: Reviewer,
+    claimedAt: z.string().datetime().nullable(),
+  }),
+);
+const DocumentLink = z
+  .object({
+    fileId: z.string().uuid(),
+    mime: z.string(),
+    sizeBytes: z.number().int(),
+    sha256: z.string().nullable(),
+    url: z.string().url(),
+    expiresAt: z.string().datetime(),
+  })
+  .openapi('AdminDocumentLink', {
+    description: '5-minute signed link (the link is the credential).',
   });
+const AdminDigitalId = z
+  .object({
+    id: z.string().uuid(),
+    idNumber: z.string(),
+    status: z.enum(['active', 'revoked']),
+    issuedAt: z.string().datetime(),
+    revokedAt: z.string().datetime().nullable(),
+    qrUrl: z.string().url(),
+    hasPublicPhoto: z.boolean(),
+  })
+  .nullable();
+const SubmissionDetail = registry.register(
+  'AdminVerification',
+  z.object({
+    id: z.string().uuid(),
+    advocateId: z.string().uuid(),
+    status: z.enum(['submitted', 'in_review', 'approved', 'rejected']),
+    submittedAt: z.string().datetime().nullable(),
+    waitingSec: z.number().int().nullable(),
+    overdue: z.boolean(),
+    reviewer: Reviewer,
+    reviewedAt: z.string().datetime().nullable(),
+    details: z.record(z.unknown()).nullable(),
+    court: z
+      .object({
+        id: z.string().uuid(),
+        name: z.string(),
+        kind: z.string(),
+        district: z.string().nullable(),
+        state: z.string(),
+      })
+      .nullable(),
+    rollCheck: z.record(z.unknown()).nullable(),
+    rejectReason: z.string().nullable(),
+    fieldsToFix: z.array(z.string()),
+    documents: z.object({
+      photo: DocumentLink.nullable(),
+      certificate: DocumentLink.nullable(),
+      idFront: DocumentLink.nullable(),
+      idBack: DocumentLink.nullable(),
+    }),
+    documentsPurgedAt: z.string().datetime().nullable(),
+    account: z
+      .object({
+        id: z.string().uuid(),
+        fullName: z.string().nullable(),
+        email: z.string().nullable(),
+        phone: z.string().nullable(),
+        accountStatus: z.string(),
+        advocateStatus: z.string().nullable(),
+        createdAt: z.string().datetime().nullable(),
+      })
+      .nullable(),
+    history: z.array(
+      z.object({
+        id: z.string().uuid(),
+        status: z.string(),
+        submittedAt: z.string().datetime().nullable(),
+        reviewedAt: z.string().datetime().nullable(),
+        rejectReason: z.string().nullable(),
+        fieldsToFix: z.array(z.string()),
+        reviewer: Reviewer,
+      }),
+    ),
+    digitalId: AdminDigitalId,
+  }),
+);
+const DecisionResult = registry.register(
+  'AdminDecisionResult',
+  z.object({
+    id: z.string().uuid(),
+    advocateId: z.string().uuid(),
+    status: z.enum(['submitted', 'in_review', 'approved', 'rejected']),
+    advocateStatus: z.string().nullable(),
+    reviewerId: z.string().uuid().nullable(),
+    reviewedAt: z.string().datetime().nullable(),
+    rejectReason: z.string().nullable(),
+    fieldsToFix: z.array(z.string()),
+    digitalId: AdminDigitalId,
+  }),
+);
+const AdminAdvocate = registry.register(
+  'AdminAdvocate',
+  z.object({
+    id: z.string().uuid(),
+    fullName: z.string().nullable(),
+    email: z.string().nullable(),
+    phone: z.string().nullable(),
+    accountStatus: z.string(),
+    advocateStatus: z.enum(ADV_STATUSES),
+    rollName: z.string().nullable(),
+    enrolmentNo: z.string().nullable(),
+    stateBarCouncil: z.string().nullable(),
+    verifiedAt: z.string().datetime().nullable(),
+    suspendedAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime().nullable(),
+    digitalId: AdminDigitalId,
+    submissions: z.array(
+      z.object({
+        id: z.string().uuid(),
+        status: z.string(),
+        submittedAt: z.string().datetime().nullable(),
+        reviewedAt: z.string().datetime().nullable(),
+      }),
+    ),
+  }),
+);
+const AuditLogItem = registry.register(
+  'AuditLog',
+  z.object({
+    id: z.string().uuid(),
+    actorType: z.enum(['user', 'admin', 'system']),
+    actorId: z.string().uuid().nullable(),
+    action: z.string(),
+    targetType: z.string(),
+    targetId: z.string().uuid().nullable(),
+    ip: z.string().nullable(),
+    meta: z.record(z.unknown()),
+    createdAt: z.string().datetime(),
+  }),
+);
+
+const verifierNote = ' Roles: verifier, super (moderator → 403).' + adminNote;
+const superNote = ' Role: super.' + adminNote;
+const idParam = { params: adminReviewSchemas.idParams };
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/verifications',
+  tags: ADMIN,
+  summary: 'Review queue (oldest first)',
+  description:
+    'Submitted and in-review enrolments, oldest first (page with nextCursor). Filters: status, council ' +
+    '(code, e.g. MAH), state / district of the primary court.' +
+    verifierNote,
+  security: adminSecured,
+  request: { query: adminReviewSchemas.verificationsQuery },
+  responses: {
+    200: json(z.object({ items: z.array(QueueItem), nextCursor: z.string().nullable() }), 'Queue'),
+    ...adminErrors(400),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/verifications/{id}',
+  tags: ADMIN,
+  summary: 'One submission: details, account, 4 document links, history',
+  description:
+    'Writes audit rows (verification.view + one verification.file_link per link). Links last 5 min.' +
+    verifierNote,
+  security: adminSecured,
+  request: idParam,
+  responses: { 200: json(SubmissionDetail, 'Submission'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/verifications/{id}/files/{fileId}/url',
+  tags: ADMIN,
+  summary: 'A fresh 5-minute link for one document (audited)',
+  description: "fileId must be one of the submission's 4 documents." + verifierNote,
+  security: adminSecured,
+  request: { params: adminReviewSchemas.fileLinkParams },
+  responses: { 200: json(DocumentLink, 'Link'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/verifications/{id}/start-review',
+  tags: ADMIN,
+  summary: 'Claim a submission (submitted → in_review)',
+  description:
+    "Again on your own claim: no change. Someone else's claim → 409 VERIFICATION_STATE_CONFLICT " +
+    '(details.reviewer); after 2 h send {"takeover": true} to take it over (audited).' +
+    verifierNote,
+  security: adminSecured,
+  request: { ...idParam, ...body(adminReviewSchemas.startReviewBody) },
+  responses: { 200: json(DecisionResult, 'In review'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/verifications/{id}/approve',
+  tags: ADMIN,
+  summary: 'Approve: advocate verified, Digital ID issued',
+  description:
+    'After checking the roll. Claimed by another verifier → 409 REVIEW_CLAIMED (super may override). ' +
+    'Not submitted / in review → 409 VERIFICATION_STATE_CONFLICT. Accepts Idempotency-Key.' +
+    verifierNote,
+  security: adminSecured,
+  request: { ...idParam, ...idempotencyHeader, ...body(adminReviewSchemas.approveBody) },
+  responses: { 200: json(DecisionResult, 'Approved'), ...adminErrors(400, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/verifications/{id}/reject',
+  tags: ADMIN,
+  summary: 'Reject with a reason (the advocate fixes and resubmits)',
+  description:
+    'reason 10–500 characters; fieldsToFix ⊆ photo, details, certificate, idCard. Same claim rules as ' +
+    'approve. Accepts Idempotency-Key.' +
+    verifierNote,
+  security: adminSecured,
+  request: { ...idParam, ...idempotencyHeader, ...body(adminReviewSchemas.rejectBody) },
+  responses: { 200: json(DecisionResult, 'Rejected'), ...adminErrors(400, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/advocates/{id}',
+  tags: ADMIN,
+  summary: 'One advocate: status, Digital ID, submissions (audited)',
+  description: verifierNote.trim(),
+  security: adminSecured,
+  request: idParam,
+  responses: { 200: json(AdminAdvocate, 'Advocate'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/advocates/{id}/suspend',
+  tags: ADMIN,
+  summary: 'Suspend a verified advocate',
+  description:
+    'Signs the advocate out everywhere, revokes the Digital ID (public page shows "suspended", no ' +
+    'photo). reason 10–500 characters. Accepts Idempotency-Key.' +
+    superNote,
+  security: adminSecured,
+  request: { ...idParam, ...idempotencyHeader, ...body(adminReviewSchemas.suspendBody) },
+  responses: { 200: json(AdminAdvocate, 'Suspended'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/advocates/{id}/reinstate',
+  tags: ADMIN,
+  summary: 'Lift a suspension (the same Digital ID works again)',
+  description: 'Accepts Idempotency-Key.' + superNote,
+  security: adminSecured,
+  request: { ...idParam, ...idempotencyHeader },
+  responses: { 200: json(AdminAdvocate, 'Reinstated'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/audit-logs',
+  tags: ADMIN,
+  summary: 'Audit log (newest first)',
+  description: 'Filters: actorType, actorId, action, targetType, targetId.' + superNote,
+  security: adminSecured,
+  request: { query: adminReviewSchemas.auditLogsQuery },
+  responses: {
+    200: json(
+      z.object({ items: z.array(AuditLogItem), nextCursor: z.string().nullable() }),
+      'Audit log',
+    ),
+    ...adminErrors(400),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/admins',
+  tags: ADMIN,
+  summary: 'List admin accounts',
+  description: superNote.trim(),
+  security: adminSecured,
+  responses: {
+    200: json(z.object({ items: z.array(AdminView), nextCursor: z.null() }), 'Admins'),
+    ...adminErrors(),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/admins',
+  tags: ADMIN,
+  summary: 'Create an admin (returns a one-time password)',
+  description:
+    'The temporary password is shown once; the new admin sets up two-step verification at the first ' +
+    'login and then changes it. Email taken → 409 ADMIN_EXISTS. No Idempotency-Key (the response holds ' +
+    'a password and is never stored); the unique email makes a retry safe.' +
+    superNote,
+  security: adminSecured,
+  request: body(adminSchemas.createAdminBody),
+  responses: {
+    201: json(z.object({ admin: AdminView, temporaryPassword: z.string() }), 'Created'),
+    ...adminErrors(400, 409),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/admins/{id}/disable',
+  tags: ADMIN,
+  summary: 'Disable an admin (all their sessions end)',
+  description: 'Not yourself → 409 CANNOT_DISABLE_SELF.' + superNote,
+  security: adminSecured,
+  request: { params: adminSchemas.adminIdParams },
+  responses: { 200: json(AdminView, 'Disabled'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/admins/{id}/reset-mfa',
+  tags: ADMIN,
+  summary: "Reset an admin's two-step verification (lost phone)",
+  description: 'They set it up again at the next login; their sessions end.' + superNote,
+  security: adminSecured,
+  request: { params: adminSchemas.adminIdParams },
+  responses: { 200: json(AdminView, 'Reset'), ...adminErrors(400, 404) },
+});
+
+/**
+ * 9c: every app-bearer route can answer 403 ACCOUNT_SUSPENDED (authenticate() checks the account on
+ * each request), so it is added to all of them here instead of route by route.
+ */
+function addSuspendedResponses(doc: ReturnType<OpenApiGeneratorV3['generateDocument']>) {
+  for (const item of Object.values(doc.paths ?? {})) {
+    for (const op of Object.values(item as Record<string, unknown>)) {
+      const operation = op as {
+        security?: Record<string, unknown>[];
+        responses?: Record<string, { description: string; content?: unknown }>;
+      };
+      if (!operation?.responses || !operation.security?.some((s) => 'bearerAuth' in s)) continue;
+      const current = operation.responses['403'];
+      if (!current) {
+        operation.responses['403'] = {
+          description: 'ACCOUNT_SUSPENDED',
+          content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
+        };
+      } else if (!current.description.includes('ACCOUNT_SUSPENDED')) {
+        current.description += ' / ACCOUNT_SUSPENDED';
+      }
+    }
+  }
+  return doc;
+}
+
+export function buildOpenApiDocument() {
+  return addSuspendedResponses(
+    new OpenApiGeneratorV3(registry.definitions).generateDocument({
+      openapi: '3.0.3',
+      info: {
+        title: 'AdvocateSOS API',
+        version: '0.1.0',
+        description:
+          'App: sign in with `/v1/auth/login` (or `/v1/auth/google`), copy `accessToken`, click **Authorize** and paste it under bearerAuth. ' +
+          'Admin: `/v1/admin/auth/login` → `/v1/admin/auth/mfa/setup` (first time) → `/v1/admin/auth/mfa/verify`, then paste the admin `accessToken` under adminBearer.',
+      },
+      servers: [
+        { url: 'https://api.advsos360.com', description: 'Production server' },
+        { url: 'http://localhost:4000', description: 'Local development' },
+      ],
+    }),
+  );
 }

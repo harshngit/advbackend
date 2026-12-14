@@ -1,0 +1,56 @@
+import { z } from 'zod';
+import { ADMIN_ROLES } from '../../lib/jwt.js';
+import { PASSWORD_MAX_LENGTH } from '../../lib/password.js';
+
+export const ADMIN_PASSWORD_MIN_LENGTH = 12;
+
+export const adminLoginBody = z
+  .object({
+    email: z.string().trim().toLowerCase().email().max(254),
+    password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+  })
+  .strict();
+
+const mfaToken = z.string().min(20).max(2048);
+
+export const mfaSetupBody = z.object({ mfaToken }).strict();
+export const mfaVerifyBody = z
+  .object({
+    mfaToken,
+    code: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Enter the 6-digit code.'),
+  })
+  .strict();
+
+export const adminRefreshBody = z.object({ refreshToken: z.string().min(1).max(512) }).strict();
+
+export const changePasswordBody = z
+  .object({
+    currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+    newPassword: z
+      .string()
+      .min(ADMIN_PASSWORD_MIN_LENGTH, `Use at least ${ADMIN_PASSWORD_MIN_LENGTH} characters.`)
+      .max(PASSWORD_MAX_LENGTH),
+  })
+  .strict();
+
+export const adminRole = z.enum(ADMIN_ROLES);
+
+export const createAdminBody = z
+  .object({
+    email: z.string().trim().toLowerCase().email().max(254),
+    name: z.string().trim().min(2).max(100),
+    roles: z
+      .array(adminRole)
+      .min(1)
+      .max(3)
+      .refine((r) => new Set(r).size === r.length, 'Roles must not repeat.'),
+  })
+  .strict();
+
+export const adminIdParams = z.object({ id: z.string().uuid() });
+
+export type AdminLoginBody = z.infer<typeof adminLoginBody>;
+export type CreateAdminBody = z.infer<typeof createAdminBody>;

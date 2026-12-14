@@ -27,16 +27,33 @@ export type Numeric = ColumnType<string, number | string, number | string>;
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
+export interface AdminSessions {
+  admin_id: string;
+  created_at: Generated<Timestamp>;
+  expires_at: Timestamp;
+  id: Generated<string>;
+  ip: string | null;
+  last_seen_at: Generated<Timestamp>;
+  refresh_hash: string;
+  revoke_reason: string | null;
+  revoked_at: Timestamp | null;
+  user_agent: string | null;
+}
+
 export interface AdminUsers {
   created_at: Generated<Timestamp>;
   email: string;
+  failed_logins: Generated<number>;
   id: Generated<string>;
   last_login_at: Timestamp | null;
+  locked_until: Timestamp | null;
+  mfa_enabled_at: Timestamp | null;
   mfa_secret: string | null;
   name: string;
   password_hash: string | null;
   roles: string[];
   status: Generated<string>;
+  token_version: Generated<number>;
   updated_at: Generated<Timestamp>;
 }
 
@@ -335,6 +352,7 @@ export interface DigitalIds {
   id: Generated<string>;
   id_number: string;
   issued_at: Generated<Timestamp>;
+  photo_file_id: string | null;
   qr_token: string;
   revoked_at: Timestamp | null;
   updated_at: Generated<Timestamp>;
@@ -424,6 +442,7 @@ export interface IdempotencyKeys {
   request_hash: string;
   response_body: Json | null;
   response_status: number | null;
+  scope: Generated<string>;
   user_id: string;
 }
 
@@ -827,6 +846,7 @@ export interface VerificationSubmissions {
   certificate_file_id: string | null;
   created_at: Generated<Timestamp>;
   details: Json | null;
+  documents_purged_at: Timestamp | null;
   fields_to_fix: Generated<string[]>;
   file_hashes: Json | null;
   id: Generated<string>;
@@ -843,6 +863,7 @@ export interface VerificationSubmissions {
 }
 
 export interface DB {
+  admin_sessions: AdminSessions;
   admin_users: AdminUsers;
   advocate_locations: AdvocateLocations;
   advocate_profiles: AdvocateProfiles;

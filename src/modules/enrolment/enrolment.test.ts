@@ -408,23 +408,70 @@ describe('POST /v1/advocates/me/verification/submit', () => {
   });
 });
 
+describe('9b: a failed details save creates no draft', () => {
+  it('409 ENROLMENT_NUMBER_IN_USE, 422 invalid number and 400 unknown court leave no submission', async () => {
+    const court = await insertCourt();
+    await completeSteps(court, 'MAH/2222/2016');
+    const other = await advocate();
+    // Claim the number on the first account's profile, as submit would
+    await db
+      .updateTable('advocate_profiles')
+      .set({ enrolment_no: 'MAH/2222/2016', status: 'pending' })
+      .where('enrolment_no', 'is', null)
+      .where('user_id', '!=', other.user.id)
+      .execute();
+    const taken = await put(
+      other.accessToken,
+      'details',
+      details(court, { enrolmentNo: 'MAH/2222/2016' }),
+    );
+    expect(taken.status).toBe(409);
+    expect(taken.body.error.code).toBe('ENROLMENT_NUMBER_IN_USE');
+    const invalid = await put(
+      other.accessToken,
+      'details',
+      details(court, { enrolmentNo: 'MAH 12' }),
+    );
+    expect(invalid.status).toBe(422);
+    const noCourt = await put(
+      other.accessToken,
+      'details',
+      details(randomUUID(), { enrolmentNo: 'MAH/3333/2016' }),
+    );
+    expect(noCourt.status).toBe(400);
+    const rows = await db
+      .selectFrom('verification_submissions')
+      .select('id')
+      .where('advocate_id', '=', other.user.id)
+      .execute();
+    expect(rows).toHaveLength(0);
+    expect((await get(other.accessToken)).body).toMatchObject({
+      submissionStatus: null,
+      completedSteps: 0,
+      lastDecision: null,
+    });
+  });
+});
+
 describe('state machine (admin transitions, called directly)', () => {
   async function submitted() {
     const court = await insertCourt();
     const s = await completeSteps(court);
     await submit(s.token);
     const submission = await submissionOf(s.userId);
-    return { ...s, submissionId: submission.id, adminId: await insertAdmin(), court };
+    const adminId = await insertAdmin();
+    const actor = { adminId, roles: ['verifier'], ip: null };
+    return { ...s, submissionId: submission.id, adminId, actor, court };
   }
 
   it('start review â†’ approve: verified, verified_at set, timeline roll check, gate opens', async () => {
-    const { token, userId, submissionId, adminId } = await submitted();
-    await service.startReview(submissionId, adminId);
+    const { token, userId, submissionId, adminId, actor } = await submitted();
+    await service.startReview(submissionId, actor);
     let sub = await submissionOf(userId);
     expect(sub).toMatchObject({ status: 'in_review', reviewer_id: adminId });
     expect((await get(token)).body.submissionStatus).toBe('in_review');
 
-    await service.approve(submissionId, adminId, {
+    await service.approve(submissionId, actor, {
       source: 'manual',
       matchedName: 'Asha Kulkarni',
       checkedAt: new Date().toISOString(),
@@ -456,12 +503,13 @@ describe('state machine (admin transitions, called directly)', () => {
       'verification.submit',
       'verification.start_review',
       'verification.approve',
+      'digital_id.issue',
     ]);
   });
 
   it('reject: fields to fix shown, number released, resubmit pre-fills from the rejected one', async () => {
-    const { token, userId, submissionId, adminId, photo } = await submitted();
-    await service.reject(submissionId, adminId, {
+    const { token, userId, submissionId, actor, photo } = await submitted();
+    await service.reject(submissionId, actor, {
       reason: 'The ID card is blurred.',
       fieldsToFix: ['idCard'],
     });
@@ -492,16 +540,16 @@ describe('state machine (admin transitions, called directly)', () => {
   });
 
   it('suspend â†’ locked + gate closes; reinstate â†’ verified again', async () => {
-    const { token, userId, submissionId, adminId } = await submitted();
-    await service.approve(submissionId, adminId, {
+    const { token, userId, submissionId, actor } = await submitted();
+    await service.approve(submissionId, actor, {
       source: 'manual',
       matchedName: 'Asha Kulkarni',
       checkedAt: new Date().toISOString(),
     });
-    await service.suspend(userId, adminId, 'Complaint under review');
+    await service.suspend(userId, actor, 'Complaint under review');
     expect((await profileOf(userId)).status).toBe('suspended');
 
-    await service.reinstate(userId, adminId);
+    await service.reinstate(userId, actor);
     const profile = await profileOf(userId);
     expect(profile.status).toBe('verified');
     expect(profile.suspended_at).toBeNull();
@@ -509,29 +557,23 @@ describe('state machine (admin transitions, called directly)', () => {
   });
 
   it('invalid transitions â†’ 409 VERIFICATION_STATE_CONFLICT; unknown ids â†’ 404', async () => {
-    const { userId, submissionId, adminId } = await submitted();
-    await expect(service.suspend(userId, adminId, 'x')).rejects.toMatchObject({
+    const { userId, submissionId, actor } = await submitted();
+    await expect(service.suspend(userId, actor, 'x')).rejects.toMatchObject({
       code: 'VERIFICATION_STATE_CONFLICT',
     });
-    await expect(service.reinstate(userId, adminId)).rejects.toMatchObject({
+    await expect(service.reinstate(userId, actor)).rejects.toMatchObject({
       code: 'VERIFICATION_STATE_CONFLICT',
     });
-    await service.reject(submissionId, adminId, { reason: 'No' });
-    await expect(service.startReview(submissionId, adminId)).rejects.toMatchObject({
+    await service.reject(submissionId, actor, { reason: 'No' });
+    await expect(service.startReview(submissionId, actor)).rejects.toMatchObject({
       code: 'VERIFICATION_STATE_CONFLICT',
     });
     await expect(
-      service.approve(submissionId, adminId, { source: 'm', matchedName: 'x', checkedAt: '' }),
+      service.approve(submissionId, actor, { source: 'm', matchedName: 'x', checkedAt: '' }),
     ).rejects.toMatchObject({ code: 'VERIFICATION_STATE_CONFLICT' });
-    await expect(service.startReview(randomUUID(), adminId)).rejects.toMatchObject({
+    await expect(service.startReview(randomUUID(), actor)).rejects.toMatchObject({
       status: 404,
     });
-  });
-
-  it('review queue lists submitted / in review, oldest first', async () => {
-    const { submissionId } = await submitted();
-    const queue = await service.reviewQueue();
-    expect(queue.map((q) => q.id)).toEqual([submissionId]);
   });
 });
 

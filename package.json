@@ -22,6 +22,10 @@
     "seed": "tsx src/scripts/seed.ts",
     "files:cleanup": "tsx src/scripts/cleanup-files.ts",
     "files:cleanup:prod": "node dist/scripts/cleanup-files.js",
+    "verification:retention": "tsx src/scripts/verification-retention.ts",
+    "verification:retention:prod": "node dist/scripts/verification-retention.js",
+    "admin:create": "tsx src/scripts/admin-create.ts",
+    "admin:create:prod": "node dist/scripts/admin-create.js",
     "db:codegen": "kysely-codegen --dialect postgres --date-parser string --include-pattern public.* --exclude-pattern public.{spatial_ref_sys,geography_columns,geometry_columns,schema_migrations} --out-file src/db/types.ts",
     "db:setup": "npm run migrate && npm run seed && npm run db:codegen",
     "test:docker": "docker compose run --rm test"

@@ -5,6 +5,7 @@ import type { AdvStatus } from '../../lib/jwt.js';
 import { isUniqueViolation } from '../auth/auth.errors.js';
 import { refreshAuthState } from '../auth/auth.cache.js';
 import * as authRepo from '../auth/auth.repo.js';
+import * as digitalIds from '../digital-id/digital-id.service.js';
 import * as filesRepo from '../files/files.repo.js';
 import { assertOwnFile } from '../files/files.service.js';
 import {
@@ -27,7 +28,7 @@ import type { DetailsBody, IdCardBody } from './enrolment.schemas.js';
  *   verification_submissions   draft → submitted → in_review → approved | rejected
  *
  * Advocates fill 4 steps on a draft (each saved on its own), then submit. The admin transitions
- * (startReview, approve, reject, suspend, reinstate) are ready for Module 4 but have no routes yet.
+ * (startReview, approve, reject, suspend, reinstate) are called by the admin API (/v1/admin).
  * Every transition: both statuses in one transaction, an audit_logs row, the cached sign-in state
  * refreshed (so the role/verification gate and GET /v1/me see it at once), and a notification hook.
  */
@@ -62,6 +63,8 @@ export interface VerificationView {
   reviewedAt: string | null;
   rejectReason: string | null;
   fieldsToFix: string[];
+  /** The last review decision (approved / rejected), even while a new draft is being edited. */
+  lastDecision: { status: 'approved' | 'rejected'; reviewedAt: string } | null;
   timeline: { key: string; label: string; at: string | null }[];
 }
 
@@ -130,10 +133,18 @@ export async function getVerification(userId: string): Promise<VerificationView>
   const profile = await profileOrThrow(db, userId);
   const row =
     (await repo.findOpenSubmission(db, userId)) ?? (await repo.findLatestSubmission(db, userId));
-  const [createdAt, digitalIdAt] = await Promise.all([
+  const [createdAt, digitalIdAt, decided] = await Promise.all([
     repo.accountCreatedAt(db, userId),
     repo.digitalIdIssuedAt(db, userId),
+    repo.findLatestDecided(db, userId),
   ]);
+  // While the advocate fixes a rejected enrolment (a new draft), keep showing why it was rejected.
+  const rejection =
+    row?.status === 'rejected'
+      ? row
+      : row?.status === 'draft' && decided?.status === 'rejected'
+        ? decided
+        : undefined;
   const done = stepsDone(row);
   const details = detailsOf(row);
   const approved = row?.status === 'approved';
@@ -163,9 +174,15 @@ export async function getVerification(userId: string): Promise<VerificationView>
       },
     },
     submittedAt: iso(row?.submitted_at),
-    reviewedAt: iso(row?.reviewed_at),
-    rejectReason: row?.status === 'rejected' ? row.reject_reason : null,
-    fieldsToFix: row?.status === 'rejected' ? row.fields_to_fix : [],
+    reviewedAt: iso(rejection ? rejection.reviewed_at : row?.reviewed_at),
+    rejectReason: rejection?.reject_reason ?? null,
+    fieldsToFix: rejection?.fields_to_fix ?? [],
+    lastDecision: decided?.reviewed_at
+      ? {
+          status: decided.status as 'approved' | 'rejected',
+          reviewedAt: new Date(decided.reviewed_at).toISOString(),
+        }
+      : null,
     // The app's timeline (spec-v1 §6.3; "Mobile verified" became "Account created": no phone OTP).
     timeline: [
       { key: 'account_created', label: 'Account created', at: iso(createdAt) },
@@ -392,25 +409,101 @@ async function lockForReview(trx: authRepo.Executor, submissionId: string) {
   return { submission, profile };
 }
 
-/** Module 4: a verifier opens a submitted enrolment (submitted → in_review; profile stays pending). */
-export async function startReview(submissionId: string, adminId: string): Promise<void> {
-  const advocateId = await db.transaction().execute(async (trx) => {
+/** Who is acting: the admin, their roles (claim rules) and IP (audit). */
+export interface AdminActor {
+  adminId: string;
+  roles: readonly string[];
+  ip: string | null;
+}
+
+/** A claim (in_review) older than this can be taken over by another verifier. */
+export const REVIEW_CLAIM_STALE_MS = 2 * 60 * 60 * 1000;
+
+const adminAudit = (actor: AdminActor) => ({
+  actorType: 'admin' as const,
+  actorId: actor.adminId,
+  ip: actor.ip,
+});
+
+async function reviewerName(executor: authRepo.Executor, adminId: string | null) {
+  if (!adminId) return null;
+  const row = await executor
+    .selectFrom('admin_users')
+    .select(['id', 'name'])
+    .where('id', '=', adminId)
+    .executeTakeFirst();
+  return row ?? null;
+}
+
+/**
+ * Approve / reject on an in_review submission: only its reviewer or a super admin.
+ * (A submitted one, not yet claimed, can be decided by any verifier.)
+ */
+async function assertMayDecide(
+  trx: authRepo.Executor,
+  submission: repo.SubmissionRow,
+  actor: AdminActor,
+) {
+  if (
+    submission.status === 'in_review' &&
+    submission.reviewer_id !== actor.adminId &&
+    !actor.roles.includes('super')
+  ) {
+    const reviewer = await reviewerName(trx, submission.reviewer_id);
+    throw AppError.conflict(
+      'REVIEW_CLAIMED',
+      `${reviewer?.name ?? 'Another admin'} is reviewing this enrolment.`,
+      { reviewer },
+    );
+  }
+}
+
+/**
+ * A verifier opens a submitted enrolment (submitted → in_review; profile stays pending).
+ * Calling it again on your own claim is a no-op. Someone else's claim → 409 with their name,
+ * unless `takeover` and the claim is older than 2 h.
+ */
+export async function startReview(
+  submissionId: string,
+  actor: AdminActor,
+  options: { takeover?: boolean } = {},
+): Promise<void> {
+  const result = await db.transaction().execute(async (trx) => {
     const { submission, profile } = await lockForReview(trx, submissionId);
-    if (submission.status !== 'submitted' || profile.status !== 'pending') {
+    if (profile.status !== 'pending' || !['submitted', 'in_review'].includes(submission.status)) {
       throw stateConflict('Only a submitted enrolment can be taken into review.');
     }
-    await repo.updateSubmission(trx, submission.id, { status: 'in_review', reviewer_id: adminId });
-    await repo.updateProfile(trx, submission.advocate_id, { status: 'pending' });
+    if (submission.status === 'in_review') {
+      if (submission.reviewer_id === actor.adminId) return null; // already yours
+      const reviewer = await reviewerName(trx, submission.reviewer_id);
+      const stale = Date.now() - new Date(submission.updated_at).getTime() > REVIEW_CLAIM_STALE_MS;
+      if (!options.takeover || !stale) {
+        throw AppError.conflict(
+          'VERIFICATION_STATE_CONFLICT',
+          `${reviewer?.name ?? 'Another admin'} is already reviewing this enrolment.` +
+            (stale ? ' Send takeover: true to take it over.' : ''),
+          { reviewer, takeoverAllowed: stale },
+        );
+      }
+    }
+    await repo.updateSubmission(trx, submission.id, {
+      status: 'in_review',
+      reviewer_id: actor.adminId,
+    });
     await repo.insertAudit(trx, {
-      actorType: 'admin',
-      actorId: adminId,
+      ...adminAudit(actor),
       action: 'verification.start_review',
       targetType: 'verification_submission',
       targetId: submission.id,
+      meta: {
+        before: { status: submission.status, reviewerId: submission.reviewer_id },
+        after: { status: 'in_review', reviewerId: actor.adminId },
+        ...(submission.status === 'in_review' ? { takeover: true } : {}),
+      },
     });
     return submission.advocate_id;
   });
-  await afterTransition(advocateId, 'verification.in_review', { submissionId });
+  if (result) await afterTransition(result, 'verification.in_review', { submissionId });
 }
 
 export interface RollCheck {
@@ -420,47 +513,78 @@ export interface RollCheck {
 }
 
 /**
- * Module 4: approve (submitted | in_review → approved; profile pending → verified).
- * TODO(Module 4): issue the Digital ID (digital_ids) in this transaction.
+ * Approve (submitted | in_review → approved; profile pending → verified). In the same
+ * transaction the Digital ID is issued (or the active one kept) with a public copy of the photo.
  */
 export async function approve(
   submissionId: string,
-  adminId: string,
+  actor: AdminActor,
   rollCheck: RollCheck,
 ): Promise<void> {
-  const advocateId = await db.transaction().execute(async (trx) => {
-    const { submission, profile } = await lockForReview(trx, submissionId);
-    if (!['submitted', 'in_review'].includes(submission.status) || profile.status !== 'pending') {
-      throw stateConflict('Only a submitted enrolment can be approved.');
-    }
-    const now = new Date();
-    await repo.updateSubmission(trx, submission.id, {
-      status: 'approved',
-      reviewer_id: adminId,
-      reviewed_at: now,
-      roll_check: JSON.stringify(rollCheck) as unknown as Json,
+  let cleanup: (() => Promise<void>) | null = null;
+  let advocateId: string;
+  try {
+    advocateId = await db.transaction().execute(async (trx) => {
+      const { submission, profile } = await lockForReview(trx, submissionId);
+      if (!['submitted', 'in_review'].includes(submission.status) || profile.status !== 'pending') {
+        throw stateConflict('Only a submitted enrolment can be approved.');
+      }
+      await assertMayDecide(trx, submission, actor);
+      const details = detailsOf(submission) as SubmissionDetails;
+      const now = new Date();
+      await repo.updateSubmission(trx, submission.id, {
+        status: 'approved',
+        reviewer_id: actor.adminId,
+        reviewed_at: now,
+        roll_check: JSON.stringify(rollCheck) as unknown as Json,
+      });
+      await repo.updateProfile(trx, submission.advocate_id, {
+        status: 'verified',
+        verified_at: now,
+      });
+      const issued = await digitalIds.issueOnApproval(trx, {
+        advocateId: submission.advocate_id,
+        councilCode: details.stateBarCouncil,
+        photoFileId: submission.photo_file_id as string,
+      });
+      cleanup = issued.cleanup;
+      await repo.insertAudit(
+        trx,
+        {
+          ...adminAudit(actor),
+          action: 'verification.approve',
+          targetType: 'verification_submission',
+          targetId: submission.id,
+          meta: {
+            before: { status: submission.status, advocateStatus: profile.status },
+            after: { status: 'approved', advocateStatus: 'verified' },
+            rollCheck,
+          },
+        },
+        {
+          ...adminAudit(actor),
+          action: issued.issued ? 'digital_id.issue' : 'digital_id.photo_update',
+          targetType: 'digital_id',
+          targetId: issued.digitalId.id,
+          meta: { advocateId: submission.advocate_id, idNumber: issued.digitalId.id_number },
+        },
+      );
+      return submission.advocate_id;
     });
-    await repo.updateProfile(trx, submission.advocate_id, { status: 'verified', verified_at: now });
-    await repo.insertAudit(trx, {
-      actorType: 'admin',
-      actorId: adminId,
-      action: 'verification.approve',
-      targetType: 'verification_submission',
-      targetId: submission.id,
-      meta: { rollCheck },
-    });
-    return submission.advocate_id;
-  });
+  } catch (err) {
+    if (cleanup) await (cleanup as () => Promise<void>)();
+    throw err;
+  }
   await afterTransition(advocateId, 'verification.approved', { submissionId });
 }
 
 /**
- * Module 4: reject with a reason (→ rejected; profile pending → rejected). The enrolment number is
+ * Reject with a reason (→ rejected; profile pending → rejected). The enrolment number is
  * released (a rejected account doesn't hold it); the advocate can edit and resubmit.
  */
 export async function reject(
   submissionId: string,
-  adminId: string,
+  actor: AdminActor,
   input: { reason: string; fieldsToFix?: string[] },
 ): Promise<void> {
   const advocateId = await db.transaction().execute(async (trx) => {
@@ -468,24 +592,30 @@ export async function reject(
     if (!['submitted', 'in_review'].includes(submission.status) || profile.status !== 'pending') {
       throw stateConflict('Only a submitted enrolment can be rejected.');
     }
+    await assertMayDecide(trx, submission, actor);
+    const fieldsToFix = input.fieldsToFix ?? [];
     await repo.updateSubmission(trx, submission.id, {
       status: 'rejected',
-      reviewer_id: adminId,
+      reviewer_id: actor.adminId,
       reviewed_at: new Date(),
       reject_reason: input.reason,
-      fields_to_fix: input.fieldsToFix ?? [],
+      fields_to_fix: fieldsToFix,
     });
     await repo.updateProfile(trx, submission.advocate_id, {
       status: 'rejected',
       enrolment_no: null,
     });
     await repo.insertAudit(trx, {
-      actorType: 'admin',
-      actorId: adminId,
+      ...adminAudit(actor),
       action: 'verification.reject',
       targetType: 'verification_submission',
       targetId: submission.id,
-      meta: { reason: input.reason, fieldsToFix: input.fieldsToFix ?? [] },
+      meta: {
+        before: { status: submission.status, advocateStatus: profile.status },
+        after: { status: 'rejected', advocateStatus: 'rejected' },
+        reason: input.reason,
+        fieldsToFix,
+      },
     });
     return submission.advocate_id;
   });
@@ -493,57 +623,89 @@ export async function reject(
 }
 
 /**
- * Module 4: suspend a verified advocate (verified → suspended). Bumps token_version (spec-v1 §6.4),
- * so the advocate's sessions end. TODO(Module 4): revoke the Digital ID.
+ * Suspend a verified advocate (verified → suspended). Bumps token_version (spec-v1 §6.4), so the
+ * advocate's sessions end, and revokes the Digital ID (the public page shows "suspended").
  */
-export async function suspend(advocateId: string, adminId: string, reason: string): Promise<void> {
+export async function suspend(
+  advocateId: string,
+  actor: AdminActor,
+  reason: string,
+): Promise<void> {
   await db.transaction().execute(async (trx) => {
     const profile = await profileOrThrow(trx, advocateId, true);
-    if (profile.status !== 'verified')
+    if (profile.status !== 'verified') {
       throw stateConflict('Only a verified advocate can be suspended.');
+    }
     await repo.updateProfile(trx, advocateId, { status: 'suspended', suspended_at: new Date() });
     await authRepo.bumpTokenVersion(trx, advocateId);
-    await repo.insertAudit(trx, {
-      actorType: 'admin',
-      actorId: adminId,
-      action: 'advocate.suspend',
-      targetType: 'advocate',
-      targetId: advocateId,
-      meta: { reason },
-    });
+    const revoked = await digitalIds.revoke(trx, advocateId);
+    await repo.insertAudit(
+      trx,
+      {
+        ...adminAudit(actor),
+        action: 'advocate.suspend',
+        targetType: 'advocate',
+        targetId: advocateId,
+        meta: { before: { status: 'verified' }, after: { status: 'suspended' }, reason },
+      },
+      ...(revoked
+        ? [
+            {
+              ...adminAudit(actor),
+              action: 'digital_id.revoke',
+              targetType: 'digital_id',
+              targetId: revoked.id,
+              meta: { advocateId, idNumber: revoked.id_number },
+            },
+          ]
+        : []),
+    );
   });
   await afterTransition(advocateId, 'advocate.suspended');
 }
 
-/** Module 4: lift a suspension (suspended → verified). TODO(Module 4): re-issue the Digital ID. */
-export async function reinstate(advocateId: string, adminId: string): Promise<void> {
-  await db.transaction().execute(async (trx) => {
-    const profile = await profileOrThrow(trx, advocateId, true);
-    if (profile.status !== 'suspended') {
-      throw stateConflict('Only a suspended advocate can be reinstated.');
-    }
-    await repo.updateProfile(trx, advocateId, { status: 'verified', suspended_at: null });
-    await repo.insertAudit(trx, {
-      actorType: 'admin',
-      actorId: adminId,
-      action: 'advocate.reinstate',
-      targetType: 'advocate',
-      targetId: advocateId,
+/** Lift a suspension (suspended → verified). The same Digital ID works again. */
+export async function reinstate(advocateId: string, actor: AdminActor): Promise<void> {
+  let cleanup: (() => Promise<void>) | null = null;
+  try {
+    await db.transaction().execute(async (trx) => {
+      const profile = await profileOrThrow(trx, advocateId, true);
+      if (profile.status !== 'suspended') {
+        throw stateConflict('Only a suspended advocate can be reinstated.');
+      }
+      await repo.updateProfile(trx, advocateId, { status: 'verified', suspended_at: null });
+      const approved = await repo.findLatestDecided(trx, advocateId);
+      const source =
+        approved?.status === 'approved' && approved.documents_purged_at === null
+          ? approved.photo_file_id
+          : null;
+      const restored = await digitalIds.restore(trx, advocateId, source);
+      cleanup = restored.cleanup;
+      await repo.insertAudit(
+        trx,
+        {
+          ...adminAudit(actor),
+          action: 'advocate.reinstate',
+          targetType: 'advocate',
+          targetId: advocateId,
+          meta: { before: { status: 'suspended' }, after: { status: 'verified' } },
+        },
+        ...(restored.digitalId
+          ? [
+              {
+                ...adminAudit(actor),
+                action: 'digital_id.restore',
+                targetType: 'digital_id',
+                targetId: restored.digitalId.id,
+                meta: { advocateId, idNumber: restored.digitalId.id_number },
+              },
+            ]
+          : []),
+      );
     });
-  });
+  } catch (err) {
+    if (cleanup) await (cleanup as () => Promise<void>)();
+    throw err;
+  }
   await afterTransition(advocateId, 'advocate.reinstated');
-}
-
-/**
- * For Module 4: the review queue, oldest first (spec-v1 §6.4 "with SLA timer").
- */
-export async function reviewQueue(limit = 50) {
-  return db
-    .selectFrom('verification_submissions')
-    .select(['id', 'advocate_id', 'status', 'submitted_at'])
-    .where('status', 'in', ['submitted', 'in_review'])
-    .orderBy('submitted_at', 'asc')
-    .orderBy('id', 'asc')
-    .limit(limit)
-    .execute();
 }

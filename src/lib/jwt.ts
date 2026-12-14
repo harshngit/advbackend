@@ -104,3 +104,89 @@ export async function getJwks(): Promise<{ keys: JWK[] }> {
   }
   return jwks;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Admin tokens (Module 4). Same key, but their own audiences, so an app token can never call an
+// admin route and an admin token can never call an app route.
+
+const ADMIN_AUDIENCE = 'advo360-admin';
+/** Short-lived token between the password step and the TOTP step of an admin login. */
+const ADMIN_MFA_AUDIENCE = 'advo360-admin-mfa';
+export const ADMIN_MFA_TOKEN_TTL_SEC = 5 * 60;
+
+export const ADMIN_ROLES = ['verifier', 'moderator', 'super'] as const;
+export type AdminRole = (typeof ADMIN_ROLES)[number];
+
+export interface AdminClaims {
+  sub: string;
+  roles: AdminRole[];
+  sid: string;
+  tv: number;
+}
+
+const adminClaimsSchema = z.object({
+  sub: z.string().uuid(),
+  roles: z.array(z.enum(ADMIN_ROLES)).min(1),
+  sid: z.string().uuid(),
+  tv: z.number().int().min(0),
+});
+
+async function signFor(
+  audience: string,
+  sub: string,
+  claims: Record<string, unknown>,
+  ttlSec: number,
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT(claims)
+    .setProtectedHeader({ alg: ALGORITHM, kid: env.JWT_KEY_ID, typ: 'JWT' })
+    .setSubject(sub)
+    .setIssuer(env.JWT_ISSUER)
+    .setAudience(audience)
+    .setIssuedAt(now)
+    .setExpirationTime(now + ttlSec)
+    .sign(keys.privateKey);
+}
+
+async function verifyFor(token: string, audience: string) {
+  try {
+    const { payload } = await jwtVerify(token, keys.publicKey, {
+      algorithms: [ALGORITHM],
+      issuer: env.JWT_ISSUER,
+      audience,
+    });
+    return payload;
+  } catch (err) {
+    if (err instanceof joseErrors.JWTExpired) throw AppError.tokenExpired();
+    throw AppError.unauthenticated();
+  }
+}
+
+export async function signAdminAccessToken(
+  claims: AdminClaims,
+  options: { expiresInSec?: number } = {},
+): Promise<string> {
+  const { sub, ...rest } = claims;
+  return signFor(ADMIN_AUDIENCE, sub, rest, options.expiresInSec ?? ACCESS_TOKEN_TTL_SEC);
+}
+
+export async function verifyAdminAccessToken(token: string): Promise<AdminClaims> {
+  const payload = await verifyFor(token, ADMIN_AUDIENCE);
+  const parsed = adminClaimsSchema.safeParse(payload);
+  if (!parsed.success) throw AppError.unauthenticated();
+  return parsed.data;
+}
+
+/** Proves the password step passed; carries the token version so a reset cancels it. */
+export async function signAdminMfaToken(adminId: string, tv: number): Promise<string> {
+  return signFor(ADMIN_MFA_AUDIENCE, adminId, { tv }, ADMIN_MFA_TOKEN_TTL_SEC);
+}
+
+export async function verifyAdminMfaToken(token: string): Promise<{ adminId: string; tv: number }> {
+  const payload = await verifyFor(token, ADMIN_MFA_AUDIENCE);
+  const parsed = z
+    .object({ sub: z.string().uuid(), tv: z.number().int().min(0) })
+    .safeParse(payload);
+  if (!parsed.success) throw AppError.unauthenticated();
+  return { adminId: parsed.data.sub, tv: parsed.data.tv };
+}

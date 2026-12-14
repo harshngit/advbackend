@@ -1,0 +1,160 @@
+import { Router } from 'express';
+import { env } from '../../config/env.js';
+import { asyncHandler } from '../../lib/http.js';
+import { rateLimit } from '../../lib/rateLimit.js';
+import { adminIpAllowlist, allowAdmin, authenticateAdmin } from '../../middleware/adminAuth.js';
+import { idempotency } from '../../middleware/idempotency.js';
+import { validate } from '../../middleware/validate.js';
+import * as ac from '../admin-auth/admin-auth.controller.js';
+import * as as from '../admin-auth/admin-auth.schemas.js';
+import * as c from './admin.controller.js';
+import * as s from './admin.schemas.js';
+
+/**
+ * Mounted at /v1/admin. Every route: IP allow-list first (ADMIN_IP_ALLOWLIST), then an ADMIN token
+ * (audience advo360-admin; app tokens are refused) and a role check.
+ *
+ *   verifier: the review queue, submissions + documents, approve / reject
+ *   super:    everything (suspend / reinstate, audit log, admin accounts)
+ *   moderator: nothing here yet (reports, posts, jobs come with later modules)
+ */
+export const adminRouter = Router();
+adminRouter.use(adminIpAllowlist);
+
+const authIpLimit = rateLimit({
+  name: 'admin-auth-ip',
+  limit: env.AUTH_IP_LIMIT_PER_MIN,
+  windowSec: 60,
+});
+const refreshLimit = rateLimit({ name: 'admin-refresh', limit: 30, windowSec: 60 });
+
+// Sign-in (no admin token yet)
+adminRouter.post(
+  '/auth/login',
+  authIpLimit,
+  validate({ body: as.adminLoginBody }),
+  asyncHandler(ac.login),
+);
+adminRouter.post(
+  '/auth/mfa/setup',
+  authIpLimit,
+  validate({ body: as.mfaSetupBody }),
+  asyncHandler(ac.mfaSetup),
+);
+adminRouter.post(
+  '/auth/mfa/verify',
+  authIpLimit,
+  validate({ body: as.mfaVerifyBody }),
+  asyncHandler(ac.mfaVerify),
+);
+adminRouter.post(
+  '/auth/refresh',
+  refreshLimit,
+  validate({ body: as.adminRefreshBody }),
+  asyncHandler(ac.refresh),
+);
+adminRouter.post('/auth/logout', validate({ body: as.adminRefreshBody }), asyncHandler(ac.logout));
+
+const anyAdmin = [authenticateAdmin(), allowAdmin(['verifier', 'moderator', 'super'])];
+const reviewer = [authenticateAdmin(), allowAdmin(['verifier', 'super'])];
+const superOnly = [authenticateAdmin(), allowAdmin(['super'])];
+
+adminRouter.post(
+  '/auth/password',
+  authIpLimit,
+  ...anyAdmin,
+  validate({ body: as.changePasswordBody }),
+  asyncHandler(ac.changePassword),
+);
+adminRouter.get('/me', ...anyAdmin, asyncHandler(ac.me));
+
+// Verification review
+adminRouter.get(
+  '/verifications',
+  ...reviewer,
+  validate({ query: s.verificationsQuery }),
+  asyncHandler(c.listVerifications),
+);
+adminRouter.get(
+  '/verifications/:id',
+  ...reviewer,
+  validate({ params: s.idParams }),
+  asyncHandler(c.getVerification),
+);
+adminRouter.get(
+  '/verifications/:id/files/:fileId/url',
+  ...reviewer,
+  validate({ params: s.fileLinkParams }),
+  asyncHandler(c.fileLink),
+);
+adminRouter.post(
+  '/verifications/:id/start-review',
+  ...reviewer,
+  validate({ params: s.idParams, body: s.startReviewBody }),
+  asyncHandler(c.startReview),
+);
+adminRouter.post(
+  '/verifications/:id/approve',
+  ...reviewer,
+  validate({ params: s.idParams, body: s.approveBody }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(c.approve),
+);
+adminRouter.post(
+  '/verifications/:id/reject',
+  ...reviewer,
+  validate({ params: s.idParams, body: s.rejectBody }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(c.reject),
+);
+
+// Advocates
+adminRouter.get(
+  '/advocates/:id',
+  ...reviewer,
+  validate({ params: s.idParams }),
+  asyncHandler(c.getAdvocate),
+);
+adminRouter.post(
+  '/advocates/:id/suspend',
+  ...superOnly,
+  validate({ params: s.idParams, body: s.suspendBody }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(c.suspend),
+);
+adminRouter.post(
+  '/advocates/:id/reinstate',
+  ...superOnly,
+  validate({ params: s.idParams }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(c.reinstate),
+);
+
+// Audit log + admin accounts (super)
+adminRouter.get(
+  '/audit-logs',
+  ...superOnly,
+  validate({ query: s.auditLogsQuery }),
+  asyncHandler(c.auditLogs),
+);
+adminRouter.get('/admins', ...superOnly, asyncHandler(ac.listAdmins));
+adminRouter.post(
+  '/admins',
+  ...superOnly,
+  validate({ body: as.createAdminBody }),
+  // No Idempotency-Key here on purpose: a stored response would keep the one-time password in the
+  // database for 24 h. The unique email already makes a retry safe (409 ADMIN_EXISTS).
+  asyncHandler(ac.createAdmin),
+);
+adminRouter.post(
+  '/admins/:id/disable',
+  ...superOnly,
+  validate({ params: as.adminIdParams }),
+  asyncHandler(ac.disableAdmin),
+);
+adminRouter.post(
+  '/admins/:id/reset-mfa',
+  ...superOnly,
+  validate({ params: as.adminIdParams }),
+  asyncHandler(ac.resetMfa),
+);

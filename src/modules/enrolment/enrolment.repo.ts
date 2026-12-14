@@ -164,36 +164,28 @@ export async function findBarAssociationId(db: Executor, name: string): Promise<
   return rows.length === 1 ? (rows[0]?.id ?? null) : null;
 }
 
+/** When the advocate's (latest) Digital ID was issued, even if it is revoked now: a timeline fact. */
 export async function digitalIdIssuedAt(db: Executor, advocateId: string): Promise<Date | null> {
   const row = await db
     .selectFrom('digital_ids')
     .select('issued_at')
     .where('advocate_id', '=', advocateId)
-    .where('revoked_at', 'is', null)
+    .orderBy('issued_at', 'desc')
+    .limit(1)
     .executeTakeFirst();
   return row ? new Date(row.issued_at) : null;
 }
 
-export async function insertAudit(
-  db: Executor,
-  entry: {
-    actorType: 'user' | 'admin' | 'system';
-    actorId: string | null;
-    action: string;
-    targetType: string;
-    targetId: string;
-    meta?: Record<string, unknown>;
-  },
-): Promise<void> {
-  await db
-    .insertInto('audit_logs')
-    .values({
-      actor_type: entry.actorType,
-      actor_id: entry.actorId,
-      action: entry.action,
-      target_type: entry.targetType,
-      target_id: entry.targetId,
-      meta: JSON.stringify(entry.meta ?? {}) as unknown as Json,
-    })
-    .execute();
+/** The most recent approved / rejected submission (the last review decision). */
+export async function findLatestDecided(db: Executor, advocateId: string) {
+  return db
+    .selectFrom('verification_submissions')
+    .selectAll()
+    .where('advocate_id', '=', advocateId)
+    .where('status', 'in', ['approved', 'rejected'])
+    .orderBy('reviewed_at', 'desc')
+    .limit(1)
+    .executeTakeFirst();
 }
+
+export { insertAudit } from '../audit/audit.repo.js';

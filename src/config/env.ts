@@ -53,6 +53,15 @@ const schema = z
     CORS_ORIGINS: csv,
     // Base for QR verify links and SOS share links, e.g. https://advo360.in/v/<qrToken>.
     PUBLIC_BASE_URL: z.string().url().default('https://advo360.in'),
+    // Base of the Digital ID QR link: {PUBLIC_VERIFY_BASE_URL}/v/{qrToken}. Only the token is stored,
+    // so this can change until IDs are printed. Set the final domain before the first real approval.
+    PUBLIC_VERIFY_BASE_URL: z
+      .string()
+      .url()
+      .default('https://api.advsos360.com')
+      .transform((u) => u.replace(/\/+$/, '')),
+    // Admin API: comma-separated IPs / CIDRs (IPv4 or IPv6). Empty = any IP (a warning is logged).
+    ADMIN_IP_ALLOWLIST: csv,
 
     DATABASE_URL: z.string().url(),
     DB_POOL_MAX: positiveInt(10),
