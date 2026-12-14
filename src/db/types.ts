@@ -307,27 +307,44 @@ export interface ConsultationRequests {
 }
 
 export interface CourtHolidays {
+  applies_to: Generated<string>;
   court_id: string | null;
   created_at: Generated<Timestamp>;
   date: string;
+  end_date: string | null;
+  filing_open: boolean | null;
   id: Generated<string>;
+  kind: Generated<string>;
   name: string;
+  source_url: string | null;
   state: string | null;
   updated_at: Generated<Timestamp>;
 }
 
 export interface Courts {
+  address: string | null;
+  cause_list_url: string | null;
+  city: string | null;
   created_at: Generated<Timestamp>;
   display_board_url: string | null;
   district: string | null;
   ecourts_code: string | null;
+  ecourts_url: string | null;
   id: Generated<string>;
   is_active: Generated<boolean>;
   kind: string;
+  links_verified_at: Timestamp | null;
   location: string | null;
   name: string;
+  parent_court_id: string | null;
+  phone: string | null;
+  pincode: string | null;
+  saturday_rule: Generated<string>;
+  source_url: string | null;
   state: string;
+  subordinate_saturday_rule: Generated<string>;
   updated_at: Generated<Timestamp>;
+  website_url: string | null;
 }
 
 export interface DiaryEvents {

@@ -144,14 +144,8 @@ export async function enrolmentNumberHeldByOther(
   return rows[0]?.held ?? false;
 }
 
-export async function findActiveCourt(db: Executor, id: string) {
-  return db
-    .selectFrom('courts')
-    .select(['id', 'name'])
-    .where('id', '=', id)
-    .where('is_active', '=', true)
-    .executeTakeFirst();
-}
+/** The shared active-court check (courts module), so every court picker agrees. */
+export { findActiveCourt } from '../courts/courts.repo.js';
 
 /** Links the typed Bar Association to the directory when the name matches exactly (case-insensitive). */
 export async function findBarAssociationId(db: Executor, name: string): Promise<string | null> {

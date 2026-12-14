@@ -45,7 +45,10 @@ export function idempotency(options: { scope?: Scope } = {}): RequestHandler {
       if (!userId) throw AppError.unauthenticated();
 
       const path = req.baseUrl + req.path;
-      const requestHash = sha256Hex(JSON.stringify([req.method, path, req.body ?? null]));
+      // The query string is part of the request (e.g. an import's ?apply=true vs a preview).
+      const requestHash = sha256Hex(
+        JSON.stringify([req.method, req.originalUrl, req.body ?? null]),
+      );
       const expiresAt = new Date(Date.now() + TTL_MS);
 
       // Claim the key. An expired row is taken over as if it weren't there.

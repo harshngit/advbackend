@@ -1,4 +1,5 @@
 import { db } from '../../db/kysely.js';
+import { getCourtItem } from '../courts/courts.service.js';
 import { AppError } from '../../lib/errors.js';
 import * as storage from '../../lib/storage.js';
 import { insertAudit, listAudit } from '../audit/audit.repo.js';
@@ -191,7 +192,7 @@ export async function getSubmission(submissionId: string, actor: AdminActor) {
   const [account, history, court, digitalId, reviewer] = await Promise.all([
     repo.findAccount(db, submission.advocate_id),
     repo.listHistory(db, submission.advocate_id),
-    details?.primaryCourtId ? repo.findCourt(db, details.primaryCourtId) : undefined,
+    details?.primaryCourtId ? getCourtItem(db, details.primaryCourtId) : undefined,
     digitalIdView(submission.advocate_id),
     submission.reviewer_id
       ? db

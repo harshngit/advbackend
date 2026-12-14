@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { adminCourtsRouter } from '../courts/courts.admin.routes.js';
 import { env } from '../../config/env.js';
 import { asyncHandler } from '../../lib/http.js';
 import { rateLimit } from '../../lib/rateLimit.js';
@@ -163,3 +164,6 @@ adminRouter.post(
 //   validate({ params: as.adminIdParams }),
 //   asyncHandler(ac.resetMfa),
 // );
+
+// Court directory + holidays (moderator, super).
+adminRouter.use(adminCourtsRouter);

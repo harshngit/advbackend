@@ -10,6 +10,7 @@ import * as adminSchemas from '../modules/admin-auth/admin-auth.schemas.js';
 import * as adminReviewSchemas from '../modules/admin/admin.schemas.js';
 import * as advocatesSchemas from '../modules/advocates/advocates.schemas.js';
 import * as s from '../modules/auth/auth.schemas.js';
+import * as courtsAdminSchemas from '../modules/courts/courts.admin.schemas.js';
 import * as courtsSchemas from '../modules/courts/courts.schemas.js';
 import * as digitalIdSchemas from '../modules/digital-id/digital-id.schemas.js';
 import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.config.js';
@@ -787,18 +788,73 @@ registry.registerPath({
 });
 
 const Court = registry.register('Court', courtsSchemas.courtItem);
+const CourtDetail = registry.register('CourtDetail', courtsSchemas.courtDetail);
+const Holiday = registry.register('CourtHoliday', courtsSchemas.holidayItem);
+const courtCacheNote =
+  ' Cache-Control: private, max-age=300, with an ETag (send If-None-Match to get 304).';
 registry.registerPath({
   method: 'get',
   path: '/v1/courts',
   tags: ['Courts'],
-  summary: 'Search active courts (for the primary-court picker)',
+  summary: 'Search active courts (court picker and Courts screen)',
   description:
-    'Any signed-in user. q matches name, district or state. Sorted by name (A→Z); page with nextCursor.',
+    'Any signed-in user. q matches name, city, district or state (partial, any case). state, ' +
+    'district: exact, any case. kind: one or more (kind=a&kind=b or kind=a,b). highCourtId: that ' +
+    'court plus the courts directly under it. Sorted by name (A→Z); page with nextCursor.' +
+    courtCacheNote,
   security: secured,
   request: { query: courtsSchemas.listCourtsQuery },
   responses: {
     200: json(z.object({ items: z.array(Court), nextCursor: z.string().nullable() }), 'Courts'),
     ...errors(400, 401),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/courts/{id}',
+  tags: ['Courts'],
+  summary: 'One court: address, location and official links (court, High Court, Supreme Court)',
+  description:
+    'Any signed-in user. Unknown or inactive court → 404. Links are official pages only; a link ' +
+    'not known is null (hide the button). links.highCourt = the nearest High Court above this ' +
+    'court; links.supremeCourt = the Supreme Court (null on the Supreme Court itself).' +
+    courtCacheNote,
+  security: secured,
+  request: { params: courtsSchemas.courtIdParams },
+  responses: { 200: json(CourtDetail, 'Court'), ...errors(400, 401, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/courts/{id}/holidays',
+  tags: ['Courts'],
+  summary: 'Holidays and vacations that apply to this court in a year',
+  description:
+    'Any signed-in user. year defaults to the current year (IST). Includes national rows, the ' +
+    "court's state rows for its tier (appliesTo all / high_court / subordinate) and its own rows. " +
+    'Sorted by date (earliest first); vacations are ranges (endDate). nextCursor is always null. ' +
+    'Cache-Control: private, max-age=3600 + ETag. Unknown or inactive court → 404.',
+  security: secured,
+  request: { params: courtsSchemas.courtIdParams, query: courtsSchemas.courtHolidaysQuery },
+  responses: {
+    200: json(z.object({ items: z.array(Holiday), nextCursor: z.null() }), 'Holidays'),
+    ...errors(400, 401, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/holidays',
+  tags: ['Courts'],
+  summary: 'Court holidays in a date range',
+  description:
+    'Any signed-in user. from/to: YYYY-MM-DD, at most 366 days. With courtId: what applies to ' +
+    'that court (as GET /v1/courts/{id}/holidays). Without courtId: national rows, plus the rows ' +
+    'of state when given (all tiers: check appliesTo). Rows overlapping the range, earliest first. ' +
+    'Cache-Control: private, max-age=3600 + ETag.',
+  security: secured,
+  request: { query: courtsSchemas.holidaysQuery },
+  responses: {
+    200: json(z.object({ items: z.array(Holiday), nextCursor: z.null() }), 'Holidays'),
+    ...errors(400, 401, 404),
   },
 });
 
@@ -1097,15 +1153,7 @@ const SubmissionDetail = registry.register(
     reviewer: Reviewer,
     reviewedAt: z.string().datetime().nullable(),
     details: z.record(z.unknown()).nullable(),
-    court: z
-      .object({
-        id: z.string().uuid(),
-        name: z.string(),
-        kind: z.string(),
-        district: z.string().nullable(),
-        state: z.string(),
-      })
-      .nullable(),
+    court: courtsSchemas.courtItem.nullable(),
     rollCheck: z.record(z.unknown()).nullable(),
     rejectReason: z.string().nullable(),
     fieldsToFix: z.array(z.string()),
@@ -1390,6 +1438,173 @@ function addSuspendedResponses(doc: ReturnType<OpenApiGeneratorV3['generateDocum
   }
   return doc;
 }
+
+// ---------------------------------------------------------------------------
+// Admin: court directory + holidays (moderator, super)
+// ---------------------------------------------------------------------------
+const editorNote = ' Roles: moderator, super (verifier → 403).' + adminNote;
+const AdminCourt = registry.register('AdminCourt', courtsAdminSchemas.adminCourt);
+const ImportResult = registry.register('ImportResult', courtsAdminSchemas.importResult);
+const csvImportBody = (example: string) => ({
+  body: {
+    required: true,
+    content: { 'text/csv': { schema: z.string(), example } },
+  },
+});
+const csvRules =
+  ' Body: the CSV file, Content-Type text/csv (max 2 MB, 2000 rows). ?apply=true writes, ' +
+  'anything else is a preview (nothing saved). Blank cell = leave unchanged (default on a new ' +
+  'row); the word NULL = clear. Preview: 200 with per-row action (create / update / unchanged / ' +
+  'error), changes, errors and warnings (non-.gov.in/.nic.in links). Apply with any row error → ' +
+  '400 VALIDATION_FAILED, details.fields path rows.<row>.<column>, nothing saved. Accepts ' +
+  'Idempotency-Key (use a new key for apply). Audited.';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/courts',
+  tags: ADMIN,
+  summary: 'Court directory incl. inactive courts (A→Z)',
+  description: 'active: true / false / all (default all).' + editorNote,
+  security: adminSecured,
+  request: { query: courtsAdminSchemas.adminCourtsQuery },
+  responses: {
+    200: json(
+      z.object({
+        items: z.array(courtsSchemas.courtItem.extend({ isActive: z.boolean() })),
+        nextCursor: z.string().nullable(),
+      }),
+      'Courts',
+    ),
+    ...adminErrors(400),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/courts',
+  tags: ADMIN,
+  summary: 'Add a court',
+  description:
+    'name, kind, state required. Links must be https (official domains only, never guessed). ' +
+    'parentCourtId: the High Court (or principal seat for a bench). Same name + state, or the ' +
+    'same ecourtsCode → 409 COURT_EXISTS. Audited (court.create). Accepts Idempotency-Key.' +
+    editorNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(courtsAdminSchemas.createCourtBody) },
+  responses: { 201: json(AdminCourt, 'Created'), ...adminErrors(400, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/courts/import',
+  tags: ADMIN,
+  summary: 'Import courts from CSV (preview, or apply with ?apply=true)',
+  description:
+    'Columns (header row, any order; name, kind, state required): ' +
+    courtsAdminSchemas.COURT_CSV_COLUMNS.join(', ') +
+    '. Rows match an existing court by ecourts_code, else by (name, state). parent_name + ' +
+    'parent_state (default: the row state) name the parent, in the file or the directory. ' +
+    'lat/lng both or neither. links_verified_on: YYYY-MM-DD.' +
+    csvRules +
+    editorNote,
+  security: adminSecured,
+  request: {
+    ...idempotencyHeader,
+    query: courtsAdminSchemas.importQuery,
+    ...csvImportBody(
+      'name,kind,state,district,city,parent_name,parent_state,website_url,saturday_rule,subordinate_saturday_rule,source_url\n' +
+        'Supreme Court of India,supreme_court,Delhi,New Delhi,New Delhi,,,https://www.sci.gov.in/,unknown,unknown,https://www.sci.gov.in/\n' +
+        '"District and Sessions Court, Pune",district_court,Maharashtra,Pune,Pune,Bombay High Court,,https://pune.dcourts.gov.in/,,,https://pune.dcourts.gov.in/',
+    ),
+  },
+  responses: { 200: json(ImportResult, 'Preview or result'), ...adminErrors(400, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/courts/{id}',
+  tags: ADMIN,
+  summary: 'One court, every field (any status)',
+  description: editorNote.trim(),
+  security: adminSecured,
+  request: { params: courtsSchemas.courtIdParams },
+  responses: { 200: json(AdminCourt, 'Court'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/admin/courts/{id}',
+  tags: ADMIN,
+  summary: 'Edit a court (isActive=false hides it everywhere; courts are never deleted)',
+  description:
+    'Any subset of the create fields; null clears an optional field. A parent that would make a ' +
+    'loop → 400. Audited with before/after (court.update).' +
+    editorNote,
+  security: adminSecured,
+  request: { params: courtsSchemas.courtIdParams, ...body(courtsAdminSchemas.updateCourtBody) },
+  responses: { 200: json(AdminCourt, 'Updated'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-holidays',
+  tags: ADMIN,
+  summary: 'Holidays in a range (with ids, for editing)',
+  description:
+    'from/to ≤ 366 days. courtId: what applies to that court; state: national + that state; ' +
+    'neither: every row in the range.' +
+    editorNote,
+  security: adminSecured,
+  request: { query: courtsAdminSchemas.adminHolidaysQuery },
+  responses: {
+    200: json(z.object({ items: z.array(Holiday), nextCursor: z.null() }), 'Holidays'),
+    ...adminErrors(400, 404),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/court-holidays',
+  tags: ADMIN,
+  summary: 'Add a holiday or vacation',
+  description:
+    'scope national (no state, no court) / state (state) / court (courtId, appliesTo all). ' +
+    'appliesTo all / high_court / subordinate. endDate for ranges. filingOpen only on vacations ' +
+    '(null = unknown). The same scope + appliesTo + kind + date → 409 HOLIDAY_EXISTS. Audited ' +
+    '(court_holiday.create). Accepts Idempotency-Key.' +
+    editorNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(courtsAdminSchemas.createHolidayBody) },
+  responses: { 201: json(Holiday, 'Created'), ...adminErrors(400, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/court-holidays/import',
+  tags: ADMIN,
+  summary: 'Import holidays from CSV (preview, or apply with ?apply=true)',
+  description:
+    'Columns (date, name, scope required): ' +
+    courtsAdminSchemas.HOLIDAY_CSV_COLUMNS.join(', ') +
+    '. kind defaults to holiday, applies_to to all. Court rows name the court by court_name + ' +
+    'court_state (import courts first). Rows match by (court, state, date, applies_to, kind); ' +
+    'name, end_date, filing_open and source_url are updated.' +
+    csvRules +
+    editorNote,
+  security: adminSecured,
+  request: {
+    ...idempotencyHeader,
+    query: courtsAdminSchemas.importQuery,
+    ...csvImportBody(
+      'date,end_date,name,kind,scope,state,applies_to,filing_open,source_url\n' +
+        '2027-01-26,,Republic Day,holiday,national,,all,,\n' +
+        '2027-05-10,2027-06-06,Summer vacation (example dates),vacation,state,Maharashtra,high_court,,',
+    ),
+  },
+  responses: { 200: json(ImportResult, 'Preview or result'), ...adminErrors(400, 409) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/admin/court-holidays/{id}',
+  tags: ADMIN,
+  summary: 'Delete a holiday (edit = delete + add)',
+  description: 'Audited with the deleted row (court_holiday.delete).' + editorNote,
+  security: adminSecured,
+  request: { params: courtsAdminSchemas.holidayIdParams },
+  responses: { 204: { description: 'Deleted' }, ...adminErrors(400, 404) },
+});
 
 export function buildOpenApiDocument() {
   return addSuspendedResponses(

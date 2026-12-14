@@ -99,11 +99,3 @@ export async function listHistory(db: Executor, advocateId: string) {
     .orderBy('s.submitted_at', 'desc')
     .execute();
 }
-
-export async function findCourt(db: Executor, id: string) {
-  return db
-    .selectFrom('courts')
-    .select(['id', 'name', 'kind', 'district', 'state'])
-    .where('id', '=', id)
-    .executeTakeFirst();
-}

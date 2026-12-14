@@ -4,7 +4,7 @@ import type { AdvStatus } from '../../lib/jwt.js';
 import type { PracticeArea } from '../../config/practice-areas.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import type { CourtItem } from '../courts/courts.schemas.js';
-import { findActiveCourt } from '../enrolment/enrolment.repo.js';
+import { findActiveCourt, getCourtItem } from '../courts/courts.service.js';
 import * as repo from './advocates.repo.js';
 import type { PatchAdvocateMeBody } from './advocates.schemas.js';
 
@@ -43,16 +43,8 @@ export async function getMyProfile(userId: string): Promise<AdvocateProfile> {
   return {
     bio: row.bio,
     practiceAreas: row.practice_areas as PracticeArea[],
-    primaryCourt:
-      row.primary_court_id && row.court_name && row.court_state
-        ? {
-            id: row.primary_court_id,
-            name: row.court_name,
-            kind: row.court_kind as CourtItem['kind'],
-            district: row.court_district,
-            state: row.court_state,
-          }
-        : null,
+    // Shared court serializer; shown even if the court was deactivated after it was picked.
+    primaryCourt: row.primary_court_id ? await getCourtItem(db, row.primary_court_id) : null,
     chamberAddress: row.chamber_address,
     languages: row.languages,
     barAssociation: row.bar_association,

@@ -605,6 +605,8 @@ describe('GET /v1/courts', () => {
       kind: 'district_court',
       district: 'Pune',
       state: 'Maharashtra',
+      city: null,
+      highCourt: null,
     });
     const page2 = await request(app)
       .get(`/v1/courts?limit=2&cursor=${page1.body.nextCursor}`)

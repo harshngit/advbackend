@@ -1,11 +1,10 @@
 import type { Executor } from '../auth/auth.repo.js';
 
-/** The caller's advocate profile + account languages + primary court (any court status). */
+/** The caller's advocate profile + account languages (the court item comes from the courts module). */
 export async function loadOwnProfile(db: Executor, userId: string) {
   return db
     .selectFrom('advocate_profiles as a')
     .innerJoin('users as u', 'u.id', 'a.user_id')
-    .leftJoin('courts as c', 'c.id', 'a.primary_court_id')
     .select([
       'a.status',
       'a.roll_name',
@@ -20,10 +19,6 @@ export async function loadOwnProfile(db: Executor, userId: string) {
       'a.available',
       'a.open_to_work',
       'u.languages',
-      'c.name as court_name',
-      'c.kind as court_kind',
-      'c.district as court_district',
-      'c.state as court_state',
     ])
     .where('a.user_id', '=', userId)
     .executeTakeFirst();
