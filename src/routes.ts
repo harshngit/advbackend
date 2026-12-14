@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { adminRouter } from './modules/admin/admin.routes.js';
+import { advocateMeRouter } from './modules/advocates/advocates.routes.js';
 import { authRouter, jwksRouter, meAuthRouter } from './modules/auth/auth.routes.js';
 import { courtsRouter } from './modules/courts/courts.routes.js';
 import { myDigitalIdRouter, publicVerifyRouter } from './modules/digital-id/digital-id.routes.js';
@@ -16,6 +17,7 @@ apiRouter.use('/me', meAuthRouter);
 apiRouter.use('/files', filesRouter);
 apiRouter.use('/advocates/me/verification', enrolmentRouter);
 apiRouter.use('/advocates/me/digital-id', myDigitalIdRouter);
+apiRouter.use('/advocates/me', advocateMeRouter);
 apiRouter.use('/courts', courtsRouter);
 apiRouter.use('/public/verify', publicVerifyRouter);
 apiRouter.use('/admin', adminRouter);

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { ADV_STATUSES } from '../lib/jwt.js';
 import * as adminSchemas from '../modules/admin-auth/admin-auth.schemas.js';
 import * as adminReviewSchemas from '../modules/admin/admin.schemas.js';
+import * as advocatesSchemas from '../modules/advocates/advocates.schemas.js';
 import * as s from '../modules/auth/auth.schemas.js';
 import * as courtsSchemas from '../modules/courts/courts.schemas.js';
 import * as digitalIdSchemas from '../modules/digital-id/digital-id.schemas.js';
@@ -799,6 +800,85 @@ registry.registerPath({
     200: json(z.object({ items: z.array(Court), nextCursor: z.string().nullable() }), 'Courts'),
     ...errors(400, 401),
   },
+});
+
+// ---------------------------------------------------------------------------
+// Advocate profile (own)
+// ---------------------------------------------------------------------------
+const AdvocateProfile = registry.register(
+  'AdvocateProfile',
+  z.object({
+    bio: z.string().nullable().openapi({ description: '"About" text, plain text (max 500).' }),
+    practiceAreas: z.array(z.enum(PRACTICE_AREAS)),
+    primaryCourt: Court.nullable(),
+    chamberAddress: z.string().nullable(),
+    languages: z.array(z.string()),
+    barAssociation: z.string().nullable(),
+    rollName: z.string().nullable(),
+    stateBarCouncil: z
+      .string()
+      .nullable()
+      .openapi({ description: "Council name, e.g. 'Maharashtra & Goa'." }),
+    enrolmentNo: z.string().nullable(),
+    enrolmentYear: z.number().int().nullable(),
+    yearsAtBar: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: 'Current year (IST) minus enrolmentYear; null without a year.' }),
+    advocateStatus: z.enum(ADV_STATUSES),
+    available: z.boolean().openapi({ description: 'Read-only here.' }),
+    openToWork: z.boolean(),
+    stats: z
+      .object({
+        cases: z.number().int(),
+        sosResponded: z.number().int(),
+        connections: z.number().int(),
+      })
+      .openapi({
+        description: 'Read-only. Always 0 until the cases, SOS and network modules ship.',
+      }),
+  }),
+);
+registry.registerPath({
+  method: 'get',
+  path: '/v1/advocates/me',
+  tags: ['Advocate profile'],
+  summary: 'Your advocate profile (profile card), in any verification status',
+  description: 'Advocates only (client → 403 FORBIDDEN).',
+  security: secured,
+  responses: { 200: json(AdvocateProfile, 'Advocate profile'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/advocates/me',
+  tags: ['Advocate profile'],
+  summary: 'Edit bio, chamberAddress, practiceAreas, languages, openToWork, primaryCourtId',
+  description:
+    'Advocates only (client → 403). Send at least one field. Roll fields (rollName, stateBarCouncil, ' +
+    'enrolmentNo, enrolmentYear) and unknown fields → 400 naming each. `bio` (max 500) and ' +
+    '`chamberAddress` (max 200): plain text, trimmed, control characters removed except line breaks, ' +
+    '3+ line breaks → 2; `null` or `""` clears. `practiceAreas`: 1–6 distinct values. `languages` ' +
+    'replaces the account languages (same as PATCH /v1/me). `primaryCourtId`: an active court from ' +
+    'GET /v1/courts (else 400 path primaryCourtId); changes are audited and do not reset verification. ' +
+    'While the enrolment is under review (advocateStatus pending), practiceAreas / primaryCourtId → ' +
+    '409 VERIFICATION_PENDING; other fields are editable in any status. Returns the same body as GET.',
+  security: secured,
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: advocatesSchemas.patchAdvocateMeBody,
+          example: {
+            bio: 'Practising at the Pune District Court since 2014.',
+            chamberAddress: 'Shivajinagar, Pune',
+            practiceAreas: ['criminal', 'property', 'civil'],
+          },
+        },
+      },
+    },
+  },
+  responses: { 200: json(AdvocateProfile, 'Updated profile'), ...errors(400, 401, 403, 409) },
 });
 
 // ---------------------------------------------------------------------------

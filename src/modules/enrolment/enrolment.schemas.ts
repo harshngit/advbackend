@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { COUNCIL_CODES, PRACTICE_AREAS } from './enrolment.config.js';
+import { practiceAreasSchema } from '../../config/practice-areas.js';
+import { COUNCIL_CODES } from './enrolment.config.js';
 
 /**
  * Bodies for the 4 enrolment steps (spec-v1 §6.3). `.strict()`: an unknown field is a 400 that
@@ -16,11 +17,7 @@ export const detailsBody = z
     enrolmentNo: z.string().trim().min(3).max(40),
     primaryCourtId: z.string().uuid(),
     barAssociation: z.string().trim().min(2).max(150),
-    practiceAreas: z
-      .array(z.enum(PRACTICE_AREAS))
-      .min(1, 'Pick at least one practice area.')
-      .max(PRACTICE_AREAS.length)
-      .refine((list) => new Set(list).size === list.length, 'Each practice area only once.'),
+    practiceAreas: practiceAreasSchema,
   })
   .strict();
 

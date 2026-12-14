@@ -41,16 +41,8 @@ export const COUNCIL_CODES = STATE_BAR_COUNCILS.map((c) => c.code) as [
 export const councilName = (code: string): string | undefined =>
   STATE_BAR_COUNCILS.find((c) => c.code === code)?.name;
 
-/** spec-v1 §5.2. */
-export const PRACTICE_AREAS = [
-  'criminal',
-  'civil',
-  'family',
-  'property',
-  'consumer',
-  'labour',
-] as const;
-export type PracticeArea = (typeof PRACTICE_AREAS)[number];
+/** Practice areas live in src/config/practice-areas.ts (shared by every module). */
+export { PRACTICE_AREAS, type PracticeArea } from '../../config/practice-areas.js';
 
 /**
  * One lenient format for every council (the real check is the verifier's manual roll check):
