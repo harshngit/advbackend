@@ -7,6 +7,7 @@ import { createApp } from '../../app.js';
 import { db } from '../../db/kysely.js';
 import { adminIpAllowed, adminIpConfig } from '../../middleware/adminAuth.js';
 import { main as adminCreate } from '../../scripts/admin-create.js';
+import { main as adminResetPassword } from '../../scripts/admin-reset-password.js';
 
 const app = createApp();
 
@@ -326,5 +327,71 @@ describe('admin-create script', () => {
 
     // The printed password works
     expect((await login('first@example.com', password as string)).status).toBe(200);
+  });
+});
+
+describe('admin-reset-password script', () => {
+  function capture() {
+    const out: string[] = [];
+    const err: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      out.push(String(chunk));
+      return true;
+    });
+    vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      err.push(String(chunk));
+      return true;
+    });
+    return { out, err };
+  }
+
+  it('sets a new one-time password, ends sessions, clears a lock, audits; old password fails', async () => {
+    const admin = await signedInAdmin(app, ['super']);
+    await db
+      .updateTable('admin_users')
+      .set({ failed_logins: 3, locked_until: new Date(Date.now() + 60_000) })
+      .where('id', '=', admin.id)
+      .execute();
+    const { out } = capture();
+    expect(await adminResetPassword(['--email', admin.email.toUpperCase()])).toBe(0);
+    vi.restoreAllMocks();
+    const text = out.join('');
+    const password = /Temporary password \(shown once\): (\S+)/.exec(text)?.[1] as string;
+    expect(password).toBeDefined();
+    expect(password).not.toBe(admin.password);
+    const row = await adminRow(admin.id);
+    expect(text).not.toContain(row.password_hash as string);
+    expect(row.locked_until).toBeNull();
+    expect(row.failed_logins).toBe(0);
+
+    // Every session ended at once
+    expect((await request(app).get('/v1/admin/me').set(bearer(admin.accessToken))).status).toBe(
+      401,
+    );
+    expect(
+      (await request(app).post('/v1/admin/auth/refresh').send({ refreshToken: admin.refreshToken }))
+        .status,
+    ).toBe(401);
+    expect((await login(admin.email, admin.password)).status).toBe(401);
+    expect((await login(admin.email, password)).status).toBe(200);
+
+    const audit = await db
+      .selectFrom('audit_logs')
+      .selectAll()
+      .where('action', '=', 'admin.password_reset')
+      .executeTakeFirstOrThrow();
+    expect(audit).toMatchObject({ actor_type: 'system', actor_id: null, target_id: admin.id });
+  });
+
+  it('unknown email → exit 1 (NOT_FOUND); bad / missing email → exit 2; nothing changes', async () => {
+    const admin = await createTestAdmin();
+    const { err } = capture();
+    expect(await adminResetPassword(['--email', 'nobody@example.com'])).toBe(1);
+    expect(await adminResetPassword(['--email', 'not-an-email'])).toBe(2);
+    expect(await adminResetPassword([])).toBe(2);
+    vi.restoreAllMocks();
+    expect(err.join('')).toContain('NOT_FOUND');
+    expect((await login(admin.email, admin.password)).status).toBe(200);
+    expect(await auditActions()).not.toContain('admin.password_reset');
   });
 });

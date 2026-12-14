@@ -26,6 +26,8 @@
     "verification:retention:prod": "node dist/scripts/verification-retention.js",
     "admin:create": "tsx src/scripts/admin-create.ts",
     "admin:create:prod": "node dist/scripts/admin-create.js",
+    "admin:reset-password": "tsx src/scripts/admin-reset-password.ts",
+    "admin:reset-password:prod": "node dist/scripts/admin-reset-password.js",
     "db:codegen": "kysely-codegen --dialect postgres --date-parser string --include-pattern public.* --exclude-pattern public.{spatial_ref_sys,geography_columns,geometry_columns,schema_migrations} --out-file src/db/types.ts",
     "db:setup": "npm run migrate && npm run seed && npm run db:codegen",
     "test:docker": "docker compose run --rm test"

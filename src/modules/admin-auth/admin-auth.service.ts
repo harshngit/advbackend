@@ -421,6 +421,40 @@ export async function createAdmin(
   }
 }
 
+/**
+ * Gives an admin a new one-time password (lost password): returned once, never stored in clear or
+ * logged. Every session ends, failures / lock are cleared. Used by the admin-reset-password script.
+ */
+export async function resetAdminPassword(
+  email: string,
+  actor: { adminId: string | null; ip: string | null } = { adminId: null, ip: null },
+): Promise<{ admin: AdminView; temporaryPassword: string }> {
+  const temporaryPassword = generateTemporaryPassword();
+  const passwordHash = await hashPassword(temporaryPassword);
+  const id = await db.transaction().execute(async (trx) => {
+    const found = await repo.findAdminByEmail(trx, email);
+    if (!found) throw AppError.notFound('No admin with this email.');
+    await repo.updateAdmin(trx, found.id, {
+      password_hash: passwordHash,
+      failed_logins: 0,
+      locked_until: null,
+    });
+    await repo.bumpAdminTokenVersion(trx, found.id);
+    await repo.revokeAdminSessions(trx, { adminId: found.id }, 'password_reset');
+    await insertAudit(trx, {
+      actorType: actor.adminId ? 'admin' : 'system',
+      actorId: actor.adminId,
+      action: 'admin.password_reset',
+      targetType: 'admin',
+      targetId: found.id,
+      ip: actor.ip,
+      meta: { via: actor.adminId ? 'api' : 'script' },
+    });
+    return found.id;
+  });
+  return { admin: await me(id), temporaryPassword };
+}
+
 export async function listAdmins(): Promise<AdminView[]> {
   return (await repo.listAdmins(db)).map(toAdminView);
 }
