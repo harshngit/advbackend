@@ -13,6 +13,7 @@ import * as s from '../modules/auth/auth.schemas.js';
 import * as casesSchemas from '../modules/cases/cases.schemas.js';
 import * as courtsAdminSchemas from '../modules/courts/courts.admin.schemas.js';
 import * as courtsSchemas from '../modules/courts/courts.schemas.js';
+import * as diarySchemas from '../modules/diary/diary.schemas.js';
 import * as digitalIdSchemas from '../modules/digital-id/digital-id.schemas.js';
 import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.config.js';
 import * as documentsSchemas from '../modules/documents/documents.schemas.js';
@@ -1856,6 +1857,129 @@ registry.registerPath({
   description: 'No restore.' + docNote,
   security: secured,
   request: { params: documentsSchemas.documentParams },
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
+});
+
+// ---------------------------------------------------------------------------
+// Module 7: Digital Diary (/v1/diary)
+// ---------------------------------------------------------------------------
+const DiaryItemSchema = registry.register('DiaryItem', diarySchemas.diaryItem);
+const DiaryEventSchema = registry.register('DiaryEvent', diarySchemas.diaryEvent);
+const DiaryTodaySchema = registry.register(
+  'DiaryToday',
+  diarySchemas.diaryToday.extend({
+    hearings: z.array(DiaryItemSchema),
+    events: z.array(DiaryItemSchema),
+    holidays: z.array(DiaryItemSchema),
+  }),
+);
+const DIARY = ['Diary'];
+const diaryNote =
+  ' Advocates only, verified or not (client → 403 FORBIDDEN). Another advocate’s entry → 404.';
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/diary',
+  tags: DIARY,
+  summary: 'Diary: hearings, appointments, reminders and court holidays in one list',
+  description:
+    'from / to: India calendar days (YYYY-MM-DD), both included, at most 92 days. kind: any of ' +
+    'hearing, appointment, reminder, holiday (repeat or comma list). caseId: only that case ' +
+    '(no holidays). Sorted by startsAt; hearings and holidays are all-day items (startsAt = IST ' +
+    'midnight, allDay true) and come first on their day. Hearings: from cases that are not ' +
+    'deleted (disposed included), hearing.status done | overdue | today | upcoming. Holidays: ' +
+    'for your primary court and the courts of your open cases, each listed once with the courts ' +
+    'it applies to (holiday.courts); a vacation overlapping the range is listed once with ' +
+    'endDate. Not paged: nextCursor is always null.' +
+    diaryNote,
+  security: secured,
+  request: { query: diarySchemas.diaryQuery },
+  responses: {
+    200: json(page(DiaryItemSchema), 'Diary items'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/diary/today',
+  tags: DIARY,
+  summary: 'Home screen: today (IST) hearings, appointments / reminders and holidays',
+  description:
+    'Hearings sorted by court name, then item number. hearing.board is null until display ' +
+    'boards are built.' +
+    diaryNote,
+  security: secured,
+  responses: { 200: json(DiaryTodaySchema, 'Today'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/diary/events',
+  tags: DIARY,
+  summary: 'Add an appointment or a reminder',
+  description:
+    'kind: appointment | reminder (hearings are added with POST /v1/cases/{id}/hearings). ' +
+    'startsAt: ISO 8601 with Z or an offset, stored as UTC. durationMin (appointments only, ' +
+    '1–1440). caseId: one of your cases (else 404). remindBeforeMin: up to 3 distinct minutes ' +
+    'before startsAt (0–10080); default reminder [0], appointment [60]. Reminders are stored and ' +
+    'will be sent once push notifications ship. Accepts Idempotency-Key.' +
+    diaryNote,
+  security: secured,
+  request: {
+    ...idempotencyHeader,
+    body: {
+      content: {
+        'application/json': {
+          schema: diarySchemas.createEventBody,
+          example: {
+            kind: 'appointment',
+            title: 'Client meeting: Deshpande',
+            startsAt: '2027-01-20T10:30:00+05:30',
+            durationMin: 30,
+            place: 'Chamber',
+            remindBeforeMin: [60],
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    201: json(DiaryEventSchema, 'Created'),
+    409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
+    422: json(ErrorBody, 'IDEMPOTENCY_KEY_REUSED'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/diary/events/{id}',
+  tags: DIARY,
+  summary: 'One appointment / reminder',
+  description: diaryNote.trim(),
+  security: secured,
+  request: { params: diarySchemas.eventParams },
+  responses: { 200: json(DiaryEventSchema, 'Entry'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/diary/events/{id}',
+  tags: DIARY,
+  summary: 'Edit an appointment / reminder',
+  description:
+    'Any field but kind; at least one; null clears an optional field. A new startsAt or ' +
+    'remindBeforeMin moves the reminders.' +
+    diaryNote,
+  security: secured,
+  request: { params: diarySchemas.eventParams, ...body(diarySchemas.patchEventBody) },
+  responses: { 200: json(DiaryEventSchema, 'Updated'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/diary/events/{id}',
+  tags: DIARY,
+  summary: 'Delete an appointment / reminder (its reminders are cancelled)',
+  description: diaryNote.trim(),
+  security: secured,
+  request: { params: diarySchemas.eventParams },
   responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
 });
 

@@ -317,6 +317,9 @@ export async function updateCase(
     if (Object.keys(set).length > 0) {
       await guardCnr(() => repo.updateCase(trx, caseId, set));
     }
+    if (patch.disposed !== undefined && patch.disposed !== row.disposed) {
+      await caseHooks.onCaseDisposedChanged(trx, caseId);
+    }
 
     const shareBefore = {
       sharedWithClient: row.shared_with_client,

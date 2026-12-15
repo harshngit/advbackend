@@ -658,6 +658,22 @@ export interface ProxyRequests {
   updated_at: Generated<Timestamp>;
 }
 
+export interface Reminders {
+  attempts: Generated<number>;
+  created_at: Generated<Timestamp>;
+  data: Generated<Json>;
+  fire_at: Timestamp;
+  id: Generated<string>;
+  last_error: string | null;
+  sent_at: Timestamp | null;
+  source_id: string;
+  source_type: string;
+  status: Generated<string>;
+  type: string;
+  updated_at: Generated<Timestamp>;
+  user_id: string;
+}
+
 export interface Reports {
   created_at: Generated<Timestamp>;
   id: Generated<string>;
@@ -926,6 +942,7 @@ export interface DB {
   post_saves: PostSaves;
   posts: Posts;
   proxy_requests: ProxyRequests;
+  reminders: Reminders;
   reports: Reports;
   resumes: Resumes;
   sessions: Sessions;
