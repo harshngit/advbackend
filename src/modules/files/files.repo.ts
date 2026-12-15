@@ -157,8 +157,9 @@ export async function subtractUsage(db: Executor, userId: string, bytes: number)
 }
 
 /**
- * True when any feature row points at this file. Keep in step with every `REFERENCES files`
- * column in the migrations (and the notes table when it is added).
+ * True when any live feature row points at this file. Keep in step with every `REFERENCES files`
+ * column in the migrations (and the notes table when it is added). Soft-deleted rows don't count,
+ * so a deleted document frees its file.
  */
 export async function isAttached(db: Executor, fileId: string): Promise<boolean> {
   const { rows } = await sql<{ attached: boolean }>`
@@ -169,7 +170,7 @@ export async function isAttached(db: Executor, fileId: string): Promise<boolean>
                    and ${fileId}::uuid in (photo_file_id, certificate_file_id, id_front_file_id, id_back_file_id))
       or exists (select 1 from digital_ids where photo_file_id = ${fileId}::uuid)
       or exists (select 1 from sos_incidents where report_file_id = ${fileId}::uuid)
-      or exists (select 1 from documents where file_id = ${fileId}::uuid)
+      or exists (select 1 from documents where file_id = ${fileId}::uuid and deleted_at is null)
       or exists (select 1 from messages where file_id = ${fileId}::uuid)
       or exists (select 1 from posts where ${fileId}::uuid = any(media_file_ids))
       or exists (select 1 from job_applications where resume_file_id = ${fileId}::uuid)

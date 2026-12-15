@@ -1,10 +1,6 @@
 import { sql } from 'kysely';
+import { likeEscape } from '../../lib/search.js';
 import type { Executor } from '../auth/auth.repo.js';
-
-/** Escape LIKE wildcards so user text is matched literally. */
-function likeEscape(text: string): string {
-  return text.replace(/[\\%_]/g, (c) => `\\${c}`);
-}
 
 /** The shared court item: courts c + its parent p. */
 const itemQuery = (db: Executor) =>

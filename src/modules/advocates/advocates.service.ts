@@ -3,6 +3,7 @@ import { AppError } from '../../lib/errors.js';
 import type { AdvStatus } from '../../lib/jwt.js';
 import type { PracticeArea } from '../../config/practice-areas.js';
 import { insertAudit } from '../audit/audit.repo.js';
+import { countOpenCases } from '../cases/cases.service.js';
 import type { CourtItem } from '../courts/courts.schemas.js';
 import { findActiveCourt, getCourtItem } from '../courts/courts.service.js';
 import * as repo from './advocates.repo.js';
@@ -57,7 +58,7 @@ export async function getMyProfile(userId: string): Promise<AdvocateProfile> {
     available: row.available,
     openToWork: row.open_to_work,
     stats: {
-      cases: 0, // TODO(cases module): count the advocate's open matters
+      cases: await countOpenCases(userId), // live, not disposed
       sosResponded: 0, // TODO(SOS module): count SOS incidents responded to
       connections: 0, // TODO(network module): count accepted connections
     },

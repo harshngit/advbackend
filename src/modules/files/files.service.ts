@@ -6,9 +6,10 @@ import * as storage from '../../lib/storage.js';
 import { uuidv7 } from '../../lib/uuid.js';
 import * as authRepo from '../auth/auth.repo.js';
 import { PREMIUM_QUOTA_BYTES } from '../me/me.repo.js';
+import { canReadFile } from './access.js';
 import * as repo from './files.repo.js';
 import type { CreateUploadBody } from './files.schemas.js';
-import { PURPOSES, purposeRule, type FilePurpose, type PurposeRule } from './purposes.js';
+import { purposeRule, type FilePurpose } from './purposes.js';
 
 export interface Caller {
   userId: string;
@@ -67,7 +68,7 @@ const quotaExceeded = (usage: { bytesUsed: number; quotaBytes: number }) =>
   );
 
 /** The user's storage limit: storage_usage.quota_bytes, raised to 50 GB while Premium is active. */
-async function usageFor(
+export async function usageFor(
   userId: string,
 ): Promise<{ bytesUsed: number; quotaBytes: number; premium: boolean }> {
   const [subject, usage] = await Promise.all([
@@ -235,9 +236,9 @@ export async function completeUpload(caller: Caller, fileId: string): Promise<Fi
 }
 
 /**
- * GET /v1/files/:id/url: short-lived download link after an access check. For now only the owner
- * may read a file, except profile photos (any signed-in user). Later modules widen this per
- * purpose (shared documents, chat members, feed viewers).
+ * GET /v1/files/:id/url: short-lived download link after an access check. Who may read which
+ * file is decided in one place, ./access.ts (owner, profile photos, documents shared with a
+ * client, and later chat / feed rules). Not readable → 404.
  */
 export async function getDownloadUrl(
   caller: Caller,
@@ -245,11 +246,7 @@ export async function getDownloadUrl(
 ): Promise<{ url: string; expiresAt: string }> {
   const file = await repo.findLiveFile(db, fileId);
   if (!file) throw fileNotFound();
-  const rule: PurposeRule | undefined = PURPOSES[file.purpose as FilePurpose];
-  const isOwner = file.owner_id === caller.userId;
-  const readable =
-    isOwner || (rule?.readableByAnyUser === true && file.upload_status === 'uploaded');
-  if (!readable) throw fileNotFound();
+  if (!(await canReadFile(db, caller, file))) throw fileNotFound();
 
   if (file.upload_status !== 'uploaded') {
     throw AppError.conflict('UPLOAD_NOT_COMPLETE', 'This upload has not been completed yet.');

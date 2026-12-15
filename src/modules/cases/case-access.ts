@@ -1,0 +1,67 @@
+import { sql } from 'kysely';
+import type { Executor } from '../auth/auth.repo.js';
+import { findOwnCase, type CaseRowWithNext } from './cases.repo.js';
+
+/**
+ * THE sharing policy for practice data (plans/00-architecture.md §3.3, spec-v1 §4 / §8.5).
+ *
+ * The advocate owns every record. A client sees a case only when they are its linked client
+ * (`client_user_id`), `shared_with_client` is on and the case is not deleted; inside such a case
+ * they see every hearing, notes with `internal = false`, fees only with `fees_shared_with_client`,
+ * and documents with `access = 'client'`. Everything else → 404 for them.
+ *
+ * Module 6 stores the data only: nothing sets `client_user_id` yet (client linking is decided
+ * before Module 15; `auth.repo.linkInvitedCases` must stay unused), and the client routes come
+ * in Module 15. Query helpers for later modules live here so the rules exist in one place.
+ */
+
+/** The advocate's own, non-deleted case (or undefined → the caller answers 404). */
+export function findOwnLiveCase(
+  db: Executor,
+  advocateId: string,
+  caseId: string,
+  options: { forUpdate?: boolean } = {},
+): Promise<CaseRowWithNext | undefined> {
+  return findOwnCase(db, advocateId, caseId, { state: 'live', ...options });
+}
+
+/** Cases a client may see (Module 15 builds its routes on this). */
+export function clientCasesQuery(db: Executor, clientUserId: string) {
+  return db
+    .selectFrom('cases')
+    .where('client_user_id', '=', clientUserId)
+    .where('shared_with_client', '=', true)
+    .where('deleted_at', 'is', null);
+}
+
+/** Per-record rules inside a case the client may see. */
+export const clientVisibility = {
+  note: (note: { internal: boolean }) => !note.internal,
+  fees: (c: { fees_shared_with_client: boolean }) => c.fees_shared_with_client,
+  document: (d: { access: string }) => d.access === 'client',
+};
+
+/**
+ * True when `clientUserId` may download this file because it belongs to a document marked
+ * `client` on a live case shared with them. Used by the file-access resolver (files/access.ts).
+ */
+export async function clientCanReadDocumentFile(
+  db: Executor,
+  clientUserId: string,
+  fileId: string,
+): Promise<boolean> {
+  const { rows } = await sql<{ ok: boolean }>`
+    select exists (
+      select 1
+      from documents d
+      join cases c on c.id = d.case_id
+      where d.file_id = ${fileId}::uuid
+        and d.deleted_at is null
+        and d.access = 'client'
+        and c.client_user_id = ${clientUserId}::uuid
+        and c.shared_with_client
+        and c.deleted_at is null
+    ) as ok
+  `.execute(db);
+  return rows[0]?.ok ?? false;
+}

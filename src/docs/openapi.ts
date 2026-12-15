@@ -10,10 +10,12 @@ import * as adminSchemas from '../modules/admin-auth/admin-auth.schemas.js';
 import * as adminReviewSchemas from '../modules/admin/admin.schemas.js';
 import * as advocatesSchemas from '../modules/advocates/advocates.schemas.js';
 import * as s from '../modules/auth/auth.schemas.js';
+import * as casesSchemas from '../modules/cases/cases.schemas.js';
 import * as courtsAdminSchemas from '../modules/courts/courts.admin.schemas.js';
 import * as courtsSchemas from '../modules/courts/courts.schemas.js';
 import * as digitalIdSchemas from '../modules/digital-id/digital-id.schemas.js';
 import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.config.js';
+import * as documentsSchemas from '../modules/documents/documents.schemas.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
 import * as meSchemas from '../modules/me/me.schemas.js';
@@ -892,7 +894,9 @@ const AdvocateProfile = registry.register(
         connections: z.number().int(),
       })
       .openapi({
-        description: 'Read-only. Always 0 until the cases, SOS and network modules ship.',
+        description:
+          'Read-only. cases = your cases that are not deleted and not disposed. sosResponded and ' +
+          'connections stay 0 until the SOS and network modules ship.',
       }),
   }),
 );
@@ -1411,6 +1415,448 @@ registry.registerPath({
   security: adminSecured,
   request: { params: adminSchemas.adminIdParams },
   responses: { 200: json(AdminView, 'Disabled'), ...adminErrors(400, 404, 409) },
+});
+
+// ---------------------------------------------------------------------------
+// Cases, hearings, case notes, fees (Module 6, spec-v1 §8.1) and documents (§8.4)
+// ---------------------------------------------------------------------------
+const CaseItemSchema = registry.register(
+  'Case',
+  casesSchemas.caseItem.extend({ court: Court.nullable() }).openapi({
+    description:
+      'nextHearingOn = the earliest hearing without an outcome (null if none). hearingStatus: ' +
+      'upcoming | today | overdue (date passed, outcome not recorded yet: prompt for it) | none ' +
+      '(no pending hearing, or disposed), computed with today in India (IST). client.linked is ' +
+      'always false for now (no client account is linked yet). deletedAt is set only in ' +
+      'status=deleted lists.',
+  }),
+);
+const HearingSchema = registry.register('Hearing', casesSchemas.hearingItem);
+const CaseNoteSchema = registry.register('CaseNote', casesSchemas.caseNoteItem);
+const FeeEntrySchema = registry.register('FeeEntry', casesSchemas.feeEntryItem);
+const FeeTotalsSchema = registry.register('FeeTotals', casesSchemas.feeTotals);
+const CaseDetailSchema = registry.register(
+  'CaseDetail',
+  CaseItemSchema.extend({
+    hearings: z.array(HearingSchema).openapi({
+      description: 'Upcoming hearings (earliest first, up to 50), then the 10 latest past ones.',
+    }),
+    notes: z.array(CaseNoteSchema).openapi({ description: 'The 5 latest notes.' }),
+    fees: FeeTotalsSchema,
+    documentCount: z.number().int(),
+  }),
+);
+const DocumentSchema = registry.register('Document', documentsSchemas.documentItem);
+
+const CASES = ['Cases'];
+const caseNote =
+  ' Advocates only, verified or not (client → 403 FORBIDDEN). Another advocate’s case or a ' +
+  'deleted case → 404.';
+const page = <T extends z.ZodTypeAny>(item: T, extra: z.ZodRawShape = {}) =>
+  z.object({ ...extra, items: z.array(item), nextCursor: z.string().nullable() });
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases',
+  tags: CASES,
+  summary: 'List your cases',
+  description:
+    'status: active (default, not disposed) | disposed | all | deleted (deleted in the last 30 ' +
+    'days, can be restored). q: part of title, case number, CNR, client name or opponent (any ' +
+    'case). courtId, type: exact. sort: -createdAt (default, newest first) | nextHearing ' +
+    '(earliest next hearing first, cases without one last). Page with nextCursor.' +
+    caseNote,
+  security: secured,
+  request: { query: casesSchemas.listCasesQuery },
+  responses: { 200: json(page(CaseItemSchema), 'Cases'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/cases',
+  tags: CASES,
+  summary: 'Add a case',
+  description:
+    'Required: title, type. cnr: 16 letters/digits (spaces/dashes removed, upper-cased); a CNR ' +
+    'you already use → 409 CASE_CNR_EXISTS. courtId: an active court (else 400 path courtId). ' +
+    'nextHearingOn adds a hearing on that date. client: { name, phone? } (phone: Indian mobile, ' +
+    'stored +91…). inviteClient: true needs client.phone; it records the invite only (no SMS is ' +
+    'sent yet, no account is linked). sharedWithClient defaults to true, feesSharedWithClient ' +
+    'to false. Unknown fields → 400 naming each. Accepts Idempotency-Key.' +
+    caseNote,
+  security: secured,
+  request: {
+    ...idempotencyHeader,
+    body: {
+      content: {
+        'application/json': {
+          schema: casesSchemas.createCaseBody,
+          example: {
+            title: 'Deshpande v. Kale',
+            type: 'property',
+            caseNo: 'RCS 412/2024',
+            cnr: 'MHPU010011872025',
+            stage: 'Evidence',
+            filedOn: '2024-03-01',
+            nextHearingOn: '2026-12-18',
+            client: { name: 'Suresh Deshpande', phone: '9822012345' },
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    201: json(CaseItemSchema, 'Created'),
+    409: json(ErrorBody, 'CASE_CNR_EXISTS or IDEMPOTENCY_IN_PROGRESS'),
+    422: json(ErrorBody, 'IDEMPOTENCY_KEY_REUSED'),
+    ...errors(400, 401, 403),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}',
+  tags: CASES,
+  summary: 'Case detail: hearings, latest notes, fee totals, document count',
+  description: caseNote.trim(),
+  security: secured,
+  request: { params: casesSchemas.caseParams },
+  responses: { 200: json(CaseDetailSchema, 'Case'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/cases/{id}',
+  tags: CASES,
+  summary: 'Edit a case; disposed: true closes it, false reopens it',
+  description:
+    'Any create field plus disposed. Send at least one field; null clears an optional field. ' +
+    'client: null removes the client; client: {...} replaces it. nextHearingOn adds a hearing ' +
+    'on that date if there is none (closed case → 409 CASE_DISPOSED). Changes to ' +
+    'sharedWithClient / feesSharedWithClient and invites are audited.' +
+    caseNote,
+  security: secured,
+  request: { params: casesSchemas.caseParams, ...body(casesSchemas.patchCaseBody) },
+  responses: {
+    200: json(CaseItemSchema, 'Updated case'),
+    409: json(ErrorBody, 'CASE_CNR_EXISTS or CASE_DISPOSED'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/cases/{id}',
+  tags: CASES,
+  summary: 'Delete a case (restorable for 30 days)',
+  description:
+    'The case disappears from lists and detail (404), and is listed under status=deleted. ' +
+    'After 30 days it is removed for good; its documents stay in the vault without a case.' +
+    caseNote,
+  security: secured,
+  request: { params: casesSchemas.caseParams },
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/cases/{id}/restore',
+  tags: CASES,
+  summary: 'Restore a deleted case (within 30 days)',
+  description:
+    'Not deleted, or deleted more than 30 days ago → 404. Its CNR now used by another case → ' +
+    '409 CASE_CNR_EXISTS.' +
+    caseNote,
+  security: secured,
+  request: { params: casesSchemas.caseParams },
+  responses: {
+    200: json(CaseItemSchema, 'Restored case'),
+    409: json(ErrorBody, 'CASE_CNR_EXISTS'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}/hearings',
+  tags: CASES,
+  summary: 'Hearings of a case',
+  description:
+    'when=upcoming: today (IST) and later, earliest first. when=past: before today, latest ' +
+    'first. No when: all, latest first.' +
+    caseNote,
+  security: secured,
+  request: { params: casesSchemas.caseParams, query: casesSchemas.listHearingsQuery },
+  responses: { 200: json(page(HearingSchema), 'Hearings'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/cases/{id}/hearings',
+  tags: CASES,
+  summary: 'Add a hearing (updates the case’s next hearing)',
+  description:
+    'date: YYYY-MM-DD (court date, no time). Closed case → 409 CASE_DISPOSED. Accepts ' +
+    'Idempotency-Key.' +
+    caseNote,
+  security: secured,
+  request: {
+    params: casesSchemas.caseParams,
+    ...idempotencyHeader,
+    body: {
+      content: {
+        'application/json': {
+          schema: casesSchemas.createHearingBody,
+          example: { date: '2026-12-18', purpose: 'Evidence', courtroom: '12', itemNo: 18 },
+        },
+      },
+    },
+  },
+  responses: {
+    201: json(HearingSchema, 'Created'),
+    409: json(ErrorBody, 'CASE_DISPOSED or IDEMPOTENCY_IN_PROGRESS'),
+    422: json(ErrorBody, 'IDEMPOTENCY_KEY_REUSED'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/cases/{id}/hearings/{hid}',
+  tags: CASES,
+  summary: 'Edit a hearing or record its outcome',
+  description:
+    'outcome can be set on or after the hearing date (IST), else 422 HEARING_NOT_HELD_YET; ' +
+    'outcome: null re-opens it. After recording an outcome, ask for the next date and POST it.' +
+    caseNote,
+  security: secured,
+  request: { params: casesSchemas.hearingParams, ...body(casesSchemas.patchHearingBody) },
+  responses: { 200: json(HearingSchema, 'Updated'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/cases/{id}/hearings/{hid}',
+  tags: CASES,
+  summary: 'Delete a hearing entered by mistake',
+  description: caseNote.trim(),
+  security: secured,
+  request: { params: casesSchemas.hearingParams },
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}/notes',
+  tags: CASES,
+  summary: 'Case notes, newest first',
+  description: caseNote.trim(),
+  security: secured,
+  request: { params: casesSchemas.caseParams, query: casesSchemas.pageQuery },
+  responses: { 200: json(page(CaseNoteSchema), 'Notes'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/cases/{id}/notes',
+  tags: CASES,
+  summary: 'Add a case note',
+  description:
+    'body: plain text, max 5000. internal (default true): internal notes are never shown to the ' +
+    'client; internal: false = shown to the client once client sharing ships. Stored encrypted. ' +
+    'Accepts Idempotency-Key.' +
+    caseNote,
+  security: secured,
+  request: {
+    params: casesSchemas.caseParams,
+    ...idempotencyHeader,
+    body: {
+      content: {
+        'application/json': {
+          schema: casesSchemas.createNoteBody,
+          example: { body: 'Ask client for the 7/12 extract.', internal: true },
+        },
+      },
+    },
+  },
+  responses: {
+    201: json(CaseNoteSchema, 'Created'),
+    409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
+    422: json(ErrorBody, 'IDEMPOTENCY_KEY_REUSED'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/cases/{id}/notes/{nid}',
+  tags: CASES,
+  summary: 'Edit a case note (author only)',
+  description: caseNote.trim(),
+  security: secured,
+  request: { params: casesSchemas.noteParams, ...body(casesSchemas.patchNoteBody) },
+  responses: { 200: json(CaseNoteSchema, 'Updated'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/cases/{id}/notes/{nid}',
+  tags: CASES,
+  summary: 'Delete a case note (author only)',
+  description: caseNote.trim(),
+  security: secured,
+  request: { params: casesSchemas.noteParams },
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
+});
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}/fees',
+  tags: CASES,
+  summary: 'Fee entries (latest first) with the case totals',
+  description:
+    'feeTotalPaise = all entries, feeReceivedPaise = entries marked received, feeBalancePaise = ' +
+    'the difference. Money in paise (₹1 = 100).' +
+    caseNote,
+  security: secured,
+  request: { params: casesSchemas.caseParams, query: casesSchemas.pageQuery },
+  responses: {
+    200: json(
+      page(FeeEntrySchema, {
+        feeTotalPaise: z.number().int(),
+        feeReceivedPaise: z.number().int(),
+        feeBalancePaise: z.number().int(),
+      }),
+      'Fees',
+    ),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/cases/{id}/fees',
+  tags: CASES,
+  summary: 'Add a fee entry',
+  description:
+    'amountPaise: whole paise, 1 to 100,000,000,000 (₹100 crore). received defaults to false. ' +
+    'Accepts Idempotency-Key.' +
+    caseNote,
+  security: secured,
+  request: {
+    params: casesSchemas.caseParams,
+    ...idempotencyHeader,
+    body: {
+      content: {
+        'application/json': {
+          schema: casesSchemas.createFeeBody,
+          example: { date: '2026-12-10', label: 'Drafting', amountPaise: 1500000, received: true },
+        },
+      },
+    },
+  },
+  responses: {
+    201: json(FeeEntrySchema, 'Created'),
+    409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
+    422: json(ErrorBody, 'IDEMPOTENCY_KEY_REUSED'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/cases/{id}/fees/{fid}',
+  tags: CASES,
+  summary: 'Edit a fee entry (e.g. mark received)',
+  description: caseNote.trim(),
+  security: secured,
+  request: { params: casesSchemas.feeParams, ...body(casesSchemas.patchFeeBody) },
+  responses: { 200: json(FeeEntrySchema, 'Updated'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/cases/{id}/fees/{fid}',
+  tags: CASES,
+  summary: 'Delete a fee entry',
+  description: caseNote.trim(),
+  security: secured,
+  request: { params: casesSchemas.feeParams },
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
+});
+
+const DOCS = ['Documents'];
+const docNote =
+  ' Advocates only (client → 403). Another advocate’s document → 404. Download with ' +
+  'GET /v1/files/{fileId}/url.';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/documents',
+  tags: DOCS,
+  summary: 'Vault: your documents, folder counts and storage use',
+  description:
+    'Newest first. Filters caseId, folder, access. folders = count per folder for the same ' +
+    'filters without folder. storage = { usedBytes, quotaBytes } ("214 MB of 5 GB used").' +
+    docNote,
+  security: secured,
+  request: { query: documentsSchemas.listDocumentsQuery },
+  responses: {
+    200: json(
+      page(DocumentSchema, {
+        folders: documentsSchemas.documentFolderCounts,
+        storage: documentsSchemas.documentStorage,
+      }),
+      'Documents',
+    ),
+    ...errors(400, 401, 403),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/documents',
+  tags: DOCS,
+  summary: 'Add an uploaded file to the vault',
+  description:
+    'First upload with purpose document (POST /v1/files/uploads → PUT → complete). fileId: your ' +
+    'own uploaded document file (other purpose → 400, unfinished → 409 UPLOAD_NOT_COMPLETE, ' +
+    'already used → 409 FILE_IN_USE). caseId: one of your cases (else 404). folder: default ' +
+    'Pleadings. access: private (default) | client (needs a caseId, else 422 ' +
+    'DOCUMENT_NEEDS_CASE) | evidence. kind comes from the file type. Accepts Idempotency-Key.' +
+    docNote,
+  security: secured,
+  request: {
+    ...idempotencyHeader,
+    body: {
+      content: {
+        'application/json': {
+          schema: documentsSchemas.createDocumentBody,
+          example: {
+            fileId: '0193c4a2-1111-7000-8000-000000000001',
+            caseId: '0193c4a2-2222-7000-8000-000000000002',
+            name: 'Plaint.pdf',
+            folder: 'Pleadings',
+            access: 'private',
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    201: json(DocumentSchema, 'Created'),
+    403: json(ErrorBody, 'FORBIDDEN (client) or FILE_INFECTED'),
+    409: json(ErrorBody, 'FILE_IN_USE, UPLOAD_NOT_COMPLETE or IDEMPOTENCY_IN_PROGRESS'),
+    422: json(ErrorBody, 'DOCUMENT_NEEDS_CASE or IDEMPOTENCY_KEY_REUSED'),
+    ...errors(400, 401, 404),
+  },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/documents/{id}',
+  tags: DOCS,
+  summary: 'Rename, move (folder / case) or change access',
+  description:
+    'caseId: null unlinks it (not while access is client → 422 DOCUMENT_NEEDS_CASE). Changes ' +
+    'to or from access client are audited.' +
+    docNote,
+  security: secured,
+  request: { params: documentsSchemas.documentParams, ...body(documentsSchemas.patchDocumentBody) },
+  responses: { 200: json(DocumentSchema, 'Updated'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/documents/{id}',
+  tags: DOCS,
+  summary: 'Delete a document and its file (storage is given back)',
+  description: 'No restore.' + docNote,
+  security: secured,
+  request: { params: documentsSchemas.documentParams },
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
 });
 
 /**
