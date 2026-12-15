@@ -38,19 +38,25 @@ export const changePasswordBody = z
 
 export const adminRole = z.enum(ADMIN_ROLES);
 
+const adminRoles = z
+  .array(adminRole)
+  .min(1)
+  .max(3)
+  .refine((r) => new Set(r).size === r.length, 'Roles must not repeat.');
+
 export const createAdminBody = z
   .object({
     email: z.string().trim().toLowerCase().email().max(254),
     name: z.string().trim().min(2).max(100),
-    roles: z
-      .array(adminRole)
-      .min(1)
-      .max(3)
-      .refine((r) => new Set(r).size === r.length, 'Roles must not repeat.'),
+    roles: adminRoles,
   })
   .strict();
+
+/** PATCH /v1/admin/admins/:id (super only): replace the admin's roles. */
+export const updateAdminRolesBody = z.object({ roles: adminRoles }).strict();
 
 export const adminIdParams = z.object({ id: z.string().uuid() });
 
 export type AdminLoginBody = z.infer<typeof adminLoginBody>;
 export type CreateAdminBody = z.infer<typeof createAdminBody>;
+export type UpdateAdminRolesBody = z.infer<typeof updateAdminRolesBody>;

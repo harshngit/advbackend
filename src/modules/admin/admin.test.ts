@@ -664,3 +664,170 @@ describe('verification document retention (180 days)', () => {
     expect((await actions()).filter((a) => a === 'verification.documents_purged')).toHaveLength(2);
   });
 });
+
+describe('GET /v1/admin/verifications: decided ones (status filter)', () => {
+  it('approved / rejected / done newest decision first; all; open stays the default queue', async () => {
+    const verifier = await signedInAdmin(app);
+    const a = await submittedEnrolment(app);
+    const b = await submittedEnrolment(app);
+    const c = await submittedEnrolment(app);
+    expect(
+      (await post(verifier, `/verifications/${a.submissionId}/approve`, rollCheck())).status,
+    ).toBe(200);
+    expect(
+      (
+        await post(verifier, `/verifications/${b.submissionId}/reject`, {
+          reason: 'Blurred ID card photo',
+        })
+      ).status,
+    ).toBe(200);
+    // a decided 2 h ago, b 1 h ago → b is the newest decision.
+    await db
+      .updateTable('verification_submissions')
+      .set({ reviewed_at: sql`now() - interval '2 hours'` })
+      .where('id', '=', a.submissionId)
+      .execute();
+    await db
+      .updateTable('verification_submissions')
+      .set({ reviewed_at: sql`now() - interval '1 hour'` })
+      .where('id', '=', b.submissionId)
+      .execute();
+    const ids = (r: { body: { items: { id: string }[] } }) => r.body.items.map((i) => i.id);
+
+    const open = await get(verifier, '/verifications');
+    expect(ids(open)).toEqual([c.submissionId]);
+    expect(open.body.items[0]).toMatchObject({ reviewedAt: null, rejectReason: null });
+    expect(ids(await get(verifier, '/verifications?status=open'))).toEqual([c.submissionId]);
+
+    const done = await get(verifier, '/verifications?status=done');
+    expect(done.status).toBe(200);
+    expect(ids(done)).toEqual([b.submissionId, a.submissionId]);
+    expect(done.body.items[0]).toMatchObject({
+      status: 'rejected',
+      rejectReason: 'Blurred ID card photo',
+      reviewer: { id: verifier.id, name: 'Test Admin' },
+      overdue: false,
+      claimedAt: null,
+    });
+    expect(done.body.items[0].reviewedAt).toEqual(expect.any(String));
+    expect(done.body.items[1]).toMatchObject({ status: 'approved', rejectReason: null });
+    expect(done.body.items[1].waitingSec).toBeGreaterThanOrEqual(0);
+
+    const p1 = await get(verifier, '/verifications?status=done&limit=1');
+    expect(ids(p1)).toEqual([b.submissionId]);
+    const p2 = await get(
+      verifier,
+      `/verifications?status=done&limit=1&cursor=${p1.body.nextCursor}`,
+    );
+    expect(ids(p2)).toEqual([a.submissionId]);
+    expect(p2.body.nextCursor).toBeNull();
+
+    expect(ids(await get(verifier, '/verifications?status=approved'))).toEqual([a.submissionId]);
+    expect(ids(await get(verifier, '/verifications?status=rejected'))).toEqual([b.submissionId]);
+    const all = await get(verifier, '/verifications?status=all');
+    expect(new Set(ids(all))).toEqual(new Set([a.submissionId, b.submissionId, c.submissionId]));
+    expect(ids(all)[0]).toBe(c.submissionId); // newest submission first
+
+    const bad = await get(verifier, '/verifications?status=draft');
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.fields[0].path).toBe('status');
+    const moderator = await signedInAdmin(app, ['moderator']);
+    expect((await get(moderator, '/verifications?status=done')).status).toBe(403);
+    expect((await request(app).get(`${A}/verifications?status=done`)).status).toBe(401);
+  });
+});
+
+describe('GET /v1/admin/users', () => {
+  it('any admin role lists clients + advocates newest first, with filters, pages and an audit row', async () => {
+    const court = await insertCourt({ district: 'Pune', state: 'Maharashtra' });
+    const client = await signUpWithGoogle(app, { role: 'client' });
+    const enrolled = await submittedEnrolment(app, { courtId: court });
+    const blank = await signUpWithGoogle(app, { role: 'advocate' });
+    await db
+      .updateTable('users')
+      .set({ deletion_requested_at: new Date() })
+      .where('id', '=', client.user.id)
+      .execute();
+    // Fixed creation order: client oldest, blank newest.
+    for (const [id, h] of [
+      [client.user.id, 3],
+      [enrolled.userId, 2],
+      [blank.user.id, 1],
+    ] as const) {
+      await db
+        .updateTable('users')
+        .set({ created_at: sql`now() - make_interval(hours => ${h})` })
+        .where('id', '=', id)
+        .execute();
+    }
+
+    const verifier = await signedInAdmin(app, ['verifier']);
+    const moderator = await signedInAdmin(app, ['moderator']);
+    const boss = await signedInAdmin(app, ['super']);
+    const list = await get(moderator, '/users');
+    expect(list.status).toBe(200);
+    expect(list.body.items.map((u: { id: string }) => u.id)).toEqual([
+      blank.user.id,
+      enrolled.userId,
+      client.user.id,
+    ]);
+    expect(list.body.items[0]).toMatchObject({
+      role: 'advocate',
+      status: 'active',
+      advocate: { status: 'not_started', enrolmentNo: null, primaryCourt: null },
+    });
+    expect(list.body.items[0].lastSeenAt).toEqual(expect.any(String));
+    expect(list.body.items[1].advocate).toMatchObject({
+      status: 'pending',
+      stateBarCouncil: 'Maharashtra & Goa',
+      primaryCourt: { id: court },
+    });
+    expect(list.body.items[2]).toMatchObject({ role: 'client', advocate: null });
+    expect(list.body.items[2].email).toEqual(expect.stringContaining('@'));
+    expect(list.body.items[2].deletionRequestedAt).toEqual(expect.any(String));
+    expect(JSON.stringify(list.body)).not.toMatch(/password|token_version|refresh/i);
+
+    expect((await get(verifier, '/users')).status).toBe(200);
+    expect((await get(boss, '/users?role=client')).body.items).toHaveLength(1);
+    expect((await get(boss, '/users?role=advocate&advocateStatus=pending')).body.items[0].id).toBe(
+      enrolled.userId,
+    );
+    expect((await get(boss, '/users?deletionRequested=true')).body.items[0].id).toBe(
+      client.user.id,
+    );
+    expect((await get(boss, '/users?deletionRequested=false')).body.items).toHaveLength(2);
+    expect((await get(boss, '/users?status=suspended')).body.items).toHaveLength(0);
+    const byEmail = await get(boss, `/users?q=${encodeURIComponent(list.body.items[2].email)}`);
+    expect(byEmail.body.items.map((u: { id: string }) => u.id)).toEqual([client.user.id]);
+
+    const p1 = await get(boss, '/users?limit=2');
+    expect(p1.body.items).toHaveLength(2);
+    const p2 = await get(boss, `/users?limit=2&cursor=${p1.body.nextCursor}`);
+    expect(p2.body.items.map((u: { id: string }) => u.id)).toEqual([client.user.id]);
+    expect(p2.body.nextCursor).toBeNull();
+
+    const audit = await db
+      .selectFrom('audit_logs')
+      .select(['actor_id', 'meta'])
+      .where('action', '=', 'user.list')
+      .orderBy('created_at')
+      .orderBy('id')
+      .execute();
+    expect(audit[0]).toMatchObject({ actor_id: moderator.id, meta: { filters: {}, count: 3 } });
+  });
+
+  it('validation → 400; app token / no token → 401', async () => {
+    const boss = await signedInAdmin(app, ['super']);
+    const bad = await get(boss, '/users?role=admin&deletionRequested=maybe&extra=1');
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.fields.map((f: { path: string }) => f.path).sort()).toEqual(
+      expect.arrayContaining(['role', 'deletionRequested']),
+    );
+    expect((await get(boss, '/users?cursor=nope')).status).toBe(400);
+    const appUser = await signUpWithGoogle(app, { role: 'advocate' });
+    expect((await request(app).get(`${A}/users`).set(bearer(appUser.accessToken))).status).toBe(
+      401,
+    );
+    expect((await request(app).get(`${A}/users`)).status).toBe(401);
+  });
+});

@@ -23,7 +23,7 @@ import { ADMIN_IDLE_TIMEOUT_MS } from '../../middleware/adminAuth.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import { isUniqueViolation } from '../auth/auth.errors.js';
 import * as repo from './admin-auth.repo.js';
-import type { CreateAdminBody } from './admin-auth.schemas.js';
+import type { CreateAdminBody, UpdateAdminRolesBody } from './admin-auth.schemas.js';
 
 export const MAX_FAILED_ATTEMPTS = 5;
 export const LOCK_MS = 15 * 60 * 1000;
@@ -468,8 +468,10 @@ export async function disableAdmin(
     throw AppError.conflict('CANNOT_DISABLE_SELF', "You can't disable your own account.");
   }
   await db.transaction().execute(async (trx) => {
+    const supers = await repo.lockActiveSupers(trx);
     const admin = await repo.findAdminById(trx, targetId, { forUpdate: true });
     if (!admin) throw AppError.notFound('Admin not found.');
+    assertSuperRemains(supers, targetId, false);
     await repo.updateAdmin(trx, targetId, { status: 'disabled' });
     await repo.bumpAdminTokenVersion(trx, targetId);
     await repo.revokeAdminSessions(trx, { adminId: targetId }, 'disabled');
@@ -486,6 +488,53 @@ export async function disableAdmin(
 }
 
 /** Clears an admin's MFA (lost phone): they set it up again at the next login. Sessions end. */
+/** There must always be at least one active super admin. */
+function assertSuperRemains(activeSupers: string[], targetId: string, targetStaysSuper: boolean) {
+  const others = activeSupers.filter((id) => id !== targetId).length;
+  const targetIsSuper = activeSupers.includes(targetId);
+  if (targetIsSuper && !targetStaysSuper && others === 0) {
+    throw AppError.conflict(
+      'LAST_SUPER_ADMIN',
+      'This is the only active super admin. Make another admin super first.',
+    );
+  }
+}
+
+/**
+ * PATCH /v1/admin/admins/:id (super only): replace an admin's roles (1–3 of verifier, moderator,
+ * super). Allowed on yourself too, but at least one active super admin must remain (409
+ * LAST_SUPER_ADMIN). Roles are read from the database on every request, so the change applies at
+ * once without signing the admin out. Audited.
+ */
+export async function updateAdminRoles(
+  targetId: string,
+  input: UpdateAdminRolesBody,
+  actor: { adminId: string; ip: string | null },
+) {
+  await db.transaction().execute(async (trx) => {
+    // Lock the super rows first (same order as disableAdmin), so two supers demoting each other
+    // at the same moment can't both succeed.
+    const supers = await repo.lockActiveSupers(trx);
+    const admin = await repo.findAdminById(trx, targetId, { forUpdate: true });
+    if (!admin) throw AppError.notFound('Admin not found.');
+    const before = [...(admin.roles as string[])].sort();
+    const after = [...input.roles].sort();
+    if (before.join() === after.join()) return;
+    assertSuperRemains(supers, targetId, after.includes('super'));
+    await repo.updateAdmin(trx, targetId, { roles: after });
+    await insertAudit(trx, {
+      actorType: 'admin',
+      actorId: actor.adminId,
+      action: 'admin.roles_change',
+      targetType: 'admin',
+      targetId,
+      ip: actor.ip,
+      meta: { before, after },
+    });
+  });
+  return me(targetId);
+}
+
 export async function resetMfa(targetId: string, actor: { adminId: string; ip: string | null }) {
   await db.transaction().execute(async (trx) => {
     const admin = await repo.findAdminById(trx, targetId, { forUpdate: true });

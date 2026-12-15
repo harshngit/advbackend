@@ -4,10 +4,27 @@ import { COUNCIL_CODES } from '../enrolment/enrolment.config.js';
 const cursor = z.string().max(400).optional();
 const limit = z.coerce.number().int().min(1).max(100).default(20);
 
-/** GET /v1/admin/verifications. Default status: both submitted and in_review. */
+/**
+ * GET /v1/admin/verifications. `status`:
+ *   open (default) = submitted + in_review, oldest first (the queue);
+ *   submitted | in_review: one of them, oldest first;
+ *   approved | rejected | done (= both): newest decision first;
+ *   all: every submitted enrolment, newest submission first.
+ */
+export const VERIFICATION_LIST_STATUSES = [
+  'open',
+  'submitted',
+  'in_review',
+  'approved',
+  'rejected',
+  'done',
+  'all',
+] as const;
+export type VerificationListStatus = (typeof VERIFICATION_LIST_STATUSES)[number];
+
 export const verificationsQuery = z
   .object({
-    status: z.enum(['submitted', 'in_review']).optional(),
+    status: z.enum(VERIFICATION_LIST_STATUSES).default('open'),
     council: z.enum(COUNCIL_CODES).optional(),
     state: z.string().trim().min(1).max(100).optional(),
     district: z.string().trim().min(1).max(100).optional(),
@@ -52,6 +69,30 @@ export const rejectBody = z
 export type RejectBody = z.infer<typeof rejectBody>;
 
 export const suspendBody = z.object({ reason: z.string().trim().min(10).max(500) }).strict();
+
+/** GET /v1/admin/users: app users (clients + advocates), newest first. */
+export const ADVOCATE_STATUSES = [
+  'not_started',
+  'pending',
+  'verified',
+  'rejected',
+  'suspended',
+] as const;
+
+const boolQuery = z.enum(['true', 'false']).transform((v) => v === 'true');
+
+export const usersQuery = z
+  .object({
+    role: z.enum(['client', 'advocate']).optional(),
+    status: z.enum(['active', 'suspended', 'deleted']).optional(),
+    advocateStatus: z.enum(ADVOCATE_STATUSES).optional(),
+    deletionRequested: boolQuery.optional(),
+    q: z.string().trim().min(1).max(100).optional(),
+    cursor,
+    limit,
+  })
+  .strict();
+export type UsersQuery = z.infer<typeof usersQuery>;
 
 export const auditLogsQuery = z
   .object({

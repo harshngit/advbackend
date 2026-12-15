@@ -136,6 +136,14 @@ adminRouter.post(
   asyncHandler(c.reinstate),
 );
 
+// App users (clients + advocates): any admin role, read-only, audited
+adminRouter.get(
+  '/users',
+  ...anyAdmin,
+  validate({ query: s.usersQuery }),
+  asyncHandler(c.listUsers),
+);
+
 // Audit log + admin accounts (super)
 adminRouter.get(
   '/audit-logs',
@@ -151,6 +159,12 @@ adminRouter.post(
   // No Idempotency-Key here on purpose: a stored response would keep the one-time password in the
   // database for 24 h. The unique email already makes a retry safe (409 ADMIN_EXISTS).
   asyncHandler(ac.createAdmin),
+);
+adminRouter.patch(
+  '/admins/:id',
+  ...superOnly,
+  validate({ params: as.adminIdParams, body: as.updateAdminRolesBody }),
+  asyncHandler(ac.updateAdminRoles),
 );
 adminRouter.post(
   '/admins/:id/disable',

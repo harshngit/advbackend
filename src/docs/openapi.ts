@@ -1109,7 +1109,7 @@ const QueueItem = registry.register(
   z.object({
     id: z.string().uuid(),
     advocateId: z.string().uuid(),
-    status: z.enum(['submitted', 'in_review']),
+    status: z.enum(['submitted', 'in_review', 'approved', 'rejected']),
     name: z.string().nullable(),
     rollName: z.string().nullable(),
     stateBarCouncil: z.string().nullable(),
@@ -1122,6 +1122,12 @@ const QueueItem = registry.register(
     overdue: z.boolean().openapi({ description: 'Waiting longer than the 24 h SLA.' }),
     reviewer: Reviewer,
     claimedAt: z.string().datetime().nullable(),
+    reviewedAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({ description: 'When it was approved / rejected (null while open).' }),
+    rejectReason: z.string().nullable(),
   }),
 );
 const DocumentLink = z
@@ -1258,10 +1264,13 @@ registry.registerPath({
   method: 'get',
   path: '/v1/admin/verifications',
   tags: ADMIN,
-  summary: 'Review queue (oldest first)',
+  summary: 'Review queue (open) and decided enrolments',
   description:
-    'Submitted and in-review enrolments, oldest first (page with nextCursor). Filters: status, council ' +
-    '(code, e.g. MAH), state / district of the primary court.' +
+    'status = open (default: submitted + in_review, oldest first), submitted, in_review, approved, ' +
+    'rejected, done (approved + rejected, newest decision first) or all (newest submission first). ' +
+    'For decided items waitingSec = time until the decision and overdue is false. Other filters: council ' +
+    '(code, e.g. MAH), state / district of the primary court. Page with nextCursor (use it with the ' +
+    'same status).' +
     verifierNote,
   security: adminSecured,
   request: { query: adminReviewSchemas.verificationsQuery },
@@ -1380,6 +1389,54 @@ registry.registerPath({
     ...adminErrors(400),
   },
 });
+const AdminUserItem = registry.register(
+  'AdminUserItem',
+  z.object({
+    id: z.string().uuid(),
+    role: z.enum(['client', 'advocate']),
+    fullName: z.string().nullable(),
+    email: z.string().nullable(),
+    phone: z.string().nullable(),
+    city: z.string().nullable(),
+    status: z.enum(['active', 'suspended', 'deleted']),
+    deletionRequestedAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({ description: 'Set when the user asked to delete the account (30-day grace).' }),
+    advocate: z
+      .object({
+        status: z.enum(adminReviewSchemas.ADVOCATE_STATUSES),
+        enrolmentNo: z.string().nullable(),
+        stateBarCouncil: z.string().nullable(),
+        verifiedAt: z.string().datetime().nullable(),
+        primaryCourt: z.object({ id: z.string().uuid(), name: z.string() }).nullable(),
+      })
+      .nullable(),
+    lastSeenAt: z.string().datetime().nullable(),
+    createdAt: z.string().datetime(),
+  }),
+);
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/users',
+  tags: ADMIN,
+  summary: 'List app users (clients and advocates)',
+  description:
+    'Newest first (page with nextCursor). Filters: role, status, advocateStatus, deletionRequested ' +
+    '(true/false), q (name, email, phone digits or enrolment number). Read-only; every call is audited ' +
+    '(user.list). Any admin role.' +
+    adminNote,
+  security: adminSecured,
+  request: { query: adminReviewSchemas.usersQuery },
+  responses: {
+    200: json(
+      z.object({ items: z.array(AdminUserItem), nextCursor: z.string().nullable() }),
+      'Users',
+    ),
+    ...adminErrors(400),
+  },
+});
 registry.registerPath({
   method: 'get',
   path: '/v1/admin/admins',
@@ -1409,11 +1466,27 @@ registry.registerPath({
   },
 });
 registry.registerPath({
+  method: 'patch',
+  path: '/v1/admin/admins/{id}',
+  tags: ADMIN,
+  summary: "Change an admin's roles",
+  description:
+    'Replaces the roles (1–3 of verifier, moderator, super). Applies at once (no sign-out). Allowed on ' +
+    'yourself, but at least one active super admin must remain → 409 LAST_SUPER_ADMIN. Audited ' +
+    '(admin.roles_change).' +
+    superNote,
+  security: adminSecured,
+  request: { params: adminSchemas.adminIdParams, ...body(adminSchemas.updateAdminRolesBody) },
+  responses: { 200: json(AdminView, 'Updated'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
   method: 'post',
   path: '/v1/admin/admins/{id}/disable',
   tags: ADMIN,
   summary: 'Disable an admin (all their sessions end)',
-  description: 'Not yourself → 409 CANNOT_DISABLE_SELF.' + superNote,
+  description:
+    'Not yourself → 409 CANNOT_DISABLE_SELF. The last active super admin → 409 LAST_SUPER_ADMIN.' +
+    superNote,
   security: adminSecured,
   request: { params: adminSchemas.adminIdParams },
   responses: { 200: json(AdminView, 'Disabled'), ...adminErrors(400, 404, 409) },

@@ -5,6 +5,7 @@ import type { AdminActor } from '../enrolment/enrolment.service.js';
 import type {
   ApproveBody,
   AuditLogsQuery,
+  UsersQuery,
   RejectBody,
   VerificationsQuery,
 } from './admin.schemas.js';
@@ -55,6 +56,14 @@ export async function suspend(req: Req<{ id: string }, { reason: string }>, res:
 
 export async function reinstate(req: Req<{ id: string }>, res: Response) {
   sendResource(res, await service.reinstate(req.params.id, actorOf(req)));
+}
+
+export async function listUsers(
+  req: Req<Record<string, string>, unknown, UsersQuery>,
+  res: Response,
+) {
+  const page = await service.listUsers(req.query, actorOf(req));
+  sendList(res, page.items, page.nextCursor);
 }
 
 export async function auditLogs(

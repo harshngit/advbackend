@@ -60,6 +60,7 @@ export async function updateAdmin(
     mfa_secret: string | null;
     mfa_enabled_at: Date | null;
     status: string;
+    roles: string[];
     failed_logins: number;
     locked_until: Date | null;
     last_login_at: Date;
@@ -70,6 +71,19 @@ export async function updateAdmin(
     .set({ ...patch, updated_at: new Date() })
     .where('id', '=', id)
     .execute();
+}
+
+/** Locks every active super admin row (FOR UPDATE) and returns their ids. */
+export async function lockActiveSupers(db: Executor): Promise<string[]> {
+  const rows = await db
+    .selectFrom('admin_users')
+    .select('id')
+    .where('status', '=', 'active')
+    .where(sql<boolean>`'super' = any(roles)`)
+    .orderBy('id')
+    .forUpdate()
+    .execute();
+  return rows.map((r) => r.id);
 }
 
 export async function bumpAdminTokenVersion(db: Executor, id: string) {

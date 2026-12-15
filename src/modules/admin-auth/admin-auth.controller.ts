@@ -3,7 +3,11 @@ import { sendList, sendNoContent, sendResource } from '../../lib/http.js';
 import { requireAdmin } from '../../middleware/adminAuth.js';
 import * as service from './admin-auth.service.js';
 import type { AdminMeta } from './admin-auth.service.js';
-import type { AdminLoginBody, CreateAdminBody } from './admin-auth.schemas.js';
+import type {
+  AdminLoginBody,
+  CreateAdminBody,
+  UpdateAdminRolesBody,
+} from './admin-auth.schemas.js';
 
 type Body<T> = Request<Record<string, string>, unknown, T>;
 
@@ -64,6 +68,20 @@ export async function disableAdmin(req: Request<{ id: string }>, res: Response) 
   sendResource(
     res,
     await service.disableAdmin(req.params.id, { adminId: admin.adminId, ip: req.ip ?? null }),
+  );
+}
+
+export async function updateAdminRoles(
+  req: Request<{ id: string }, unknown, UpdateAdminRolesBody>,
+  res: Response,
+) {
+  const admin = requireAdmin(req);
+  sendResource(
+    res,
+    await service.updateAdminRoles(req.params.id, req.body, {
+      adminId: admin.adminId,
+      ip: req.ip ?? null,
+    }),
   );
 }
 

@@ -10,7 +10,13 @@ import type { AdminActor, RollCheck, SubmissionDetails } from '../enrolment/enro
 import * as enrolmentRepo from '../enrolment/enrolment.repo.js';
 import * as filesRepo from '../files/files.repo.js';
 import * as repo from './admin.repo.js';
-import type { AuditLogsQuery, RejectBody, VerificationsQuery } from './admin.schemas.js';
+import type {
+  AuditLogsQuery,
+  RejectBody,
+  UsersQuery,
+  VerificationListStatus,
+  VerificationsQuery,
+} from './admin.schemas.js';
 
 /**
  * Admin review API (spec-v1 §6.4): the queue, one submission with its documents, the decisions,
@@ -59,6 +65,23 @@ const waiting = (submittedAt: Date | string | null) => {
   return { waitingSec, overdue: waitingSec > REVIEW_SLA_SEC };
 };
 
+/** Open: time waiting so far. Decided: time it waited until the decision (never overdue). */
+const waitingFor = (
+  status: string,
+  submittedAt: Date | string | null,
+  reviewedAt: Date | string | null,
+) => {
+  if (status !== 'approved' && status !== 'rejected') return waiting(submittedAt);
+  const waitingSec =
+    submittedAt && reviewedAt
+      ? Math.max(
+          0,
+          Math.floor((new Date(reviewedAt).getTime() - new Date(submittedAt).getTime()) / 1000),
+        )
+      : 0;
+  return { waitingSec, overdue: false };
+};
+
 const reviewerOf = (id: string | null, name: string | null) => (id ? { id, name } : null);
 
 // ---------------------------------------------------------------------------------------------
@@ -67,7 +90,7 @@ const reviewerOf = (id: string | null, name: string | null) => (id ? { id, name 
 export interface QueueItem {
   id: string;
   advocateId: string;
-  status: 'submitted' | 'in_review';
+  status: 'submitted' | 'in_review' | 'approved' | 'rejected';
   name: string | null;
   rollName: string | null;
   stateBarCouncil: string | null;
@@ -78,17 +101,38 @@ export interface QueueItem {
   overdue: boolean;
   reviewer: { id: string; name: string | null } | null;
   claimedAt: string | null;
+  /** When it was approved / rejected (null while open). */
+  reviewedAt: string | null;
+  rejectReason: string | null;
 }
 
-/** GET /v1/admin/verifications: oldest first (first in, first reviewed). */
+const LIST_MODES: Record<
+  VerificationListStatus,
+  { statuses: string[]; sort: 'queue' | 'decided' | 'newest' }
+> = {
+  open: { statuses: ['submitted', 'in_review'], sort: 'queue' },
+  submitted: { statuses: ['submitted'], sort: 'queue' },
+  in_review: { statuses: ['in_review'], sort: 'queue' },
+  approved: { statuses: ['approved'], sort: 'decided' },
+  rejected: { statuses: ['rejected'], sort: 'decided' },
+  done: { statuses: ['approved', 'rejected'], sort: 'decided' },
+  all: { statuses: ['submitted', 'in_review', 'approved', 'rejected'], sort: 'newest' },
+};
+
+/**
+ * GET /v1/admin/verifications: the open queue oldest first (first in, first reviewed); decided
+ * ones (approved / rejected / done) newest decision first; `all` newest submission first.
+ */
 export async function queue(query: VerificationsQuery) {
   const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+  const mode = LIST_MODES[query.status];
   const rows = await repo.listQueue(db, {
-    statuses: query.status ? [query.status] : ['submitted', 'in_review'],
+    statuses: mode.statuses,
+    sort: mode.sort,
     council: query.council,
     state: query.state,
     district: query.district,
-    after: after ? { submittedAt: after.at, id: after.id } : undefined,
+    after,
     limit: query.limit,
   });
   const page = rows.slice(0, query.limit);
@@ -106,9 +150,11 @@ export async function queue(query: VerificationsQuery) {
         ? { name: r.court_name, district: r.court_district, state: r.court_state as string }
         : null,
       submittedAt: iso(r.submitted_at) as string,
-      ...waiting(r.submitted_at),
+      ...waitingFor(r.status, r.submitted_at, r.reviewed_at),
       reviewer: reviewerOf(r.reviewer_id, r.reviewer_name),
       claimedAt: r.status === 'in_review' ? iso(r.updated_at) : null,
+      reviewedAt: iso(r.reviewed_at),
+      rejectReason: r.status === 'rejected' ? r.reject_reason : null,
     };
   });
   const last = page.at(-1);
@@ -390,6 +436,74 @@ export async function reinstate(advocateId: string, actor: AdminActor) {
   await advocateView(advocateId);
   await enrolment.reinstate(advocateId, actor);
   return advocateView(advocateId);
+}
+
+// ---------------------------------------------------------------------------------------------
+// App users (any admin role). Every read is audited (spec-v1 §4: admin reads of user data).
+
+export interface AdminUserItem {
+  id: string;
+  role: 'client' | 'advocate';
+  fullName: string | null;
+  email: string | null;
+  phone: string | null;
+  city: string | null;
+  status: 'active' | 'suspended' | 'deleted';
+  deletionRequestedAt: string | null;
+  advocate: {
+    status: string;
+    enrolmentNo: string | null;
+    stateBarCouncil: string | null;
+    verifiedAt: string | null;
+    primaryCourt: { id: string; name: string } | null;
+  } | null;
+  lastSeenAt: string | null;
+  createdAt: string;
+}
+
+/** GET /v1/admin/users: clients + advocates, newest first. */
+export async function listUsers(query: UsersQuery, actor: AdminActor) {
+  const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+  const rows = await repo.listUsers(db, { ...query, after });
+  const page = rows.slice(0, query.limit);
+  const items: AdminUserItem[] = page.map((r) => ({
+    id: r.id,
+    role: r.role as AdminUserItem['role'],
+    fullName: r.full_name,
+    email: r.email,
+    phone: r.phone_e164,
+    city: r.city,
+    status: r.status as AdminUserItem['status'],
+    deletionRequestedAt: iso(r.deletion_requested_at),
+    advocate:
+      r.role === 'advocate'
+        ? {
+            status: r.advocate_status ?? 'not_started',
+            enrolmentNo: r.enrolment_no,
+            stateBarCouncil: r.state_bar_council,
+            verifiedAt: iso(r.verified_at),
+            primaryCourt: r.court_id ? { id: r.court_id, name: r.court_name as string } : null,
+          }
+        : null,
+    lastSeenAt: iso(r.last_seen_at),
+    createdAt: iso(r.created_at) as string,
+  }));
+  const { cursor: _cursor, limit: _limit, ...filters } = query;
+  await insertAudit(db, {
+    actorType: 'admin',
+    actorId: actor.adminId,
+    ip: actor.ip,
+    action: 'user.list',
+    targetType: 'user',
+    targetId: null,
+    meta: { filters, count: items.length },
+  });
+  const last = page.at(-1);
+  return {
+    items,
+    nextCursor:
+      rows.length > query.limit && last ? encodeCursor({ at: last.cursor_at, id: last.id }) : null,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------

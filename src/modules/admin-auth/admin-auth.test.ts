@@ -395,3 +395,119 @@ describe('admin-reset-password script', () => {
     expect(await auditActions()).not.toContain('admin.password_reset');
   });
 });
+
+describe('PATCH /v1/admin/admins/:id (roles, super only)', () => {
+  const patch = (token: string, id: string, body: unknown) =>
+    request(app)
+      .patch(`/v1/admin/admins/${id}`)
+      .set(bearer(token))
+      .send(body as object);
+
+  it('super changes roles; they apply at once on the same token; audited', async () => {
+    const boss = await signedInAdmin(app, ['super'], 'Boss');
+    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
+    expect(
+      (await request(app).get('/v1/admin/verifications').set(bearer(mod.accessToken))).status,
+    ).toBe(403);
+
+    const res = await patch(boss.accessToken, mod.id, { roles: ['verifier'] });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: mod.id, roles: ['verifier'], status: 'active' });
+    expect(
+      (await request(app).get('/v1/admin/verifications').set(bearer(mod.accessToken))).status,
+    ).toBe(200);
+    expect((await request(app).get('/v1/admin/courts').set(bearer(mod.accessToken))).status).toBe(
+      403,
+    );
+
+    const multi = await patch(boss.accessToken, mod.id, { roles: ['verifier', 'moderator'] });
+    expect(multi.body.roles.sort()).toEqual(['moderator', 'verifier']);
+    expect((await request(app).get('/v1/admin/courts').set(bearer(mod.accessToken))).status).toBe(
+      200,
+    );
+    // Same roles again → no change, no audit row.
+    expect(
+      (await patch(boss.accessToken, mod.id, { roles: ['moderator', 'verifier'] })).status,
+    ).toBe(200);
+
+    const rows = await db
+      .selectFrom('audit_logs')
+      .select(['actor_id', 'target_id', 'meta'])
+      .where('action', '=', 'admin.roles_change')
+      .orderBy('created_at')
+      .execute();
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      actor_id: boss.id,
+      target_id: mod.id,
+      meta: { before: ['moderator'], after: ['verifier'] },
+    });
+  });
+
+  it('at least one active super must remain (role change and disable)', async () => {
+    const boss = await signedInAdmin(app, ['super'], 'Boss');
+    const self = await patch(boss.accessToken, boss.id, { roles: ['verifier'] });
+    expect(self.status).toBe(409);
+    expect(self.body.error.code).toBe('LAST_SUPER_ADMIN');
+    expect((await adminRow(boss.id)).roles).toEqual(['super']);
+
+    // Another super exists → demoting yourself is allowed (keeping a second role works too).
+    const other = await signedInAdmin(app, ['super'], 'Other');
+    const promoted = await patch(boss.accessToken, boss.id, { roles: ['super', 'verifier'] });
+    expect(promoted.status).toBe(200);
+    const down = await patch(other.accessToken, other.id, { roles: ['moderator'] });
+    expect(down.status).toBe(200);
+    // Now boss is the only super: other (no longer super) can't act; boss can't demote itself.
+    expect((await patch(other.accessToken, boss.id, { roles: ['verifier'] })).status).toBe(403);
+    expect((await patch(boss.accessToken, boss.id, { roles: ['verifier'] })).body.error.code).toBe(
+      'LAST_SUPER_ADMIN',
+    );
+
+    // A disabled super doesn't count.
+    const third = await signedInAdmin(app, ['super'], 'Third');
+    expect(
+      (
+        await request(app)
+          .post(`/v1/admin/admins/${third.id}/disable`)
+          .set(bearer(boss.accessToken))
+      ).status,
+    ).toBe(200);
+    expect((await patch(boss.accessToken, boss.id, { roles: ['verifier'] })).status).toBe(409);
+    // A disabled admin's roles can still be edited.
+    expect((await patch(boss.accessToken, third.id, { roles: ['verifier'] })).status).toBe(200);
+  });
+
+  it('validation → 400; unknown admin → 404; not super → 403; no token → 401', async () => {
+    const boss = await signedInAdmin(app, ['super']);
+    const target = await createTestAdmin(['moderator']);
+    for (const [body, path] of [
+      [{ roles: [] }, 'roles'],
+      [{ roles: ['owner'] }, 'roles.0'],
+      [{ roles: ['verifier', 'verifier'] }, 'roles'],
+      [{}, 'roles'],
+    ] as const) {
+      const r = await patch(boss.accessToken, target.id, body);
+      expect(r.status).toBe(400);
+      expect(r.body.error.details.fields[0].path).toBe(path);
+    }
+    expect(
+      (await patch(boss.accessToken, target.id, { roles: ['verifier'], name: 'x' })).status,
+    ).toBe(400);
+    const missing = await patch(boss.accessToken, '00000000-0000-7000-8000-000000000000', {
+      roles: ['verifier'],
+    });
+    expect(missing.status).toBe(404);
+    for (const roles of [['verifier'], ['moderator']] as const) {
+      const admin = await signedInAdmin(app, [...roles]);
+      expect((await patch(admin.accessToken, target.id, { roles: ['super'] })).status).toBe(403);
+    }
+    expect(
+      (
+        await request(app)
+          .patch(`/v1/admin/admins/${target.id}`)
+          .send({ roles: ['super'] })
+      ).status,
+    ).toBe(401);
+    expect((await adminRow(target.id)).roles).toEqual(['moderator']);
+  });
+});
