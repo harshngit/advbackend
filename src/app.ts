@@ -2,7 +2,8 @@ import cors, { type CorsOptions } from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
-import { env } from './config/env.js';
+import { env, isProduction } from './config/env.js';
+import { logger } from './lib/logger.js';
 import { buildOpenApiDocument } from './docs/openapi.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/requestLogger.js';
@@ -11,20 +12,29 @@ import { verifyPageRouter } from './modules/digital-id/digital-id.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { apiRouter } from './routes.js';
 
+/** Any port on localhost / 127.0.0.1: allowed outside production so local frontends just work. */
+const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
+
+function isAllowedOrigin(origin: string): boolean {
+  const normalised = origin.replace(/\/$/, '');
+  if (env.CORS_ORIGINS.some((allowed) => allowed.replace(/\/$/, '') === normalised)) return true;
+  return !isProduction && LOCAL_ORIGIN.test(normalised);
+}
+
 const corsOptions: CorsOptions = {
   // Requests without an Origin header (the Flutter app, curl, server-to-server) are not subject to
   // CORS. Browser origins (admin console, public pages) must be in CORS_ORIGINS.
-  origin: (origin, callback) => callback(null, !origin || env.CORS_ORIGINS.includes(origin)),
+  origin: (origin, callback) => {
+    if (!origin || isAllowedOrigin(origin)) {
+      callback(null, true);
+      return;
+    }
+    logger.warn({ origin }, 'CORS: origin not allowed; add it to CORS_ORIGINS');
+    callback(null, false);
+  },
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: [
-    'Authorization',
-    'Content-Type',
-    'X-Request-Id',
-    'Idempotency-Key',
-    'X-Refresh-Token',
-    'X-App-Version',
-    'X-Platform',
-  ],
+  // allowedHeaders is left unset on purpose: the headers the browser asks for in the preflight are
+  // allowed. Access is controlled by the origin list above and by the bearer token.
   exposedHeaders: ['X-Request-Id', 'Retry-After'],
   maxAge: 600,
 };

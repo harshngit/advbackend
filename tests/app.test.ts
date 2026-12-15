@@ -55,11 +55,28 @@ describe('app conventions (spec §2)', () => {
       .set('Access-Control-Request-Method', 'POST')
       .set('Access-Control-Request-Headers', 'idempotency-key,x-refresh-token');
     expect(allowed.headers['access-control-allow-origin']).toBe('http://allowed.test');
-    expect(allowed.headers['access-control-allow-headers']).toMatch(/Idempotency-Key/);
-    expect(allowed.headers['access-control-allow-headers']).toMatch(/X-Refresh-Token/);
+    expect(allowed.headers['access-control-allow-headers']).toMatch(/idempotency-key/i);
+    expect(allowed.headers['access-control-allow-headers']).toMatch(/x-refresh-token/i);
 
     const blocked = await request(app).get('/health/live').set('Origin', 'http://evil.test');
     expect(blocked.headers['access-control-allow-origin']).toBeUndefined();
+  });
+
+  it('outside production, allows any localhost port and any requested header', async () => {
+    for (const origin of ['http://localhost:3000', 'http://127.0.0.1:5174', 'http://localhost']) {
+      const res = await request(app)
+        .options('/v1/admin/users/bulk-delete')
+        .set('Origin', origin)
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'authorization,content-type,cache-control');
+      expect(res.status).toBe(204);
+      expect(res.headers['access-control-allow-origin']).toBe(origin);
+      expect(res.headers['access-control-allow-headers']).toMatch(/cache-control/i);
+    }
+    const lookalike = await request(app)
+      .get('/health/live')
+      .set('Origin', 'http://localhost.evil.test');
+    expect(lookalike.headers['access-control-allow-origin']).toBeUndefined();
   });
 
   it('sets security headers and hides the framework', async () => {
