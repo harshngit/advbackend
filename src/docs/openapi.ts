@@ -1100,12 +1100,16 @@ registry.registerPath({
   summary: 'Forgot password: get a reset token (temporary, no email/OTP yet)',
   description:
     'TEMPORARY like the app: the resetToken is returned in the response (10 minutes, only the newest ' +
-    'works). Unknown or disabled admin → 404 ACCOUNT_NOT_FOUND. 5 per hour per email. Audited.' +
+    'works). Same as POST /v1/auth/password/forgot: body { identifier: admin email }. Unknown or disabled admin → 404 ACCOUNT_NOT_FOUND. 10 per hour. Audited.' +
     adminNote,
   request: body(adminSchemas.adminForgotPasswordBody),
   responses: {
     200: json(
-      z.object({ resetToken: z.string(), expiresAt: z.string().datetime() }),
+      z.object({
+        accountFound: z.literal(true),
+        resetToken: z.string(),
+        expiresAt: z.string().datetime(),
+      }),
       'Reset token',
     ),
     ...errors(400, 403, 404, 429),
@@ -1117,7 +1121,7 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'Set a new password with the reset token',
   description:
-    'newPassword: at least 12 characters. Wrong, used or expired token → 422 TOKEN_INVALID. Clears a ' +
+    'Same as POST /v1/auth/password/reset. newPassword: at least 8 characters. Wrong, used or expired token → 422 TOKEN_INVALID. Clears a ' +
     'lockout and ends every session; then sign in with the new password. Audited.' +
     adminNote,
   request: body(adminSchemas.adminResetPasswordBody),

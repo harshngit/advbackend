@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ADMIN_ROLES } from '../../lib/jwt.js';
-import { PASSWORD_MAX_LENGTH } from '../../lib/password.js';
+import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH } from '../../lib/password.js';
 
 export const ADMIN_PASSWORD_MIN_LENGTH = 12;
 
@@ -37,20 +37,24 @@ export const changePasswordBody = z
   .strict();
 
 /** POST /v1/admin/auth/password/forgot */
-export const adminForgotPasswordBody = z
-  .object({ email: z.string().trim().toLowerCase().email().max(254) })
-  .strict();
+/** Same shape and rules as the app's POST /v1/auth/password/forgot: `identifier` = the admin email. */
+export const adminForgotPasswordBody = z.object({
+  identifier: z.string().trim().toLowerCase().min(1).max(254),
+});
 
 /** POST /v1/admin/auth/password/reset */
-export const adminResetPasswordBody = z
-  .object({
-    resetToken: z.string().min(20).max(200),
-    newPassword: z
-      .string()
-      .min(ADMIN_PASSWORD_MIN_LENGTH, `Use at least ${ADMIN_PASSWORD_MIN_LENGTH} characters.`)
-      .max(PASSWORD_MAX_LENGTH),
-  })
-  .strict();
+/** Same rules as the app's POST /v1/auth/password/reset. */
+export const adminResetPasswordBody = z.object({
+  resetToken: z
+    .string()
+    .trim()
+    .min(16, 'Paste the full resetToken from /v1/admin/auth/password/forgot.')
+    .max(512),
+  newPassword: z
+    .string()
+    .min(PASSWORD_MIN_LENGTH, `Use at least ${PASSWORD_MIN_LENGTH} characters.`)
+    .max(PASSWORD_MAX_LENGTH),
+});
 
 export const adminRole = z.enum(ADMIN_ROLES);
 

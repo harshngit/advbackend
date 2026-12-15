@@ -514,7 +514,7 @@ describe('PATCH /v1/admin/admins/:id (roles, super only)', () => {
 
 describe('admin forgot / reset password (temporary, token in the response)', () => {
   const forgot = (email: string) =>
-    request(app).post('/v1/admin/auth/password/forgot').send({ email });
+    request(app).post('/v1/admin/auth/password/forgot').send({ identifier: email });
   const reset = (resetToken: string, newPassword: string) =>
     request(app).post('/v1/admin/auth/password/reset').send({ resetToken, newPassword });
 
@@ -522,7 +522,7 @@ describe('admin forgot / reset password (temporary, token in the response)', () 
     const boss = await signedInAdmin(app, ['super'], 'Boss');
     const f = await forgot(boss.email.toUpperCase());
     expect(f.status).toBe(200);
-    expect(f.body.resetToken).toEqual(expect.any(String));
+    expect(f.body).toMatchObject({ accountFound: true, resetToken: expect.any(String) });
     expect(Date.parse(f.body.expiresAt)).toBeGreaterThan(Date.now());
 
     const weak = await reset(f.body.resetToken, 'short');
@@ -560,9 +560,9 @@ describe('admin forgot / reset password (temporary, token in the response)', () 
       .execute();
     expect((await forgot(admin.email)).status).toBe(404);
 
-    const bad = await forgot('not-an-email');
+    const bad = await forgot('');
     expect(bad.status).toBe(400);
-    expect(bad.body.error.details.fields[0].path).toBe('email');
+    expect(bad.body.error.details.fields[0].path).toBe('identifier');
     expect((await reset('x'.repeat(30), 'Whatever-pass-12345')).status).toBe(422);
   });
 });

@@ -445,8 +445,8 @@ const adminResetTokenInvalid = () =>
 export async function forgotAdminPassword(
   email: string,
   meta: AdminMeta,
-): Promise<{ resetToken: string; expiresAt: string }> {
-  await enforce(`admin-forgot:${email}`, 5, 3600);
+): Promise<{ accountFound: true; resetToken: string; expiresAt: string }> {
+  await enforce(`admin-forgot:${email}`, 10, 3600);
   const admin = await repo.findAdminByEmail(db, email);
   if (!admin || admin.status !== 'active') {
     throw new AppError(404, 'ACCOUNT_NOT_FOUND', 'No active admin with this email.');
@@ -467,6 +467,7 @@ export async function forgotAdminPassword(
     ip: meta.ip,
   });
   return {
+    accountFound: true,
     resetToken: token,
     expiresAt: new Date(Date.now() + ADMIN_PASSWORD_RESET_TTL_SEC * 1000).toISOString(),
   };
