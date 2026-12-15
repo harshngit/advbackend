@@ -511,3 +511,58 @@ describe('PATCH /v1/admin/admins/:id (roles, super only)', () => {
     expect((await adminRow(target.id)).roles).toEqual(['moderator']);
   });
 });
+
+describe('admin forgot / reset password (temporary, token in the response)', () => {
+  const forgot = (email: string) =>
+    request(app).post('/v1/admin/auth/password/forgot').send({ email });
+  const reset = (resetToken: string, newPassword: string) =>
+    request(app).post('/v1/admin/auth/password/reset').send({ resetToken, newPassword });
+
+  it('forgot → token; reset → new password works, old fails, sessions end; token works once; audited', async () => {
+    const boss = await signedInAdmin(app, ['super'], 'Boss');
+    const f = await forgot(boss.email.toUpperCase());
+    expect(f.status).toBe(200);
+    expect(f.body.resetToken).toEqual(expect.any(String));
+    expect(Date.parse(f.body.expiresAt)).toBeGreaterThan(Date.now());
+
+    const weak = await reset(f.body.resetToken, 'short');
+    expect(weak.status).toBe(400);
+    expect(weak.body.error.details.fields[0].path).toBe('newPassword');
+
+    const ok = await reset(f.body.resetToken, 'Brand-new-admin-pass-42');
+    expect(ok.status).toBe(204);
+    expect((await request(app).get('/v1/admin/me').set(bearer(boss.accessToken))).status).toBe(401);
+    expect((await login(boss.email, boss.password)).status).toBe(401);
+    expect((await login(boss.email, 'Brand-new-admin-pass-42')).status).toBe(200);
+
+    const reused = await reset(f.body.resetToken, 'Another-admin-pass-42');
+    expect(reused.status).toBe(422);
+    expect(reused.body.error.code).toBe('TOKEN_INVALID');
+    expect(await auditActions()).toEqual(
+      expect.arrayContaining(['admin.password_forgot', 'admin.password_reset']),
+    );
+  });
+
+  it('only the newest token works; unknown / disabled admin → 404; bad input → 400', async () => {
+    const admin = await createTestAdmin(['verifier']);
+    const first = await forgot(admin.email);
+    const second = await forgot(admin.email);
+    expect((await reset(first.body.resetToken, 'First-token-pass-1234')).status).toBe(422);
+    expect((await reset(second.body.resetToken, 'Second-token-pass-1234')).status).toBe(204);
+
+    const none = await forgot('nobody@example.com');
+    expect(none.status).toBe(404);
+    expect(none.body.error.code).toBe('ACCOUNT_NOT_FOUND');
+    await db
+      .updateTable('admin_users')
+      .set({ status: 'disabled' })
+      .where('id', '=', admin.id)
+      .execute();
+    expect((await forgot(admin.email)).status).toBe(404);
+
+    const bad = await forgot('not-an-email');
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.details.fields[0].path).toBe('email');
+    expect((await reset('x'.repeat(30), 'Whatever-pass-12345')).status).toBe(422);
+  });
+});

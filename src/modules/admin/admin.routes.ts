@@ -59,6 +59,19 @@ adminRouter.post(
   validate({ body: as.adminRefreshBody }),
   asyncHandler(ac.refresh),
 );
+// Forgot password (TEMPORARY, no OTP / email yet: the reset token comes back in the response).
+adminRouter.post(
+  '/auth/password/forgot',
+  authIpLimit,
+  validate({ body: as.adminForgotPasswordBody }),
+  asyncHandler(ac.forgotPassword),
+);
+adminRouter.post(
+  '/auth/password/reset',
+  authIpLimit,
+  validate({ body: as.adminResetPasswordBody }),
+  asyncHandler(ac.resetPassword),
+);
 adminRouter.post('/auth/logout', validate({ body: as.adminRefreshBody }), asyncHandler(ac.logout));
 
 const anyAdmin = [authenticateAdmin(), allowAdmin(['verifier', 'moderator', 'super'])];

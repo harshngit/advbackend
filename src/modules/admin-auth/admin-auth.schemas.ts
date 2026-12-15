@@ -36,6 +36,22 @@ export const changePasswordBody = z
   })
   .strict();
 
+/** POST /v1/admin/auth/password/forgot */
+export const adminForgotPasswordBody = z
+  .object({ email: z.string().trim().toLowerCase().email().max(254) })
+  .strict();
+
+/** POST /v1/admin/auth/password/reset */
+export const adminResetPasswordBody = z
+  .object({
+    resetToken: z.string().min(20).max(200),
+    newPassword: z
+      .string()
+      .min(ADMIN_PASSWORD_MIN_LENGTH, `Use at least ${ADMIN_PASSWORD_MIN_LENGTH} characters.`)
+      .max(PASSWORD_MAX_LENGTH),
+  })
+  .strict();
+
 export const adminRole = z.enum(ADMIN_ROLES);
 
 const adminRoles = z

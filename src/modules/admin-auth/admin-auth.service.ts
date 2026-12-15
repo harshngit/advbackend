@@ -16,6 +16,7 @@ import {
   verifyAgainstDummy,
   verifyPassword,
 } from '../../lib/password.js';
+import { enforce } from '../../lib/rateLimit.js';
 import { redis } from '../../lib/redis.js';
 import { generateTotpSecret, otpauthUri, verifyTotp } from '../../lib/totp.js';
 import { uuidv7 } from '../../lib/uuid.js';
@@ -425,6 +426,96 @@ export async function createAdmin(
  * Gives an admin a new one-time password (lost password): returned once, never stored in clear or
  * logged. Every session ends, failures / lock are cleared. Used by the admin-reset-password script.
  */
+/** Admin reset tokens live in Redis (auth_tokens belongs to app users): 10 minutes, newest only. */
+export const ADMIN_PASSWORD_RESET_TTL_SEC = 10 * 60;
+const resetKey = (hash: string) => `admin:pwreset:${hash}`;
+const latestResetKey = (adminId: string) => `admin:pwreset:latest:${adminId}`;
+
+const adminResetTokenInvalid = () =>
+  AppError.businessRule(
+    'TOKEN_INVALID',
+    'This reset link is wrong, used or expired. Ask for a new one.',
+  );
+
+/**
+ * POST /v1/admin/auth/password/forgot. TEMPORARY, like the app's forgot-password (no OTP / email
+ * yet): the reset token is returned in the response. Protected only by the admin IP allow-list and
+ * rate limits (5 / hour / email). Unknown or disabled admin → 404 ACCOUNT_NOT_FOUND. Audited.
+ */
+export async function forgotAdminPassword(
+  email: string,
+  meta: AdminMeta,
+): Promise<{ resetToken: string; expiresAt: string }> {
+  await enforce(`admin-forgot:${email}`, 5, 3600);
+  const admin = await repo.findAdminByEmail(db, email);
+  if (!admin || admin.status !== 'active') {
+    throw new AppError(404, 'ACCOUNT_NOT_FOUND', 'No active admin with this email.');
+  }
+  const token = randomToken();
+  const hash = sha256Hex(token);
+  await redis
+    .multi()
+    .set(resetKey(hash), admin.id, 'EX', ADMIN_PASSWORD_RESET_TTL_SEC)
+    .set(latestResetKey(admin.id), hash, 'EX', ADMIN_PASSWORD_RESET_TTL_SEC)
+    .exec();
+  await insertAudit(db, {
+    actorType: 'system',
+    actorId: null,
+    action: 'admin.password_forgot',
+    targetType: 'admin',
+    targetId: admin.id,
+    ip: meta.ip,
+  });
+  return {
+    resetToken: token,
+    expiresAt: new Date(Date.now() + ADMIN_PASSWORD_RESET_TTL_SEC * 1000).toISOString(),
+  };
+}
+
+/**
+ * POST /v1/admin/auth/password/reset: sets the new password with a token from forgot (once, newest
+ * only, 10 minutes). Clears a lockout, ends every session. Audited.
+ */
+export async function resetAdminPasswordWithToken(
+  resetToken: string,
+  newPassword: string,
+  meta: AdminMeta,
+): Promise<void> {
+  if (await isBreachedPassword(newPassword)) {
+    throw AppError.businessRule(
+      'PASSWORD_BREACHED',
+      'This password has appeared in a data breach. Choose a different one.',
+    );
+  }
+  const hash = sha256Hex(resetToken);
+  // GETDEL: a token works once, even with two requests at the same moment.
+  const adminId = await redis.getdel(resetKey(hash));
+  if (!adminId) throw adminResetTokenInvalid();
+  if ((await redis.get(latestResetKey(adminId))) !== hash) throw adminResetTokenInvalid();
+  await redis.del(latestResetKey(adminId));
+  const passwordHash = await hashPassword(newPassword);
+  await db.transaction().execute(async (trx) => {
+    const admin = await repo.findAdminById(trx, adminId, { forUpdate: true });
+    if (!admin || admin.status !== 'active') throw adminResetTokenInvalid();
+    await repo.updateAdmin(trx, adminId, {
+      password_hash: passwordHash,
+      failed_logins: 0,
+      locked_until: null,
+    });
+    await repo.bumpAdminTokenVersion(trx, adminId);
+    await repo.revokeAdminSessions(trx, { adminId }, 'password_reset');
+    await insertAudit(trx, {
+      actorType: 'system',
+      actorId: null,
+      action: 'admin.password_reset',
+      targetType: 'admin',
+      targetId: adminId,
+      ip: meta.ip,
+      meta: { via: 'forgot_password' },
+    });
+  });
+}
+
 export async function resetAdminPassword(
   email: string,
   actor: { adminId: string | null; ip: string | null } = { adminId: null, ip: null },

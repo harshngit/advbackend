@@ -71,6 +71,22 @@ export async function disableAdmin(req: Request<{ id: string }>, res: Response) 
   );
 }
 
+export async function forgotPassword(req: Body<{ email: string }>, res: Response) {
+  sendResource(res, await service.forgotAdminPassword(req.body.email, adminMeta(req)));
+}
+
+export async function resetPassword(
+  req: Body<{ resetToken: string; newPassword: string }>,
+  res: Response,
+) {
+  await service.resetAdminPasswordWithToken(
+    req.body.resetToken,
+    req.body.newPassword,
+    adminMeta(req),
+  );
+  sendNoContent(res);
+}
+
 export async function updateAdminRoles(
   req: Request<{ id: string }, unknown, UpdateAdminRolesBody>,
   res: Response,
