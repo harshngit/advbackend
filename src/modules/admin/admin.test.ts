@@ -3,7 +3,7 @@ import { sql } from 'kysely';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { signedInAdmin, type TestAdmin } from '../../../tests/helpers/admin.js';
-import { bearer, signUpWithGoogle } from '../../../tests/helpers/auth.js';
+import { bearer, signInWithGoogle, signUpWithGoogle } from '../../../tests/helpers/auth.js';
 import { resetState } from '../../../tests/helpers/db.js';
 import { insertCourt, submittedEnrolment, uploadFile } from '../../../tests/helpers/enrolment.js';
 import { getBytes } from '../../../tests/helpers/storage.js';
@@ -829,5 +829,148 @@ describe('GET /v1/admin/users', () => {
       401,
     );
     expect((await request(app).get(`${A}/users`)).status).toBe(401);
+  });
+});
+
+describe('DELETE /v1/admin/users/:id + restore', () => {
+  const del = (admin: TestAdmin, id: string, body: object) =>
+    request(app).delete(`${A}/users/${id}`).set(as(admin)).send(body);
+  const reason = { reason: 'Fake account reported by users' };
+
+  it('any admin deletes a client at once (tokens + login refused, audited); restore within 30 days', async () => {
+    const moderator = await signedInAdmin(app, ['moderator']);
+    const client = await signUpWithGoogle(app, { role: 'client' });
+    // The user had asked for deletion themselves earlier: that date is kept.
+    await request(app).delete('/v1/me').set(bearer(client.accessToken)).send({});
+    const again = await signInWithGoogle(app, client.idToken); // a login cancels a self-request
+    const res = await del(moderator, client.user.id, reason);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ id: client.user.id, status: 'deleted', role: 'client' });
+    expect(res.body.deletedAt).toEqual(expect.any(String));
+    expect(Date.parse(res.body.restorableUntil) - Date.parse(res.body.deletedAt)).toBe(
+      30 * 86400e3,
+    );
+    expect(res.body.deletionRequestedAt).toEqual(expect.any(String));
+
+    expect((await request(app).get('/v1/me').set(bearer(again.accessToken))).status).toBe(401);
+    expect(
+      (await request(app).post('/v1/auth/refresh').send({ refreshToken: again.refreshToken }))
+        .status,
+    ).toBe(401);
+    await expect(signInWithGoogle(app, client.idToken)).rejects.toThrow(/google 401/);
+
+    const twice = await del(moderator, client.user.id, reason);
+    expect(twice.status).toBe(409);
+    expect(twice.body.error.code).toBe('USER_ALREADY_DELETED');
+    expect(
+      (await get(moderator, '/users?status=deleted')).body.items.map((u: { id: string }) => u.id),
+    ).toEqual([client.user.id]);
+
+    const audit = await db
+      .selectFrom('audit_logs')
+      .select(['actor_id', 'target_id', 'meta'])
+      .where('action', '=', 'user.delete')
+      .executeTakeFirstOrThrow();
+    expect(audit).toMatchObject({
+      actor_id: moderator.id,
+      target_id: client.user.id,
+      meta: { role: 'client', before: { status: 'active' }, reason: reason.reason },
+    });
+
+    const verifier = await signedInAdmin(app, ['verifier']);
+    const restored = await post(verifier, `/users/${client.user.id}/restore`, {}, randomUUID());
+    expect(restored.status).toBe(200);
+    expect(restored.body).toMatchObject({
+      status: 'active',
+      deletedAt: null,
+      restorableUntil: null,
+      deletionRequestedAt: null,
+    });
+    const back = await signInWithGoogle(app, client.idToken);
+    expect((await request(app).get('/v1/me').set(bearer(back.accessToken))).status).toBe(200);
+    const notDeleted = await post(verifier, `/users/${client.user.id}/restore`);
+    expect(notDeleted.status).toBe(409);
+    expect(notDeleted.body.error.code).toBe('USER_NOT_DELETED');
+    expect(await actions()).toEqual(expect.arrayContaining(['user.delete', 'user.restore']));
+  });
+
+  it('a verified advocate: Digital ID revoked on delete, the same ID back on restore', async () => {
+    const boss = await signedInAdmin(app, ['super']);
+    const e = await submittedEnrolment(app);
+    await post(boss, `/verifications/${e.submissionId}/approve`, rollCheck());
+    const idRow = () =>
+      db
+        .selectFrom('digital_ids')
+        .select(['id', 'revoked_at'])
+        .where('advocate_id', '=', e.userId)
+        .executeTakeFirstOrThrow();
+    const before = await idRow();
+    expect(before.revoked_at).toBeNull();
+
+    expect((await del(boss, e.userId, reason)).status).toBe(200);
+    expect((await idRow()).revoked_at).not.toBeNull();
+    expect((await request(app).get('/v1/me').set(bearer(e.token))).status).toBe(401);
+
+    const restored = await post(boss, `/users/${e.userId}/restore`);
+    expect(restored.status).toBe(200);
+    expect(restored.body.advocate.status).toBe('verified');
+    expect(await idRow()).toEqual({ id: before.id, revoked_at: null });
+    const back = await signInWithGoogle(app, e.idToken);
+    const card = await request(app)
+      .get('/v1/advocates/me/digital-id')
+      .set(bearer(back.accessToken));
+    expect(card.status).toBe(200);
+    expect(await actions()).toEqual(
+      expect.arrayContaining([
+        'user.delete',
+        'digital_id.revoke',
+        'user.restore',
+        'digital_id.restore',
+      ]),
+    );
+  });
+
+  it('after 30 days → 409 RESTORE_WINDOW_PASSED', async () => {
+    const boss = await signedInAdmin(app, ['super']);
+    const client = await signUpWithGoogle(app, { role: 'client' });
+    await del(boss, client.user.id, reason);
+    await db
+      .updateTable('users')
+      .set({ deleted_at: sql`now() - interval '31 days'` })
+      .where('id', '=', client.user.id)
+      .execute();
+    const res = await post(boss, `/users/${client.user.id}/restore`);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('RESTORE_WINDOW_PASSED');
+  });
+
+  it('validation → 400; unknown user → 404; app token / no token → 401', async () => {
+    const verifier = await signedInAdmin(app, ['verifier']);
+    const client = await signUpWithGoogle(app, { role: 'client' });
+    const short = await del(verifier, client.user.id, { reason: 'spam' });
+    expect(short.status).toBe(400);
+    expect(short.body.error.details.fields[0].path).toBe('reason');
+    expect((await del(verifier, client.user.id, {})).status).toBe(400);
+    expect((await del(verifier, 'nope', reason)).status).toBe(400);
+    expect((await del(verifier, randomUUID(), reason)).status).toBe(404);
+    expect((await post(verifier, `/users/${randomUUID()}/restore`)).status).toBe(404);
+    expect(
+      (
+        await request(app)
+          .delete(`${A}/users/${client.user.id}`)
+          .set(bearer(client.accessToken))
+          .send(reason)
+      ).status,
+    ).toBe(401);
+    expect((await request(app).delete(`${A}/users/${client.user.id}`).send(reason)).status).toBe(
+      401,
+    );
+    expect((await request(app).post(`${A}/users/${client.user.id}/restore`)).status).toBe(401);
+    const row = await db
+      .selectFrom('users')
+      .select('status')
+      .where('id', '=', client.user.id)
+      .executeTakeFirstOrThrow();
+    expect(row.status).toBe('active');
   });
 });

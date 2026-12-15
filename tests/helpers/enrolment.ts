@@ -85,6 +85,7 @@ export async function submittedEnrolment(
   return {
     token,
     refreshToken: auth.refreshToken,
+    idToken: auth.idToken,
     userId: auth.user.id,
     submissionId: submission.id,
     courtId,

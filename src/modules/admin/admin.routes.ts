@@ -143,6 +143,19 @@ adminRouter.get(
   validate({ query: s.usersQuery }),
   asyncHandler(c.listUsers),
 );
+adminRouter.delete(
+  '/users/:id',
+  ...anyAdmin,
+  validate({ params: s.idParams, body: s.deleteUserBody }),
+  asyncHandler(c.deleteUser),
+);
+adminRouter.post(
+  '/users/:id/restore',
+  ...anyAdmin,
+  validate({ params: s.idParams }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(c.restoreUser),
+);
 
 // Audit log + admin accounts (super)
 adminRouter.get(

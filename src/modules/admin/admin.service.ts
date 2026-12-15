@@ -1,3 +1,4 @@
+import { RETENTION } from '../../config/retention.js';
 import { db } from '../../db/kysely.js';
 import { getCourtItem } from '../courts/courts.service.js';
 import { AppError } from '../../lib/errors.js';
@@ -9,6 +10,9 @@ import * as enrolment from '../enrolment/enrolment.service.js';
 import type { AdminActor, RollCheck, SubmissionDetails } from '../enrolment/enrolment.service.js';
 import * as enrolmentRepo from '../enrolment/enrolment.repo.js';
 import * as filesRepo from '../files/files.repo.js';
+import * as digitalIds from '../digital-id/digital-id.service.js';
+import { afterRevokeAll, revokeAllSessions } from '../auth/session.service.js';
+import { refreshAuthState } from '../auth/auth.cache.js';
 import * as repo from './admin.repo.js';
 import type {
   AuditLogsQuery,
@@ -450,6 +454,9 @@ export interface AdminUserItem {
   city: string | null;
   status: 'active' | 'suspended' | 'deleted';
   deletionRequestedAt: string | null;
+  /** Set when an admin deleted the account; restorable until `restorableUntil`. */
+  deletedAt: string | null;
+  restorableUntil: string | null;
   advocate: {
     status: string;
     enrolmentNo: string | null;
@@ -461,12 +468,14 @@ export interface AdminUserItem {
   createdAt: string;
 }
 
-/** GET /v1/admin/users: clients + advocates, newest first. */
-export async function listUsers(query: UsersQuery, actor: AdminActor) {
-  const after = query.cursor ? decodeCursor(query.cursor) : undefined;
-  const rows = await repo.listUsers(db, { ...query, after });
-  const page = rows.slice(0, query.limit);
-  const items: AdminUserItem[] = page.map((r) => ({
+const DAY_MS = 24 * 60 * 60 * 1000;
+const restoreDeadline = (deletedAt: Date | string) =>
+  new Date(new Date(deletedAt).getTime() + RETENTION.deletedAccountsDays * DAY_MS);
+
+type UserRow = Awaited<ReturnType<typeof repo.listUsers>>[number];
+
+function toUserItem(r: UserRow): AdminUserItem {
+  return {
     id: r.id,
     role: r.role as AdminUserItem['role'],
     fullName: r.full_name,
@@ -475,6 +484,8 @@ export async function listUsers(query: UsersQuery, actor: AdminActor) {
     city: r.city,
     status: r.status as AdminUserItem['status'],
     deletionRequestedAt: iso(r.deletion_requested_at),
+    deletedAt: iso(r.deleted_at),
+    restorableUntil: r.deleted_at ? iso(restoreDeadline(r.deleted_at)) : null,
     advocate:
       r.role === 'advocate'
         ? {
@@ -487,7 +498,21 @@ export async function listUsers(query: UsersQuery, actor: AdminActor) {
         : null,
     lastSeenAt: iso(r.last_seen_at),
     createdAt: iso(r.created_at) as string,
-  }));
+  };
+}
+
+async function userItem(userId: string): Promise<AdminUserItem> {
+  const [row] = await repo.listUsers(db, { id: userId, limit: 1 });
+  if (!row) throw AppError.notFound('User not found.');
+  return toUserItem(row);
+}
+
+/** GET /v1/admin/users: clients + advocates, newest first. */
+export async function listUsers(query: UsersQuery, actor: AdminActor) {
+  const after = query.cursor ? decodeCursor(query.cursor) : undefined;
+  const rows = await repo.listUsers(db, { ...query, after });
+  const page = rows.slice(0, query.limit);
+  const items = page.map(toUserItem);
   const { cursor: _cursor, limit: _limit, ...filters } = query;
   await insertAudit(db, {
     actorType: 'admin',
@@ -504,6 +529,109 @@ export async function listUsers(query: UsersQuery, actor: AdminActor) {
     nextCursor:
       rows.length > query.limit && last ? encodeCursor({ at: last.cursor_at, id: last.id }) : null,
   };
+}
+
+/**
+ * DELETE /v1/admin/users/:id (any admin role): status `deleted` (login and every token refused at
+ * once, unlike a user's own request, which a new login cancels), all sessions end, an advocate's
+ * Digital ID is revoked. The data is erased after RETENTION.deletedAccountsDays by the purge job
+ * (Module 9); until then an admin can restore the account. Reason required; audited.
+ */
+export async function deleteUser(userId: string, actor: AdminActor, reason: string) {
+  const revoked = await db.transaction().execute(async (trx) => {
+    const user = await repo.lockUser(trx, userId);
+    if (!user) throw AppError.notFound('User not found.');
+    if (user.status === 'deleted') {
+      throw AppError.conflict('USER_ALREADY_DELETED', 'This account is already deleted.');
+    }
+    await repo.setUserDeleted(trx, userId, true);
+    const sessionIds = await revokeAllSessions(trx, userId, 'admin_delete');
+    const id = user.role === 'advocate' ? await digitalIds.revoke(trx, userId) : null;
+    await insertAudit(trx, {
+      actorType: 'admin',
+      actorId: actor.adminId,
+      ip: actor.ip,
+      action: 'user.delete',
+      targetType: 'user',
+      targetId: userId,
+      meta: { role: user.role, before: { status: user.status }, reason },
+    });
+    if (id) {
+      await insertAudit(trx, {
+        actorType: 'admin',
+        actorId: actor.adminId,
+        ip: actor.ip,
+        action: 'digital_id.revoke',
+        targetType: 'digital_id',
+        targetId: id.id,
+        meta: { advocateId: userId, idNumber: id.id_number, cause: 'user.delete' },
+      });
+    }
+    return sessionIds;
+  });
+  await afterRevokeAll(userId, revoked);
+  return userItem(userId);
+}
+
+/**
+ * POST /v1/admin/users/:id/restore (any admin role): undo an admin delete within
+ * RETENTION.deletedAccountsDays. The user signs in again; a verified advocate's Digital ID works
+ * again (a suspended advocate stays suspended). Audited.
+ */
+export async function restoreUser(userId: string, actor: AdminActor) {
+  let cleanup: (() => Promise<void>) | null = null;
+  try {
+    await db.transaction().execute(async (trx) => {
+      const user = await repo.lockUser(trx, userId);
+      if (!user) throw AppError.notFound('User not found.');
+      if (user.status !== 'deleted') {
+        throw AppError.conflict('USER_NOT_DELETED', 'This account is not deleted.');
+      }
+      if (!user.deleted_at || restoreDeadline(user.deleted_at).getTime() <= Date.now()) {
+        throw AppError.conflict(
+          'RESTORE_WINDOW_PASSED',
+          `Accounts can only be restored within ${RETENTION.deletedAccountsDays} days.`,
+        );
+      }
+      await repo.setUserDeleted(trx, userId, false);
+      let restored: Awaited<ReturnType<typeof digitalIds.restore>>['digitalId'] = null;
+      if (user.role === 'advocate' && user.advocate_status === 'verified') {
+        const approved = await enrolmentRepo.findLatestDecided(trx, userId);
+        const source =
+          approved?.status === 'approved' && approved.documents_purged_at === null
+            ? approved.photo_file_id
+            : null;
+        const r = await digitalIds.restore(trx, userId, source);
+        cleanup = r.cleanup;
+        restored = r.digitalId;
+      }
+      await insertAudit(trx, {
+        actorType: 'admin',
+        actorId: actor.adminId,
+        ip: actor.ip,
+        action: 'user.restore',
+        targetType: 'user',
+        targetId: userId,
+        meta: { role: user.role },
+      });
+      if (restored) {
+        await insertAudit(trx, {
+          actorType: 'admin',
+          actorId: actor.adminId,
+          ip: actor.ip,
+          action: 'digital_id.restore',
+          targetType: 'digital_id',
+          targetId: restored.id,
+          meta: { advocateId: userId, idNumber: restored.id_number, cause: 'user.restore' },
+        });
+      }
+    });
+  } catch (err) {
+    if (cleanup) await (cleanup as () => Promise<void>)();
+    throw err;
+  }
+  await refreshAuthState(userId);
+  return userItem(userId);
 }
 
 // ---------------------------------------------------------------------------------------------

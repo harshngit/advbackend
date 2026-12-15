@@ -1403,7 +1403,19 @@ const AdminUserItem = registry.register(
       .string()
       .datetime()
       .nullable()
-      .openapi({ description: 'Set when the user asked to delete the account (30-day grace).' }),
+      .openapi({
+        description: 'Set when the account was marked for deletion (by the user or an admin).',
+      }),
+    deletedAt: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({ description: 'Set when an admin deleted the account (status deleted).' }),
+    restorableUntil: z
+      .string()
+      .datetime()
+      .nullable()
+      .openapi({ description: 'An admin delete can be undone until this time (30 days).' }),
     advocate: z
       .object({
         status: z.enum(adminReviewSchemas.ADVOCATE_STATUSES),
@@ -1436,6 +1448,36 @@ registry.registerPath({
     ),
     ...adminErrors(400),
   },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/admin/users/{id}',
+  tags: ADMIN,
+  summary: 'Delete an app user (client or advocate)',
+  description:
+    'Any admin role. Reason required (10–500 characters, kept in the audit log). The account gets ' +
+    'status deleted at once: every session ends, sign-in is refused (a new login does not cancel it), ' +
+    "an advocate's Digital ID is revoked. The data is erased after 30 days; until then " +
+    'POST /v1/admin/users/{id}/restore undoes it. Already deleted → 409 USER_ALREADY_DELETED. Audited ' +
+    '(user.delete).' +
+    adminNote,
+  security: adminSecured,
+  request: { ...idParam, ...body(adminReviewSchemas.deleteUserBody) },
+  responses: { 200: json(AdminUserItem, 'Deleted'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/users/{id}/restore',
+  tags: ADMIN,
+  summary: 'Restore an app user deleted by an admin (within 30 days)',
+  description:
+    'Any admin role. The user can sign in again; a verified advocate gets the same Digital ID back. ' +
+    'Not deleted → 409 USER_NOT_DELETED; after 30 days → 409 RESTORE_WINDOW_PASSED. Accepts ' +
+    'Idempotency-Key. Audited (user.restore).' +
+    adminNote,
+  security: adminSecured,
+  request: { ...idParam, ...idempotencyHeader },
+  responses: { 200: json(AdminUserItem, 'Restored'), ...adminErrors(400, 404, 409) },
 });
 registry.registerPath({
   method: 'get',

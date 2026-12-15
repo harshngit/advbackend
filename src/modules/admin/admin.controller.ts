@@ -5,6 +5,7 @@ import type { AdminActor } from '../enrolment/enrolment.service.js';
 import type {
   ApproveBody,
   AuditLogsQuery,
+  DeleteUserBody,
   UsersQuery,
   RejectBody,
   VerificationsQuery,
@@ -64,6 +65,14 @@ export async function listUsers(
 ) {
   const page = await service.listUsers(req.query, actorOf(req));
   sendList(res, page.items, page.nextCursor);
+}
+
+export async function deleteUser(req: Req<{ id: string }, DeleteUserBody>, res: Response) {
+  sendResource(res, await service.deleteUser(req.params.id, actorOf(req), req.body.reason));
+}
+
+export async function restoreUser(req: Req<{ id: string }>, res: Response) {
+  sendResource(res, await service.restoreUser(req.params.id, actorOf(req)));
 }
 
 export async function auditLogs(

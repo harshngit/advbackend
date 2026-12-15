@@ -94,6 +94,10 @@ export const usersQuery = z
   .strict();
 export type UsersQuery = z.infer<typeof usersQuery>;
 
+/** DELETE /v1/admin/users/:id: the reason is required and kept in the audit log. */
+export const deleteUserBody = z.object({ reason: z.string().trim().min(10).max(500) }).strict();
+export type DeleteUserBody = z.infer<typeof deleteUserBody>;
+
 export const auditLogsQuery = z
   .object({
     actorType: z.enum(['user', 'admin', 'system']).optional(),

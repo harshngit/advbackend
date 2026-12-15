@@ -123,6 +123,7 @@ export async function listHistory(db: Executor, advocateId: string) {
 export async function listUsers(
   db: Executor,
   f: {
+    id?: string;
     role?: string;
     status?: string;
     advocateStatus?: string;
@@ -145,6 +146,7 @@ export async function listUsers(
       'u.city',
       'u.status',
       'u.deletion_requested_at',
+      'u.deleted_at',
       'u.created_at',
       'p.status as advocate_status',
       'p.enrolment_no',
@@ -163,6 +165,7 @@ export async function listUsers(
         'cursor_at',
       ),
     );
+  if (f.id) q = q.where('u.id', '=', f.id);
   if (f.role) q = q.where('u.role', '=', f.role);
   if (f.status) q = q.where('u.status', '=', f.status);
   if (f.advocateStatus) q = q.where('p.status', '=', f.advocateStatus);
@@ -190,5 +193,38 @@ export async function listUsers(
     .orderBy('u.created_at', 'desc')
     .orderBy('u.id', 'desc')
     .limit(f.limit + 1)
+    .execute();
+}
+
+/** Locks one app user row for a delete / restore. */
+export async function lockUser(db: Executor, id: string) {
+  return db
+    .selectFrom('users as u')
+    .leftJoin('advocate_profiles as p', 'p.user_id', 'u.id')
+    .select(['u.id', 'u.role', 'u.status', 'u.deleted_at', 'p.status as advocate_status'])
+    .where('u.id', '=', id)
+    .modifyEnd(sql`for update of u`)
+    .executeTakeFirst();
+}
+
+export async function setUserDeleted(db: Executor, id: string, deleted: boolean) {
+  await db
+    .updateTable('users')
+    .set(
+      deleted
+        ? {
+            status: 'deleted',
+            deleted_at: new Date(),
+            deletion_requested_at: sql`coalesce(deletion_requested_at, now())`,
+            updated_at: new Date(),
+          }
+        : {
+            status: 'active',
+            deleted_at: null,
+            deletion_requested_at: null,
+            updated_at: new Date(),
+          },
+    )
+    .where('id', '=', id)
     .execute();
 }
