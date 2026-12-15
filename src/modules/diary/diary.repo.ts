@@ -54,6 +54,15 @@ const eventQuery = (db: Executor, advocateId: string) =>
     .selectFrom('diary_events as e')
     .leftJoin('cases as c', 'c.id', 'e.case_id')
     .select(eventColumns)
+    // The saved limitation calculation this entry was created for (Module 8), if any.
+    .select((eb) =>
+      eb
+        .selectFrom('limitation_calcs as l')
+        .select('l.id')
+        .whereRef('l.diary_event_id', '=', 'e.id')
+        .limit(1)
+        .as('limitation_calc_id'),
+    )
     .where('e.advocate_id', '=', advocateId)
     .where('e.kind', 'in', ['appointment', 'reminder'])
     // An event linked to a deleted case is hidden with it.

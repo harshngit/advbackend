@@ -51,12 +51,10 @@ export const diaryQuery = z
 export type DiaryQuery = z.infer<typeof diaryQuery>;
 
 /** ISO 8601 date-time with Z or an offset (e.g. 2027-01-20T10:30:00+05:30); stored as UTC. */
-const startsAt = z
-  .string()
-  .datetime({
-    offset: true,
-    message: 'Use an ISO 8601 date-time, e.g. 2027-01-20T10:30:00+05:30.',
-  });
+const startsAt = z.string().datetime({
+  offset: true,
+  message: 'Use an ISO 8601 date-time, e.g. 2027-01-20T10:30:00+05:30.',
+});
 
 const remindBeforeMin = z
   .array(z.number().int().min(0).max(DIARY_MAX_OFFSET_MIN))
@@ -122,7 +120,11 @@ export const diaryHearing = z.object({
   board: z.null(),
 });
 
-export const diaryEventPart = z.object({ remindBeforeMin: z.array(z.number().int()) });
+export const diaryEventPart = z.object({
+  remindBeforeMin: z.array(z.number().int()),
+  /** Set when the entry is the last date of a saved limitation calculation. */
+  limitationCalcId: z.string().uuid().nullable(),
+});
 
 export const diaryHoliday = z.object({
   holidayKind: z.enum(['holiday', 'vacation']),
@@ -169,6 +171,7 @@ export const diaryEvent = z.object({
   note: z.string().nullable(),
   case: caseRef.nullable(),
   remindBeforeMin: z.array(z.number().int()),
+  limitationCalcId: z.string().uuid().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

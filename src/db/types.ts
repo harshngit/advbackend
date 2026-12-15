@@ -517,16 +517,26 @@ export interface LimitationCalcs {
   copy_received_on: string | null;
   court_id: string | null;
   created_at: Generated<Timestamp>;
+  custom_days: number | null;
+  custom_label: string | null;
+  custom_months: number | null;
+  diary_event_id: string | null;
   id: Generated<string>;
   last_date: string;
+  latest_possible_date: string | null;
   order_date: string;
+  raw_last_date: string | null;
   reminders_at: Generated<string[]>;
+  result: Generated<Json>;
   reviewed_ack: Generated<boolean>;
-  rule_code: string;
+  rule_code: string | null;
+  title: string | null;
   updated_at: Generated<Timestamp>;
 }
 
 export interface LimitationRules {
+  approved_at: Timestamp | null;
+  approved_by: string | null;
   code: string;
   copy_time_excludable: Generated<boolean>;
   created_at: Generated<Timestamp>;
@@ -535,7 +545,9 @@ export interface LimitationRules {
   is_active: Generated<boolean>;
   months: number | null;
   notes: string | null;
+  source: string | null;
   start_event: string | null;
+  status: Generated<string>;
   statute_ref: string;
   title: string;
   updated_at: Generated<Timestamp>;

@@ -83,7 +83,7 @@ function toEventItem(row: repo.DiaryEventRow): DiaryItem {
         ? { id: row.case_id, title: row.case_title, caseNo: row.case_no }
         : null,
     hearing: null,
-    event: { remindBeforeMin: row.remind_before_min },
+    event: { remindBeforeMin: row.remind_before_min, limitationCalcId: row.limitation_calc_id },
     holiday: null,
   };
 }
@@ -102,6 +102,7 @@ export function toDiaryEvent(row: repo.DiaryEventRow): DiaryEvent {
         ? { id: row.case_id, title: row.case_title, caseNo: row.case_no }
         : null,
     remindBeforeMin: row.remind_before_min,
+    limitationCalcId: row.limitation_calc_id,
     createdAt: iso(row.created_at)!,
     updatedAt: iso(row.updated_at)!,
   };

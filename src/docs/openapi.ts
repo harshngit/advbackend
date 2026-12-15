@@ -19,6 +19,7 @@ import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.co
 import * as documentsSchemas from '../modules/documents/documents.schemas.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
+import * as limitationSchemas from '../modules/limitation/limitation.schemas.js';
 import * as meSchemas from '../modules/me/me.schemas.js';
 
 extendZodWithOpenApi(z);
@@ -1983,6 +1984,135 @@ registry.registerPath({
   responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
 });
 
+// ---------------------------------------------------------------------------
+// Module 8: Limitation calculator (/v1/limitation)
+// ---------------------------------------------------------------------------
+const LimitationRuleSchema = registry.register('LimitationRule', limitationSchemas.limitationRule);
+const LimitationResultSchema = registry.register('LimitationResult', limitationSchemas.calcResult);
+const LimitationCalcSchema = registry.register(
+  'LimitationCalculation',
+  limitationSchemas.savedCalc,
+);
+const LIMITATION = ['Limitation'];
+const limNote =
+  ' Advocates only, verified or not (client → 403 FORBIDDEN). For reference only: every result ' +
+  'carries a disclaimer.';
+const calcRules =
+  'Exactly one of ruleCode (an approved rule) or custom ({ days | months | years, label?, ' +
+  'copyTimeExcludable? }). orderDate: the start date (YYYY-MM-DD). copyAppliedOn / ' +
+  'copyReceivedOn: s.12(2) copy time, only if the rule allows it. courtId: an active court; ' +
+  'without it s.4 (court closed → next working day) is skipped with a warning. Steps: s.12(1) ' +
+  'start day not counted; months end on the same date or the month’s last day; s.12(2) excluded ' +
+  'days = received − applied; s.4 with the court calendar. Uncertain days (vacation with filing ' +
+  'not known, Saturday rule unknown) are never guessed: adjustedDeadline is the earliest possible ' +
+  'date, latestPossibleDeadline the latest, certain false, with warnings. assumptions always ' +
+  'lists the s.12(2) counting method. Unknown / draft / inactive rule → 422 ' +
+  'LIMITATION_RULE_UNKNOWN (details.fields path ruleCode).';
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/limitation/rules',
+  tags: LIMITATION,
+  summary: 'Limitation rules the calculator can use (approved + active), by code',
+  description: 'q: part of the code, title or statute reference. Not paged.' + limNote,
+  security: secured,
+  request: { query: limitationSchemas.rulesQuery },
+  responses: { 200: json(page(LimitationRuleSchema), 'Rules'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/limitation/calculate',
+  tags: LIMITATION,
+  summary: 'Calculate a last date (nothing is saved)',
+  description: calcRules + limNote,
+  security: secured,
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: limitationSchemas.calculateBody,
+          example: {
+            custom: { days: 30, label: 'Appeal (30 days)', copyTimeExcludable: true },
+            orderDate: '2027-01-15',
+            copyAppliedOn: '2027-01-18',
+            copyReceivedOn: '2027-01-28',
+            courtId: '0193c4a2-0000-7000-8000-000000000001',
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    200: json(LimitationResultSchema, 'Result'),
+    422: json(ErrorBody, 'LIMITATION_RULE_UNKNOWN'),
+    ...errors(400, 401, 403),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/limitation/calculations',
+  tags: LIMITATION,
+  summary: 'Save a calculation (diary entry + reminders 15 / 7 / 2 days before)',
+  description:
+    'The calculate body plus reviewedAck: true (required; anything else → 400), title?, ' +
+    'caseId? (one of your cases, else 404), addToDiary (default true: a reminder entry at 10:00 ' +
+    'IST on the last date). Recomputed on the server. Reminders at 09:00 IST 15, 7 and 2 days ' +
+    'before the (earliest) last date; past ones are skipped. Accepts Idempotency-Key. ' +
+    calcRules +
+    limNote,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(limitationSchemas.saveCalcBody) },
+  responses: {
+    201: json(LimitationCalcSchema, 'Saved'),
+    409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
+    422: json(ErrorBody, 'LIMITATION_RULE_UNKNOWN or IDEMPOTENCY_KEY_REUSED'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/limitation/calculations',
+  tags: LIMITATION,
+  summary: 'Your saved calculations, newest first',
+  description:
+    'caseId: only that case. daysRemaining is recalculated on every read. Calculations linked ' +
+    'to a deleted case are hidden.' +
+    limNote,
+  security: secured,
+  request: { query: limitationSchemas.listCalcsQuery },
+  responses: { 200: json(page(LimitationCalcSchema), 'Calculations'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/limitation/calculations/{id}',
+  tags: LIMITATION,
+  summary: 'One saved calculation',
+  description: 'Another advocate’s → 404.' + limNote,
+  security: secured,
+  request: { params: limitationSchemas.calcParams },
+  responses: { 200: json(LimitationCalcSchema, 'Calculation'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/limitation/calculations/{id}',
+  tags: LIMITATION,
+  summary: 'Link / unlink a case or rename (the diary entry follows)',
+  description: 'caseId (null unlinks), title. To recalculate, save a new one.' + limNote,
+  security: secured,
+  request: { params: limitationSchemas.calcParams, ...body(limitationSchemas.patchCalcBody) },
+  responses: { 200: json(LimitationCalcSchema, 'Updated'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/limitation/calculations/{id}',
+  tags: LIMITATION,
+  summary: 'Delete a calculation, its diary entry and its reminders',
+  description: limNote.trim(),
+  security: secured,
+  request: { params: limitationSchemas.calcParams },
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
+});
+
 /**
  * 9c: every app-bearer route can answer 403 ACCOUNT_SUSPENDED (authenticate() checks the account on
  * each request), so it is added to all of them here instead of route by route.
@@ -2174,6 +2304,109 @@ registry.registerPath({
   security: adminSecured,
   request: { params: courtsAdminSchemas.holidayIdParams },
   responses: { 204: { description: 'Deleted' }, ...adminErrors(400, 404) },
+});
+
+// ---------------------------------------------------------------------------
+// Admin: limitation rules (moderator, super; approve: super only)
+// ---------------------------------------------------------------------------
+const AdminLimitationRule = registry.register(
+  'AdminLimitationRule',
+  limitationSchemas.adminLimitationRule,
+);
+const ruleNote =
+  ' Roles: moderator, super (verifier → 403). New and imported rules are drafts; the app only ' +
+  'uses approved, active rules. Changing days / months / startEvent / copyTimeExcludable on an ' +
+  'approved rule sends it back to draft. Audited.' +
+  adminNote;
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/limitation-rules',
+  tags: ADMIN,
+  summary: 'Limitation rules, draft and approved (by code)',
+  description: 'status: draft | approved. q: part of code, title or statute reference.' + ruleNote,
+  security: adminSecured,
+  request: { query: limitationSchemas.adminRulesQuery },
+  responses: { 200: json(page(AdminLimitationRule), 'Rules'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/limitation-rules',
+  tags: ADMIN,
+  summary: 'Add a limitation rule (draft)',
+  description:
+    'code (upper-cased), title, statuteRef and exactly one of days / months / years required. ' +
+    'Same code → 409 LIMITATION_RULE_EXISTS. Accepts Idempotency-Key.' +
+    ruleNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(limitationSchemas.createRuleBody) },
+  responses: {
+    201: json(AdminLimitationRule, 'Created'),
+    409: json(ErrorBody, 'LIMITATION_RULE_EXISTS'),
+    ...adminErrors(400),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/limitation-rules/import',
+  tags: ADMIN,
+  summary: 'Import limitation rules from CSV (preview, or apply with ?apply=true)',
+  description:
+    'Columns (code, title, statute_ref required): ' +
+    limitationSchemas.RULE_CSV_COLUMNS.join(', ') +
+    '. Exactly one of period_days / period_months per row (years as months, 3 years = 36). ' +
+    'Matched on code. Body: the CSV, Content-Type text/csv. Apply with any row error → 400, ' +
+    'details.fields path rows.<row>.<column>, nothing saved. Accepts Idempotency-Key.' +
+    ruleNote,
+  security: adminSecured,
+  request: {
+    ...idempotencyHeader,
+    query: courtsAdminSchemas.importQuery,
+    ...csvImportBody(
+      'code,title,statute_ref,period_days,period_months,start_event,copy_time_excludable,notes,source\n' +
+        'LA-ART-116A,Appeal under the CPC to a High Court,"Limitation Act 1963, Sch., Art. 116(a)",90,,Date of the decree or order,true,,Limitation Act 1963',
+    ),
+  },
+  responses: { 200: json(ImportResult, 'Preview or result'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/limitation-rules/{id}',
+  tags: ADMIN,
+  summary: 'One limitation rule',
+  description: ruleNote.trim(),
+  security: adminSecured,
+  request: { params: limitationSchemas.ruleParams },
+  responses: { 200: json(AdminLimitationRule, 'Rule'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/admin/limitation-rules/{id}',
+  tags: ADMIN,
+  summary: 'Edit a limitation rule',
+  description:
+    'Any field, at least one. isActive: false hides it from the app (rules are never deleted). ' +
+    'A code already used → 409 LIMITATION_RULE_EXISTS.' +
+    ruleNote,
+  security: adminSecured,
+  request: { params: limitationSchemas.ruleParams, ...body(limitationSchemas.patchRuleBody) },
+  responses: {
+    200: json(AdminLimitationRule, 'Updated'),
+    409: json(ErrorBody, 'LIMITATION_RULE_EXISTS'),
+    ...adminErrors(400, 404),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/limitation-rules/{id}/approve',
+  tags: ADMIN,
+  summary: 'Approve a limitation rule (super only)',
+  description:
+    'draft → approved; already approved → no change. Role: super only (moderator → 403). ' +
+    'Audited.' +
+    adminNote,
+  security: adminSecured,
+  request: { params: limitationSchemas.ruleParams },
+  responses: { 200: json(AdminLimitationRule, 'Approved'), ...adminErrors(400, 404) },
 });
 
 export function buildOpenApiDocument() {

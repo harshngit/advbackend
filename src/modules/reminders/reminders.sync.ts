@@ -1,4 +1,9 @@
-import { DIARY_MAX_OFFSET_MIN, HEARING_REMINDERS } from '../../config/reminders.js';
+import {
+  DIARY_MAX_OFFSET_MIN,
+  HEARING_REMINDERS,
+  LIMITATION_DAYS_BEFORE,
+  LIMITATION_REMIND_TIME_IST,
+} from '../../config/reminders.js';
 import { addCalendarDays, istDateTimeToUtc } from '../../lib/istDate.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { cancelReminders, setReminders } from './reminders.service.js';
@@ -131,12 +136,72 @@ export async function syncEventReminders(trx: Executor, eventId: string): Promis
   await syncEventRows(trx, [row]);
 }
 
-/** Everything that hangs off a case (after delete / restore / dispose / un-dispose). */
+/** Fire times for a saved limitation calculation: 15 / 7 / 2 days before, 09:00 IST. */
+export function limitationReminderTimes(lastDate: string) {
+  return LIMITATION_DAYS_BEFORE.map((d) => ({
+    fireAt: istDateTimeToUtc(addCalendarDays(lastDate, -d), LIMITATION_REMIND_TIME_IST),
+    daysBefore: d,
+  }));
+}
+
+const calcQuery = (trx: Executor) =>
+  trx
+    .selectFrom('limitation_calcs as l')
+    .leftJoin('cases as c', 'c.id', 'l.case_id')
+    .select([
+      'l.id',
+      'l.advocate_id',
+      'l.case_id',
+      'l.last_date',
+      'c.deleted_at as case_deleted_at',
+    ]);
+
+async function syncCalcRows(
+  trx: Executor,
+  rows: {
+    id: string;
+    advocate_id: string;
+    case_id: string | null;
+    last_date: string;
+    case_deleted_at: Date | null;
+  }[],
+) {
+  for (const l of rows) {
+    if (l.case_id !== null && l.case_deleted_at !== null) {
+      await cancelReminders(trx, 'limitation_calc', l.id);
+      continue;
+    }
+    await setReminders(trx, {
+      userId: l.advocate_id,
+      sourceType: 'limitation_calc',
+      sourceId: l.id,
+      type: 'limitation.reminder',
+      reminders: limitationReminderTimes(l.last_date).map((t) => ({
+        fireAt: t.fireAt,
+        data: { calcId: l.id, caseId: l.case_id, lastDate: l.last_date, daysBefore: t.daysBefore },
+      })),
+    });
+  }
+}
+
+/** One saved calculation: reminders before its last date, unless its case is deleted. */
+export async function syncCalcReminders(trx: Executor, calcId: string): Promise<void> {
+  const row = await calcQuery(trx).where('l.id', '=', calcId).executeTakeFirst();
+  if (!row) {
+    await cancelReminders(trx, 'limitation_calc', calcId);
+    return;
+  }
+  await syncCalcRows(trx, [row]);
+}
+
+/** Everything that hangs off a case (after delete / restore). */
 export async function syncCaseReminders(trx: Executor, caseId: string): Promise<void> {
   const hearings = await hearingQuery(trx).where('h.case_id', '=', caseId).execute();
   await syncHearingRows(trx, hearings);
   const events = await eventQuery(trx).where('e.case_id', '=', caseId).execute();
   await syncEventRows(trx, events);
+  const calcs = await calcQuery(trx).where('l.case_id', '=', caseId).execute();
+  await syncCalcRows(trx, calcs);
 }
 
 /** Only the hearings of a case (dispose / un-dispose: personal appointments are kept). */

@@ -15,3 +15,9 @@ export const HEARING_REMINDERS = [
 export const DIARY_MAX_OFFSETS = 3;
 export const DIARY_MAX_OFFSET_MIN = 10_080; // 7 days
 export const DIARY_DEFAULT_OFFSETS = { reminder: [0], appointment: [60] } as const;
+
+/** Limitation (spec-v1 §8.3): reminders 15, 7 and 2 days before the last date, at 09:00 IST. */
+export const LIMITATION_DAYS_BEFORE = [15, 7, 2] as const;
+export const LIMITATION_REMIND_TIME_IST = '09:00';
+/** The diary entry for a saved calculation sits at 10:00 IST on the last date. */
+export const LIMITATION_DIARY_TIME_IST = '10:00';
