@@ -1399,13 +1399,9 @@ const AdminUserItem = registry.register(
     phone: z.string().nullable(),
     city: z.string().nullable(),
     status: z.enum(['active', 'suspended', 'deleted']),
-    deletionRequestedAt: z
-      .string()
-      .datetime()
-      .nullable()
-      .openapi({
-        description: 'Set when the account was marked for deletion (by the user or an admin).',
-      }),
+    deletionRequestedAt: z.string().datetime().nullable().openapi({
+      description: 'Set when the account was marked for deletion (by the user or an admin).',
+    }),
     deletedAt: z
       .string()
       .datetime()
@@ -1455,15 +1451,44 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'Delete an app user (client or advocate)',
   description:
-    'Any admin role. Reason required (10–500 characters, kept in the audit log). The account gets ' +
-    'status deleted at once: every session ends, sign-in is refused (a new login does not cancel it), ' +
-    "an advocate's Digital ID is revoked. The data is erased after 30 days; until then " +
-    'POST /v1/admin/users/{id}/restore undoes it. Already deleted → 409 USER_ALREADY_DELETED. Audited ' +
-    '(user.delete).' +
+    'Any admin role. No request body. The account gets status deleted at once: every session ends, ' +
+    "sign-in is refused (a new login does not cancel it), an advocate's Digital ID is revoked. The " +
+    'data is erased after 30 days; until then POST /v1/admin/users/{id}/restore undoes it. Already ' +
+    'deleted → 409 USER_ALREADY_DELETED. Audited (user.delete).' +
     adminNote,
   security: adminSecured,
-  request: { ...idParam, ...body(adminReviewSchemas.deleteUserBody) },
+  request: { ...idParam },
   responses: { 200: json(AdminUserItem, 'Deleted'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/users/bulk-delete',
+  tags: ADMIN,
+  summary: 'Delete several app users at once',
+  description:
+    'Any admin role. Body: { ids } with 1–100 user ids, each once. Each user is deleted on its own, ' +
+    'exactly as DELETE /v1/admin/users/{id} does, so an unknown or already-deleted id is reported ' +
+    'and skipped without stopping the rest. Each deleted user is restorable for 30 days and ' +
+    'audited (user.delete, meta.bulk = true).' +
+    adminNote,
+  security: adminSecured,
+  request: { ...body(adminReviewSchemas.bulkDeleteUsersBody) },
+  responses: {
+    200: json(
+      z.object({
+        deleted: z.number().int(),
+        skipped: z.number().int(),
+        results: z.array(
+          z.object({
+            id: z.string().uuid(),
+            result: z.enum(['deleted', 'already_deleted', 'not_found']),
+          }),
+        ),
+      }),
+      'Outcome per user',
+    ),
+    ...adminErrors(400),
+  },
 });
 registry.registerPath({
   method: 'post',

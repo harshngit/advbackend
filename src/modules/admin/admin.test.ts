@@ -833,9 +833,8 @@ describe('GET /v1/admin/users', () => {
 });
 
 describe('DELETE /v1/admin/users/:id + restore', () => {
-  const del = (admin: TestAdmin, id: string, body: object) =>
-    request(app).delete(`${A}/users/${id}`).set(as(admin)).send(body);
-  const reason = { reason: 'Fake account reported by users' };
+  const del = (admin: TestAdmin, id: string) =>
+    request(app).delete(`${A}/users/${id}`).set(as(admin));
 
   it('any admin deletes a client at once (tokens + login refused, audited); restore within 30 days', async () => {
     const moderator = await signedInAdmin(app, ['moderator']);
@@ -843,7 +842,7 @@ describe('DELETE /v1/admin/users/:id + restore', () => {
     // The user had asked for deletion themselves earlier: that date is kept.
     await request(app).delete('/v1/me').set(bearer(client.accessToken)).send({});
     const again = await signInWithGoogle(app, client.idToken); // a login cancels a self-request
-    const res = await del(moderator, client.user.id, reason);
+    const res = await del(moderator, client.user.id);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: client.user.id, status: 'deleted', role: 'client' });
     expect(res.body.deletedAt).toEqual(expect.any(String));
@@ -859,7 +858,7 @@ describe('DELETE /v1/admin/users/:id + restore', () => {
     ).toBe(401);
     await expect(signInWithGoogle(app, client.idToken)).rejects.toThrow(/google 401/);
 
-    const twice = await del(moderator, client.user.id, reason);
+    const twice = await del(moderator, client.user.id);
     expect(twice.status).toBe(409);
     expect(twice.body.error.code).toBe('USER_ALREADY_DELETED');
     expect(
@@ -874,7 +873,7 @@ describe('DELETE /v1/admin/users/:id + restore', () => {
     expect(audit).toMatchObject({
       actor_id: moderator.id,
       target_id: client.user.id,
-      meta: { role: 'client', before: { status: 'active' }, reason: reason.reason },
+      meta: { role: 'client', before: { status: 'active' } },
     });
 
     const verifier = await signedInAdmin(app, ['verifier']);
@@ -907,7 +906,7 @@ describe('DELETE /v1/admin/users/:id + restore', () => {
     const before = await idRow();
     expect(before.revoked_at).toBeNull();
 
-    expect((await del(boss, e.userId, reason)).status).toBe(200);
+    expect((await del(boss, e.userId)).status).toBe(200);
     expect((await idRow()).revoked_at).not.toBeNull();
     expect((await request(app).get('/v1/me').set(bearer(e.token))).status).toBe(401);
 
@@ -933,7 +932,7 @@ describe('DELETE /v1/admin/users/:id + restore', () => {
   it('after 30 days → 409 RESTORE_WINDOW_PASSED', async () => {
     const boss = await signedInAdmin(app, ['super']);
     const client = await signUpWithGoogle(app, { role: 'client' });
-    await del(boss, client.user.id, reason);
+    await del(boss, client.user.id);
     await db
       .updateTable('users')
       .set({ deleted_at: sql`now() - interval '31 days'` })
@@ -944,27 +943,17 @@ describe('DELETE /v1/admin/users/:id + restore', () => {
     expect(res.body.error.code).toBe('RESTORE_WINDOW_PASSED');
   });
 
-  it('validation → 400; unknown user → 404; app token / no token → 401', async () => {
+  it('bad id → 400; unknown user → 404; app token / no token → 401', async () => {
     const verifier = await signedInAdmin(app, ['verifier']);
     const client = await signUpWithGoogle(app, { role: 'client' });
-    const short = await del(verifier, client.user.id, { reason: 'spam' });
-    expect(short.status).toBe(400);
-    expect(short.body.error.details.fields[0].path).toBe('reason');
-    expect((await del(verifier, client.user.id, {})).status).toBe(400);
-    expect((await del(verifier, 'nope', reason)).status).toBe(400);
-    expect((await del(verifier, randomUUID(), reason)).status).toBe(404);
+    expect((await del(verifier, 'nope')).status).toBe(400);
+    expect((await del(verifier, randomUUID())).status).toBe(404);
     expect((await post(verifier, `/users/${randomUUID()}/restore`)).status).toBe(404);
     expect(
-      (
-        await request(app)
-          .delete(`${A}/users/${client.user.id}`)
-          .set(bearer(client.accessToken))
-          .send(reason)
-      ).status,
+      (await request(app).delete(`${A}/users/${client.user.id}`).set(bearer(client.accessToken)))
+        .status,
     ).toBe(401);
-    expect((await request(app).delete(`${A}/users/${client.user.id}`).send(reason)).status).toBe(
-      401,
-    );
+    expect((await request(app).delete(`${A}/users/${client.user.id}`)).status).toBe(401);
     expect((await request(app).post(`${A}/users/${client.user.id}/restore`)).status).toBe(401);
     const row = await db
       .selectFrom('users')
@@ -972,5 +961,76 @@ describe('DELETE /v1/admin/users/:id + restore', () => {
       .where('id', '=', client.user.id)
       .executeTakeFirstOrThrow();
     expect(row.status).toBe('active');
+  });
+
+  it('needs no reason: an old admin console that still sends one keeps working', async () => {
+    const verifier = await signedInAdmin(app, ['verifier']);
+    const client = await signUpWithGoogle(app, { role: 'client' });
+    const res = await request(app)
+      .delete(`${A}/users/${client.user.id}`)
+      .set(as(verifier))
+      .send({ reason: 'x' });
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('deleted');
+  });
+});
+
+describe('POST /v1/admin/users/bulk-delete', () => {
+  const bulk = (admin: TestAdmin, body: object) =>
+    request(app).post(`${A}/users/bulk-delete`).set(as(admin)).send(body);
+
+  it('deletes each listed user, skips unknown and already-deleted ids, and audits each', async () => {
+    const moderator = await signedInAdmin(app, ['moderator']);
+    const a = await signUpWithGoogle(app, { role: 'client' });
+    const b = await signUpWithGoogle(app, { role: 'advocate' });
+    const gone = await signUpWithGoogle(app, { role: 'client' });
+    await request(app).delete(`${A}/users/${gone.user.id}`).set(as(moderator));
+    const unknown = randomUUID();
+
+    const res = await bulk(moderator, { ids: [a.user.id, unknown, b.user.id, gone.user.id] });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      deleted: 2,
+      skipped: 2,
+      results: [
+        { id: a.user.id, result: 'deleted' },
+        { id: unknown, result: 'not_found' },
+        { id: b.user.id, result: 'deleted' },
+        { id: gone.user.id, result: 'already_deleted' },
+      ],
+    });
+    for (const u of [a, b]) {
+      expect((await request(app).get('/v1/me').set(bearer(u.accessToken))).status).toBe(401);
+    }
+    const audits = await db
+      .selectFrom('audit_logs')
+      .select(['target_id', 'meta'])
+      .where('action', '=', 'user.delete')
+      .where(sql<boolean>`meta->>'bulk' = 'true'`)
+      .execute();
+    expect(audits.map((r) => r.target_id).sort()).toEqual([a.user.id, b.user.id].sort());
+
+    // Each one is restorable on its own.
+    expect((await post(moderator, `/users/${a.user.id}/restore`)).status).toBe(200);
+  });
+
+  it('validates the id list; admin token required', async () => {
+    const verifier = await signedInAdmin(app, ['verifier']);
+    const id = randomUUID();
+    for (const body of [{}, { ids: [] }, { ids: ['nope'] }, { ids: [id, id] }]) {
+      const res = await bulk(verifier, body);
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    }
+    const tooMany = Array.from({ length: 101 }, () => randomUUID());
+    expect((await bulk(verifier, { ids: tooMany })).status).toBe(400);
+    expect(
+      (
+        await request(app)
+          .post(`${A}/users/bulk-delete`)
+          .send({ ids: [id] })
+      ).status,
+    ).toBe(401);
   });
 });

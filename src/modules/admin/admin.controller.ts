@@ -5,7 +5,7 @@ import type { AdminActor } from '../enrolment/enrolment.service.js';
 import type {
   ApproveBody,
   AuditLogsQuery,
-  DeleteUserBody,
+  BulkDeleteUsersBody,
   UsersQuery,
   RejectBody,
   VerificationsQuery,
@@ -67,8 +67,15 @@ export async function listUsers(
   sendList(res, page.items, page.nextCursor);
 }
 
-export async function deleteUser(req: Req<{ id: string }, DeleteUserBody>, res: Response) {
-  sendResource(res, await service.deleteUser(req.params.id, actorOf(req), req.body.reason));
+export async function deleteUser(req: Req<{ id: string }>, res: Response) {
+  sendResource(res, await service.deleteUser(req.params.id, actorOf(req)));
+}
+
+export async function bulkDeleteUsers(
+  req: Req<Record<string, string>, BulkDeleteUsersBody>,
+  res: Response,
+) {
+  sendResource(res, await service.bulkDeleteUsers(req.body.ids, actorOf(req)));
 }
 
 export async function restoreUser(req: Req<{ id: string }>, res: Response) {

@@ -531,19 +531,24 @@ export async function listUsers(query: UsersQuery, actor: AdminActor) {
   };
 }
 
+export type DeleteOutcome = 'deleted' | 'already_deleted' | 'not_found';
+
 /**
- * DELETE /v1/admin/users/:id (any admin role): status `deleted` (login and every token refused at
+ * Deletes one app user in its own transaction: status `deleted` (login and every token refused at
  * once, unlike a user's own request, which a new login cancels), all sessions end, an advocate's
  * Digital ID is revoked. The data is erased after RETENTION.deletedAccountsDays by the purge job
- * (Module 9); until then an admin can restore the account. Reason required; audited.
+ * (Module 9); until then an admin can restore the account. Audited (user.delete).
  */
-export async function deleteUser(userId: string, actor: AdminActor, reason: string) {
-  const revoked = await db.transaction().execute(async (trx) => {
+async function deleteAccount(
+  userId: string,
+  actor: AdminActor,
+  auditMeta: Record<string, unknown> = {},
+): Promise<DeleteOutcome> {
+  const result = await db.transaction().execute(async (trx) => {
     const user = await repo.lockUser(trx, userId);
-    if (!user) throw AppError.notFound('User not found.');
-    if (user.status === 'deleted') {
-      throw AppError.conflict('USER_ALREADY_DELETED', 'This account is already deleted.');
-    }
+    if (!user) return { outcome: 'not_found' as const, sessionIds: [] };
+    if (user.status === 'deleted') return { outcome: 'already_deleted' as const, sessionIds: [] };
+
     await repo.setUserDeleted(trx, userId, true);
     const sessionIds = await revokeAllSessions(trx, userId, 'admin_delete');
     const id = user.role === 'advocate' ? await digitalIds.revoke(trx, userId) : null;
@@ -554,7 +559,7 @@ export async function deleteUser(userId: string, actor: AdminActor, reason: stri
       action: 'user.delete',
       targetType: 'user',
       targetId: userId,
-      meta: { role: user.role, before: { status: user.status }, reason },
+      meta: { role: user.role, before: { status: user.status }, ...auditMeta },
     });
     if (id) {
       await insertAudit(trx, {
@@ -567,10 +572,33 @@ export async function deleteUser(userId: string, actor: AdminActor, reason: stri
         meta: { advocateId: userId, idNumber: id.id_number, cause: 'user.delete' },
       });
     }
-    return sessionIds;
+    return { outcome: 'deleted' as const, sessionIds };
   });
-  await afterRevokeAll(userId, revoked);
+  if (result.outcome === 'deleted') await afterRevokeAll(userId, result.sessionIds);
+  return result.outcome;
+}
+
+/** DELETE /v1/admin/users/:id (any admin role). No reason needed. */
+export async function deleteUser(userId: string, actor: AdminActor) {
+  const outcome = await deleteAccount(userId, actor);
+  if (outcome === 'not_found') throw AppError.notFound('User not found.');
+  if (outcome === 'already_deleted') {
+    throw AppError.conflict('USER_ALREADY_DELETED', 'This account is already deleted.');
+  }
   return userItem(userId);
+}
+
+/**
+ * POST /v1/admin/users/bulk-delete (any admin role): deletes each listed user independently, so
+ * one unknown or already-deleted id doesn't stop the rest. Reports the outcome per id.
+ */
+export async function bulkDeleteUsers(userIds: string[], actor: AdminActor) {
+  const results: { id: string; result: DeleteOutcome }[] = [];
+  for (const id of userIds) {
+    results.push({ id, result: await deleteAccount(id, actor, { bulk: true }) });
+  }
+  const deleted = results.filter((r) => r.result === 'deleted').length;
+  return { deleted, skipped: results.length - deleted, results };
 }
 
 /**

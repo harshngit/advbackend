@@ -94,9 +94,19 @@ export const usersQuery = z
   .strict();
 export type UsersQuery = z.infer<typeof usersQuery>;
 
-/** DELETE /v1/admin/users/:id: the reason is required and kept in the audit log. */
-export const deleteUserBody = z.object({ reason: z.string().trim().min(10).max(500) }).strict();
-export type DeleteUserBody = z.infer<typeof deleteUserBody>;
+export const BULK_DELETE_MAX = 100;
+
+/** POST /v1/admin/users/bulk-delete: up to 100 user ids, each once. */
+export const bulkDeleteUsersBody = z
+  .object({
+    ids: z
+      .array(z.string().uuid())
+      .min(1, 'Select at least one user.')
+      .max(BULK_DELETE_MAX, `Delete at most ${BULK_DELETE_MAX} users at a time.`)
+      .refine((ids) => new Set(ids).size === ids.length, 'Each user id must appear once.'),
+  })
+  .strict();
+export type BulkDeleteUsersBody = z.infer<typeof bulkDeleteUsersBody>;
 
 export const auditLogsQuery = z
   .object({

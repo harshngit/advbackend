@@ -143,10 +143,16 @@ adminRouter.get(
   validate({ query: s.usersQuery }),
   asyncHandler(c.listUsers),
 );
+adminRouter.post(
+  '/users/bulk-delete',
+  ...anyAdmin,
+  validate({ body: s.bulkDeleteUsersBody }),
+  asyncHandler(c.bulkDeleteUsers),
+);
 adminRouter.delete(
   '/users/:id',
   ...anyAdmin,
-  validate({ params: s.idParams, body: s.deleteUserBody }),
+  validate({ params: s.idParams }),
   asyncHandler(c.deleteUser),
 );
 adminRouter.post(
