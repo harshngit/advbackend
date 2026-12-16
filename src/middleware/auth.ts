@@ -20,7 +20,11 @@ function bearerToken(req: Request): string | null {
   return header.slice('Bearer '.length).trim() || null;
 }
 
-async function fromAccessToken(token: string): Promise<AuthContext> {
+/**
+ * App access token → auth context, with the same checks as every bearer route (signature, expiry,
+ * deleted / suspended account, revoked session, token version). Used by the realtime gateway too.
+ */
+export async function resolveAccessToken(token: string): Promise<AuthContext> {
   const claims = await verifyAccessToken(token);
   const [state, revoked] = await Promise.all([
     getAuthState(claims.sub),
@@ -57,7 +61,7 @@ export function authenticate(options: { refreshTokenFallback?: boolean } = {}): 
       const token = bearerToken(req);
       try {
         if (!token) throw AppError.unauthenticated();
-        req.auth = await fromAccessToken(token);
+        req.auth = await resolveAccessToken(token);
       } catch (err) {
         const fallbackAllowed =
           options.refreshTokenFallback &&
@@ -89,7 +93,7 @@ export const optionalAuthenticate: RequestHandler = (req, _res, next) => {
     next();
     return;
   }
-  fromAccessToken(token).then((auth) => {
+  resolveAccessToken(token).then((auth) => {
     req.auth = auth;
     next();
   }, next);

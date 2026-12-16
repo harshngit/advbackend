@@ -155,6 +155,9 @@ const HealthBody = z.object({
       description:
         'Push provider in use. `log` (no Firebase keys) = pushes are recorded, not sent: a warning only, never 503.',
     }),
+  realtime: z.object({ enabled: z.boolean(), connections: z.number().int() }).openapi({
+    description: 'Socket.IO gateway at /v1/realtime: attached + sockets on this process.',
+  }),
 });
 
 // ---------------------------------------------------------------------------
@@ -2803,7 +2806,13 @@ export function buildOpenApiDocument() {
         version: '0.1.0',
         description:
           'App: sign in with `/v1/auth/login` (or `/v1/auth/google`), copy `accessToken`, click **Authorize** and paste it under bearerAuth. ' +
-          'Admin: `/v1/admin/auth/login`, then paste the admin `accessToken` under adminBearer.',
+          'Admin: `/v1/admin/auth/login`, then paste the admin `accessToken` under adminBearer.\n\n' +
+          '**Realtime (not a REST route):** Socket.IO v4 at `wss://api.advsos360.com`, path `/v1/realtime`, ' +
+          'transport websocket, handshake `auth: { token: <accessToken> }` (app or admin token). ' +
+          'Refused: connect_error `data.code` TOKEN_EXPIRED | UNAUTHENTICATED | ACCOUNT_SUSPENDED. ' +
+          'Server events: `notification:new`, `me:changed`, `session:expired`, `session:ended` (app); ' +
+          '`admin:notification:new` (admin). Client: `chat:join { threadId }`, `sos:join { incidentId }` ' +
+          '(ack `{ ok }` or `{ ok: false, code: "NOT_FOUND" }`).',
       },
       servers: [
         { url: 'https://api.advsos360.com', description: 'Production server' },

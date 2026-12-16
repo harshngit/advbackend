@@ -1,5 +1,6 @@
 import { notifyVerificationSubmitted } from '../notifications/admin-notify.js';
 import { notify } from '../notifications/notify.js';
+import { publish } from '../../realtime/publish.js';
 
 /**
  * Verification / advocate-status notifications (spec-v1 §6.3, §6.4, §11) through notify():
@@ -24,6 +25,8 @@ export const verificationNotifier = {
     if (event === 'verification.submitted' && submissionId) {
       void notifyVerificationSubmitted(advocateId, submissionId);
     }
+    // Realtime: the app refetches GET /v1/me (advocate status changed).
+    publish(`user:${advocateId}`, 'me:changed', { fields: ['advocateStatus'] });
     void notify(event, {
       recipients: event === 'verification.submitted' ? [] : [advocateId],
       data: { advocateId, submissionId },

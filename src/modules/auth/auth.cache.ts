@@ -2,6 +2,7 @@ import { db } from '../../db/kysely.js';
 import { ACCESS_TOKEN_TTL_SEC } from '../../lib/jwt.js';
 import type { AdvStatus } from '../../lib/jwt.js';
 import { redis } from '../../lib/redis.js';
+import { endSessions } from '../../realtime/publish.js';
 import * as repo from './auth.repo.js';
 
 /**
@@ -46,6 +47,8 @@ export async function refreshAuthState(userId: string): Promise<void> {
 
 export async function markSessionsRevoked(sessionIds: string[]): Promise<void> {
   if (sessionIds.length === 0) return;
+  // Realtime: `session:ended` + disconnect for those devices (logout, revoke, suspend, delete).
+  endSessions(sessionIds);
   const pipeline = redis.pipeline();
   for (const id of sessionIds) pipeline.set(revokedKey(id), '1', 'EX', ACCESS_TOKEN_TTL_SEC + 60);
   await pipeline.exec();

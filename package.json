@@ -34,6 +34,7 @@
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^7.3.4",
+    "@socket.io/redis-adapter": "^8.3.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^4.22.3",
@@ -45,6 +46,7 @@
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
+    "socket.io": "^4.8.4",
     "swagger-ui-express": "^5.0.1",
     "zod": "^3.25.76"
   },
@@ -61,6 +63,7 @@
     "kysely-codegen": "^0.20.0",
     "pino-pretty": "^13.2.0",
     "prettier": "^3.10.2",
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.3.2",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",

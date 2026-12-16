@@ -15,7 +15,7 @@ import { apiRouter } from './routes.js';
 /** Any port on localhost / 127.0.0.1: allowed outside production so local frontends just work. */
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 
-function isAllowedOrigin(origin: string): boolean {
+export function isAllowedOrigin(origin: string): boolean {
   const normalised = origin.replace(/\/$/, '');
   if (env.CORS_ORIGINS.some((allowed) => allowed.replace(/\/$/, '') === normalised)) return true;
   return !isProduction && LOCAL_ORIGIN.test(normalised);

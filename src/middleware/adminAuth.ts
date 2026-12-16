@@ -72,46 +72,54 @@ const sessionEnded = () =>
  * account (active, token version) and the session (not revoked, not expired, not idle) on every
  * request, so disabling an admin or ending a session works at once. Sets `req.admin`.
  */
+/**
+ * Admin access token → admin context, with the same session checks as every admin route (active
+ * admin, session not revoked / expired / idle, token version). Used by the realtime gateway too.
+ */
+export async function resolveAdminToken(token: string): Promise<AdminContext> {
+  const claims = await verifyAdminAccessToken(token);
+  const row = await db
+    .selectFrom('admin_sessions as s')
+    .innerJoin('admin_users as a', 'a.id', 's.admin_id')
+    .select([
+      's.revoked_at',
+      's.expires_at',
+      's.last_seen_at',
+      'a.status',
+      'a.token_version',
+      'a.roles',
+    ])
+    .where('s.id', '=', claims.sid)
+    .where('s.admin_id', '=', claims.sub)
+    .executeTakeFirst();
+  const now = Date.now();
+  if (
+    !row ||
+    row.status !== 'active' ||
+    row.revoked_at !== null ||
+    new Date(row.expires_at).getTime() <= now ||
+    now - new Date(row.last_seen_at).getTime() > ADMIN_IDLE_TIMEOUT_MS ||
+    claims.tv < row.token_version
+  ) {
+    throw sessionEnded();
+  }
+  if (now - new Date(row.last_seen_at).getTime() > TOUCH_EVERY_MS) {
+    await db
+      .updateTable('admin_sessions')
+      .set({ last_seen_at: new Date(now) })
+      .where('id', '=', claims.sid)
+      .execute();
+  }
+  // Roles come from the database, so a role change applies at once.
+  return { adminId: claims.sub, roles: row.roles as AdminRole[], sessionId: claims.sid };
+}
+
 export function authenticateAdmin(): RequestHandler {
   return (req, _res, next) => {
     const run = async () => {
       const token = bearerToken(req);
       if (!token) throw AppError.unauthenticated();
-      const claims = await verifyAdminAccessToken(token);
-      const row = await db
-        .selectFrom('admin_sessions as s')
-        .innerJoin('admin_users as a', 'a.id', 's.admin_id')
-        .select([
-          's.revoked_at',
-          's.expires_at',
-          's.last_seen_at',
-          'a.status',
-          'a.token_version',
-          'a.roles',
-        ])
-        .where('s.id', '=', claims.sid)
-        .where('s.admin_id', '=', claims.sub)
-        .executeTakeFirst();
-      const now = Date.now();
-      if (
-        !row ||
-        row.status !== 'active' ||
-        row.revoked_at !== null ||
-        new Date(row.expires_at).getTime() <= now ||
-        now - new Date(row.last_seen_at).getTime() > ADMIN_IDLE_TIMEOUT_MS ||
-        claims.tv < row.token_version
-      ) {
-        throw sessionEnded();
-      }
-      if (now - new Date(row.last_seen_at).getTime() > TOUCH_EVERY_MS) {
-        await db
-          .updateTable('admin_sessions')
-          .set({ last_seen_at: new Date(now) })
-          .where('id', '=', claims.sid)
-          .execute();
-      }
-      // Roles come from the database, so a role change applies at once.
-      req.admin = { adminId: claims.sub, roles: row.roles as AdminRole[], sessionId: claims.sid };
+      req.admin = await resolveAdminToken(token);
     };
     run().then(() => next(), next);
   };

@@ -97,6 +97,12 @@ const schema = z
     SMS_PRIMARY_PROVIDER: optionalString,
     EMAIL_PROVIDER: optionalString,
 
+    // Realtime gateway (Socket.IO at /v1/realtime on the same port). false = not attached.
+    REALTIME_ENABLED: z
+      .enum(['true', 'false', '1', '0'])
+      .default('true')
+      .transform((v) => v === 'true' || v === '1'),
+
     // Background jobs (src/jobs/runner.ts): reminders, push retries, purges. `report` = destructive
     // jobs only record what they WOULD delete; `delete` (or `apply`) deletes. Anything else is
     // `report`. Switch to `delete` before launch (account deletion must really happen).

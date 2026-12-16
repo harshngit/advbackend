@@ -3,6 +3,7 @@ import { env } from '../../config/env.js';
 import { db } from '../../db/kysely.js';
 import { providerHealth } from '../../lib/providers/index.js';
 import { redis } from '../../lib/redis.js';
+import { realtimeServer } from '../../realtime/publish.js';
 import { storageHealth, type StorageHealth } from '../../lib/storage.js';
 import { withTimeout } from '../../lib/timeout.js';
 
@@ -27,6 +28,8 @@ export interface HealthReport {
   checks: { database: DependencyCheck; redis: DependencyCheck; storage: StorageCheck };
   /** Notification providers in use. `log` is a warning only (never degrades /health). */
   notifications: ReturnType<typeof providerHealth>;
+  /** Socket.IO gateway: attached or not, and sockets on this process. */
+  realtime: { enabled: boolean; connections: number };
 }
 
 async function check(name: string, probe: () => Promise<unknown>): Promise<DependencyCheck> {
@@ -57,5 +60,9 @@ export async function getHealth(): Promise<HealthReport> {
     timestamp: new Date().toISOString(),
     checks: { database, redis: redisCheck, storage },
     notifications: providerHealth(),
+    realtime: {
+      enabled: realtimeServer() !== null,
+      connections: realtimeServer()?.engine.clientsCount ?? 0,
+    },
   };
 }
