@@ -3,8 +3,8 @@ import type { Executor } from '../auth/auth.repo.js';
 import type { NotificationEvent } from '../notifications/notify.catalog.js';
 
 /**
- * The one reminders store for every module (plans/00-architecture.md §3.1). Rows are only stored
- * until Module 9 adds the runner that sends them. Always call these inside the transaction of the
+ * The one reminders store for every module (plans/00-architecture.md §3.1). The runner
+ * (src/jobs/reminders.job.ts) sends due rows through notify(). Always call these inside the transaction of the
  * change that owns the reminders (hearing, diary event, limitation calc, …).
  */
 export const REMINDER_SOURCES = [
@@ -99,7 +99,7 @@ export async function cancelReminders(
     .execute();
 }
 
-/** Pending reminders of a source, earliest first (tests, Module 9, API extras). */
+/** Pending reminders of a source, earliest first (tests, API extras). */
 export async function listPending(trx: Executor, sourceType: ReminderSource, sourceId: string) {
   return trx
     .selectFrom('reminders')

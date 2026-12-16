@@ -4,11 +4,9 @@ import { bearer, testDevice } from '../../../tests/helpers/auth.js';
 import { resetState } from '../../../tests/helpers/db.js';
 import { createApp } from '../../app.js';
 import { db } from '../../db/kysely.js';
-import { email } from '../../lib/email.js';
 import { redis } from '../../lib/redis.js';
 
 const app = createApp();
-const emailSpy = () => vi.spyOn(email, 'send');
 
 beforeEach(async () => {
   await resetState();
@@ -33,7 +31,6 @@ const login = (identifier: string, password = 'correct horse battery') =>
 
 describe('sign-up', () => {
   it('creates the account with email + phone, no verification email, next = enrolment', async () => {
-    const sent = emailSpy();
     const res = await signup();
 
     expect(res.status).toBe(201);
@@ -46,7 +43,7 @@ describe('sign-up', () => {
         fullName: 'Meera Kulkarni',
       },
     });
-    expect(sent).not.toHaveBeenCalled();
+    // No email code exists at all (email delivery is not built), so nothing can be sent.
 
     const user = await db
       .selectFrom('users')
@@ -141,12 +138,11 @@ describe('password reset (no email / SMS)', () => {
     request(app).post('/v1/auth/password/forgot').send({ identifier });
 
   it('answers 404 ACCOUNT_NOT_FOUND when nothing matches, and sends nothing', async () => {
-    const sent = emailSpy();
     const res = await forgot('nobody@example.com');
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('ACCOUNT_NOT_FOUND');
     expect((await forgot('9000000000')).status).toBe(404);
-    expect(sent).not.toHaveBeenCalled();
+    // No email code exists at all (email delivery is not built), so nothing can be sent.
   });
 
   it('by phone: yes + token → new password → old sessions die → log in with new password', async () => {

@@ -28,8 +28,8 @@ afterAll(async () => {
   if (workDir) await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 });
 
-describe('production start without storage settings', () => {
-  it('starts, /health 200 with storage not_configured', async () => {
+describe('production start without storage or notification settings', () => {
+  it('starts, /health 200 with storage not_configured and push on log', async () => {
     workDir = await mkdtemp(join(tmpdir(), 'advo-prod-start-'));
     const keyPath = join(workDir, 'jwt.pem');
     const { privateKey } = generateKeyPairSync('ed25519');
@@ -39,7 +39,12 @@ describe('production start without storage settings', () => {
 
     const env: NodeJS.ProcessEnv = { ...process.env };
     for (const key of Object.keys(env)) {
-      if (/^(LOCAL_STORAGE_|FILE_|API_BASE_URL|VITEST|TEST_)/.test(key)) delete env[key];
+      if (
+        /^(LOCAL_STORAGE_|FILE_|API_BASE_URL|VITEST|TEST_|FCM_|PUSH_|SMS_|EMAIL_|MSG91_|POSTMARK_)/.test(
+          key,
+        )
+      )
+        delete env[key];
     }
     Object.assign(env, {
       NODE_ENV: 'production',
@@ -51,14 +56,12 @@ describe('production start without storage settings', () => {
       DATA_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString('base64'),
       HMAC_KEY: 'prod-start-test-hmac-key-0000000000000000',
       PASSWORD_BREACH_CHECK: 'hibp',
-      SMS_PRIMARY_PROVIDER: 'msg91',
-      MSG91_AUTH_KEY: 'x',
-      MSG91_SENDER_ID: 'x',
-      MSG91_TEMPLATE_OTP: 'x',
+      // Module 9: no push / SMS / email keys at all, plus removed or unknown provider values:
+      // the server must still start (log providers + warnings).
       EMAIL_PROVIDER: 'postmark',
-      POSTMARK_SERVER_TOKEN: 'x',
-      FCM_PROJECT_ID: 'x',
-      FCM_SERVICE_ACCOUNT_PATH: dummyFile,
+      SMS_PRIMARY_PROVIDER: 'msg91',
+      PUSH_PROVIDER: 'fcm',
+      JOBS_ENABLED: 'false',
       GOOGLE_MAPS_API_KEY: 'x',
       APPLE_IAP_ISSUER_ID: 'x',
       APPLE_IAP_KEY_ID: 'x',
@@ -95,9 +98,16 @@ describe('production start without storage settings', () => {
     }
     expect(child.exitCode, output).toBeNull();
     expect(res?.status, output).toBe(200);
-    const body = (await res!.json()) as { status: string; checks: { storage: unknown } };
+    const body = (await res!.json()) as {
+      status: string;
+      checks: { storage: unknown };
+      notifications: { push: { provider: string } };
+    };
     expect(body.status).toBe('ok');
     expect(body.checks.storage).toEqual({ status: 'not_configured' });
+    expect(body.notifications.push.provider).toBe('log');
     expect(output).toContain('file storage is not configured');
+    expect(output).toContain('EMAIL_PROVIDER=postmark is ignored');
+    expect(output).toContain('PUSH_PROVIDER=fcm but FCM_PROJECT_ID');
   }, 40_000);
 });

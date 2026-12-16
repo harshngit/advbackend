@@ -204,7 +204,8 @@ export async function createCaseForAdvocate(
 ): Promise<CaseItem> {
   const caseId = await db.transaction().execute((trx) => createCase(trx, caller, input));
   if (input.inviteClient) {
-    notify('case.client_invited', { caseId, advocateId: caller.userId });
+    // SMS to the client's phone: no SMS provider yet, so this is logged only (no recipients).
+    void notify('case.client_invited', { data: { caseId, advocateId: caller.userId } });
   }
   return loadCaseItem(db, caller.userId, caseId);
 }
@@ -345,7 +346,7 @@ export async function updateCase(
     }
     if (invited) await auditInvite(trx, caller, caseId);
   });
-  if (invited) notify('case.client_invited', { caseId, advocateId: caller.userId });
+  if (invited) void notify('case.client_invited', { data: { caseId, advocateId: caller.userId } });
   return loadCaseItem(db, caller.userId, caseId);
 }
 

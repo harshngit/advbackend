@@ -9,6 +9,8 @@ import { idempotency } from '../../middleware/idempotency.js';
 import { validate } from '../../middleware/validate.js';
 import * as ac from '../admin-auth/admin-auth.controller.js';
 import * as as from '../admin-auth/admin-auth.schemas.js';
+import * as nc from '../notifications/notifications.admin.js';
+import * as ns from '../notifications/notifications.schemas.js';
 import * as c from './admin.controller.js';
 import * as s from './admin.schemas.js';
 
@@ -184,6 +186,31 @@ adminRouter.get(
   asyncHandler(c.auditLogs),
 );
 adminRouter.get('/admins', ...superOnly, asyncHandler(ac.listAdmins));
+
+// Admin's own notifications (any admin role; own rows only)
+adminRouter.get(
+  '/notifications',
+  ...anyAdmin,
+  validate({ query: ns.listQuery }),
+  asyncHandler(nc.listAdminNotifications),
+);
+adminRouter.get('/notifications/unread-count', ...anyAdmin, asyncHandler(nc.adminUnreadCount));
+adminRouter.post(
+  '/notifications/read',
+  ...anyAdmin,
+  validate({ body: ns.readBody }),
+  asyncHandler(nc.markAdminRead),
+);
+
+// Background jobs + test push (Module 9, super)
+adminRouter.get('/jobs', ...superOnly, asyncHandler(nc.listJobs));
+adminRouter.post(
+  '/notifications/test',
+  ...superOnly,
+  validate({ body: nc.testPushBody }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(nc.testPush),
+);
 adminRouter.post(
   '/admins',
   ...superOnly,

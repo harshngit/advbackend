@@ -21,6 +21,8 @@ import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
 import * as limitationSchemas from '../modules/limitation/limitation.schemas.js';
 import * as meSchemas from '../modules/me/me.schemas.js';
+import * as notifAdmin from '../modules/notifications/notifications.admin.js';
+import * as notifSchemas from '../modules/notifications/notifications.schemas.js';
 
 extendZodWithOpenApi(z);
 
@@ -144,6 +146,14 @@ const HealthBody = z.object({
       description:
         'database, redis, storage. storage.status: up | low (uploads refused) | down | not_configured; ' +
         'only down makes /health 503.',
+    }),
+  notifications: z
+    .object({
+      push: z.object({ provider: z.enum(['log', 'fcm']), warning: z.string().optional() }),
+    })
+    .openapi({
+      description:
+        'Push provider in use. `log` (no Firebase keys) = pushes are recorded, not sent: a warning only, never 503.',
     }),
 });
 
@@ -2095,8 +2105,8 @@ registry.registerPath({
     'kind: appointment | reminder (hearings are added with POST /v1/cases/{id}/hearings). ' +
     'startsAt: ISO 8601 with Z or an offset, stored as UTC. durationMin (appointments only, ' +
     '1–1440). caseId: one of your cases (else 404). remindBeforeMin: up to 3 distinct minutes ' +
-    'before startsAt (0–10080); default reminder [0], appointment [60]. Reminders are stored and ' +
-    'will be sent once push notifications ship. Accepts Idempotency-Key.' +
+    'before startsAt (0–10080); default reminder [0], appointment [60]. Each reminder is sent as a ' +
+    'push + in-app notification (GET /v1/notifications). Accepts Idempotency-Key.' +
     diaryNote,
   security: secured,
   request: {
@@ -2581,6 +2591,207 @@ registry.registerPath({
   security: adminSecured,
   request: { params: limitationSchemas.ruleParams },
   responses: { 200: json(AdminLimitationRule, 'Approved'), ...adminErrors(400, 404) },
+});
+
+// ---------------------------------------------------------------------------
+// Module 9: Notifications (/v1/notifications) — push only for now
+// ---------------------------------------------------------------------------
+const NOTIFICATIONS = ['Notifications'];
+const NotificationItem = registry.register('NotificationItem', notifSchemas.notificationItem);
+const NotificationPrefs = registry.register('NotificationPrefs', notifSchemas.prefsResponse);
+const notifNote =
+  ' Any signed-in app user (client or advocate); only your own notifications. Rows are written by ' +
+  'the server (reminders, verification, account changes). The push token is sent with PUT ' +
+  '/v1/me/devices/{deviceId} { pushToken }. Push text is generic unless showDetailsOnLockScreen is ' +
+  'on (then the case title is added); push data = { notificationId, type, deepLink, …ids }.';
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/notifications',
+  tags: NOTIFICATIONS,
+  summary: 'My notifications (newest first)',
+  description:
+    'Cursor list { items, nextCursor }. unread=true → only unread. Each item: type, title, body ' +
+    '(may name the case; never note text), data (ids for the screen to open), deepLink ' +
+    '(advo360://…), readAt.' +
+    notifNote,
+  security: secured,
+  request: { query: notifSchemas.listQuery },
+  responses: {
+    200: json(
+      z.object({ items: z.array(NotificationItem), nextCursor: z.string().nullable() }),
+      'Page',
+    ),
+    ...errors(400, 401, 403),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/notifications/unread-count',
+  tags: NOTIFICATIONS,
+  summary: 'Unread count (badge)',
+  description: 'Same number as GET /v1/me counts.notifications.' + notifNote,
+  security: secured,
+  responses: {
+    200: json(notifSchemas.unreadCountResponse, 'Count'),
+    ...errors(401, 403),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/notifications/read',
+  tags: NOTIFICATIONS,
+  summary: 'Mark notifications read',
+  description:
+    '{ ids: [...] } (1–100) or { all: true }, exactly one. Ids that are not yours or already read ' +
+    'are ignored (no error, never revealed). Returns how many changed. Safe to repeat.' +
+    notifNote,
+  security: secured,
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({
+            ids: z.array(z.string().uuid()).optional(),
+            all: z.literal(true).optional(),
+          }),
+          example: { all: true },
+        },
+      },
+    },
+  },
+  responses: { 200: json(notifSchemas.readResponse, 'Updated'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/notifications/prefs',
+  tags: NOTIFICATIONS,
+  summary: 'My notification settings',
+  description:
+    'showDetailsOnLockScreen (default false) + one row per push type your role can get. ' +
+    'editable: false = cannot be turned off (SOS, account and verification messages). ' +
+    'SMS and email are not built yet, so only push is listed.' +
+    notifNote,
+  security: secured,
+  responses: { 200: json(NotificationPrefs, 'Settings'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/notifications/prefs',
+  tags: NOTIFICATIONS,
+  summary: 'Change notification settings',
+  description:
+    'Send showDetailsOnLockScreen and/or items [{ type, push }] (only the types you change). ' +
+    'Unknown type, a type your role does not get, or a type that cannot be turned off → 400 at ' +
+    'items.<i>.type. Turning push off keeps the in-app notification. Returns the full settings.' +
+    notifNote,
+  security: secured,
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: notifSchemas.prefsBody,
+          example: {
+            showDetailsOnLockScreen: true,
+            items: [{ type: 'diary.reminder', push: false }],
+          },
+        },
+      },
+    },
+  },
+  responses: { 200: json(NotificationPrefs, 'Settings'), ...errors(400, 401, 403) },
+});
+const AdminNotificationItem = registry.register(
+  'AdminNotificationItem',
+  notifAdmin.adminNotificationItem,
+);
+const adminNotifNote =
+  ' Admin console list (admins have no app / push). Any admin role; you only ever see your own. ' +
+  'Now: verification.submitted (verifier + super, when an advocate submits) and ' +
+  'verification.overdue (same roles, once per submission waiting > 24 h). data = ids for links ' +
+  '(e.g. submissionId → GET /v1/admin/verifications/{id}). Disabled admins get nothing new; a new ' +
+  'admin sees only notifications created after their account.';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/notifications',
+  tags: ADMIN,
+  summary: 'My admin notifications (newest first)',
+  description:
+    'Cursor list { items, nextCursor }. unread=true → only unread.' + adminNotifNote + adminNote,
+  security: adminSecured,
+  request: { query: notifSchemas.listQuery },
+  responses: {
+    200: json(
+      z.object({ items: z.array(AdminNotificationItem), nextCursor: z.string().nullable() }),
+      'Page',
+    ),
+    ...adminErrors(400),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/notifications/unread-count',
+  tags: ADMIN,
+  summary: 'My unread admin notifications (badge)',
+  description: adminNotifNote.trim() + adminNote,
+  security: adminSecured,
+  responses: { 200: json(notifSchemas.unreadCountResponse, 'Count'), ...adminErrors() },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/notifications/read',
+  tags: ADMIN,
+  summary: 'Mark my admin notifications read',
+  description:
+    '{ ids: [...] } (1–100) or { all: true }. Ids that are not yours are ignored.' +
+    adminNotifNote +
+    adminNote,
+  security: adminSecured,
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: z.object({
+            ids: z.array(z.string().uuid()).optional(),
+            all: z.literal(true).optional(),
+          }),
+          example: { all: true },
+        },
+      },
+    },
+  },
+  responses: { 200: json(notifSchemas.readResponse, 'Updated'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/jobs',
+  tags: ADMIN,
+  summary: 'Background jobs: last run + report (super only)',
+  description:
+    'Reminders runner and periodic jobs (account purge, case purge, verification retention, ' +
+    'notification retention, file cleanup, courts sync (disabled)). purgeMode report = purge ' +
+    'jobs only record what they WOULD delete (lastReport.wouldDelete…).' +
+    adminNote,
+  security: adminSecured,
+  responses: { 200: json(notifAdmin.jobsResponse, 'Jobs'), ...adminErrors() },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/notifications/test',
+  tags: ADMIN,
+  summary: 'Send a test push to one app user (super only)',
+  description:
+    'Writes a "Test notification" in-app row and one push per signed-in device of that user. ' +
+    'provider log = recorded, not sent (no Firebase keys); fcm = really sent. Each delivery shows ' +
+    'its status (sent | failed | skipped) and the last 6 characters of the token. Unknown or ' +
+    'deleted user → 404. Audited (notification.test). Accepts Idempotency-Key.' +
+    adminNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(notifAdmin.testPushBody) },
+  responses: {
+    201: json(notifAdmin.testPushResponse, 'Sent'),
+    ...adminErrors(400, 404),
+  },
 });
 
 export function buildOpenApiDocument() {

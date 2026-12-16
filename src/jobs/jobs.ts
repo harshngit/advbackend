@@ -1,0 +1,206 @@
+import { sql } from 'kysely';
+import { env } from '../config/env.js';
+import { RETENTION } from '../config/retention.js';
+import { db } from '../db/kysely.js';
+import { istDateOf, istDateTimeToUtc, addCalendarDays } from '../lib/istDate.js';
+import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
+import {
+  runVerificationRetention,
+  VERIFICATION_RETENTION_DAYS,
+} from '../modules/enrolment/enrolment.retention.js';
+import { PENDING_MAX_AGE_HOURS, runFileCleanup } from '../modules/files/files.cleanup.js';
+import { runVerificationOverdue } from '../modules/notifications/admin-notify.js';
+import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
+
+/**
+ * Periodic jobs (plans/09-notifications.md §2.1). Times are India time. Destructive jobs obey
+ * PURGE_MODE: `report` (default) only counts what they WOULD delete; `delete` deletes.
+ * Each run is recorded in `job_runs` (GET /v1/admin/jobs).
+ */
+export type Schedule = { kind: 'daily'; at: string } | { kind: 'hourly'; minute: number };
+export type PurgeMode = 'report' | 'delete';
+
+export interface PeriodicJob {
+  name: string;
+  description: string;
+  schedule: Schedule;
+  enabled: boolean;
+  destructive: boolean;
+  run: (mode: PurgeMode) => Promise<Record<string, unknown>>;
+}
+
+const daysAgo = (days: number) => sql<Date>`now() - make_interval(days => ${days})`;
+const count = async (q: Promise<{ n: string | number | bigint } | undefined>) =>
+  Number((await q)?.n ?? 0);
+
+export const PERIODIC_JOBS: PeriodicJob[] = [
+  {
+    name: 'purge.accounts',
+    description: `Erase accounts whose deletion is older than ${RETENTION.deletedAccountsDays} days`,
+    schedule: { kind: 'daily', at: '03:00' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      const due = await countAccountsToPurge();
+      if (mode === 'report') return { wouldDelete: due.count, sampleIds: due.sampleIds };
+      return { ...(await purgeAccounts()), due: due.count };
+    },
+  },
+  {
+    name: 'purge.cases',
+    description: `Erase cases deleted more than ${RETENTION.deletedCasesDays} days ago`,
+    schedule: { kind: 'daily', at: '03:15' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') {
+        const n = await count(
+          db
+            .selectFrom('cases')
+            .select(sql<string>`count(*)`.as('n'))
+            .where('deleted_at', 'is not', null)
+            .where('deleted_at', '<=', daysAgo(RETENTION.deletedCasesDays))
+            .executeTakeFirst(),
+        );
+        return { wouldDelete: n };
+      }
+      return { deleted: await purgeDeletedCases(db) };
+    },
+  },
+  {
+    name: 'retention.verification',
+    description: `Delete verification documents ${VERIFICATION_RETENTION_DAYS} days after the decision`,
+    schedule: { kind: 'daily', at: '03:30' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') {
+        const n = await count(
+          db
+            .selectFrom('verification_submissions')
+            .select(sql<string>`count(*)`.as('n'))
+            .where('status', 'in', ['approved', 'rejected'])
+            .where('documents_purged_at', 'is', null)
+            .where('reviewed_at', '<', daysAgo(VERIFICATION_RETENTION_DAYS))
+            .executeTakeFirst(),
+        );
+        return { wouldPurgeSubmissions: n };
+      }
+      return { ...(await runVerificationRetention()) };
+    },
+  },
+  {
+    name: 'retention.notifications',
+    description: `Delete push delivery records after ${RETENTION.notificationDeliveriesDays} days and read notifications after ${RETENTION.readNotificationsDays} days`,
+    schedule: { kind: 'daily', at: '03:45' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      const deliveries = db
+        .selectFrom('notification_deliveries')
+        .where('created_at', '<', daysAgo(RETENTION.notificationDeliveriesDays));
+      const read = db
+        .selectFrom('notifications')
+        .where('read_at', 'is not', null)
+        .where('read_at', '<', daysAgo(RETENTION.readNotificationsDays));
+      if (mode === 'report') {
+        return {
+          wouldDeleteDeliveries: await count(
+            deliveries.select(sql<string>`count(*)`.as('n')).executeTakeFirst(),
+          ),
+          wouldDeleteReadNotifications: await count(
+            read.select(sql<string>`count(*)`.as('n')).executeTakeFirst(),
+          ),
+        };
+      }
+      const d = await db
+        .deleteFrom('notification_deliveries')
+        .where('created_at', '<', daysAgo(RETENTION.notificationDeliveriesDays))
+        .executeTakeFirst();
+      const n = await db
+        .deleteFrom('notifications')
+        .where('read_at', 'is not', null)
+        .where('read_at', '<', daysAgo(RETENTION.readNotificationsDays))
+        .executeTakeFirst();
+      return {
+        deletedDeliveries: Number(d.numDeletedRows),
+        deletedReadNotifications: Number(n.numDeletedRows),
+      };
+    },
+  },
+  {
+    name: 'files.cleanup',
+    description:
+      'Remove soft-deleted files and uploads never confirmed (the server cron also runs this today)',
+    schedule: { kind: 'hourly', minute: 15 },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') {
+        const [pending, softDeleted] = await Promise.all([
+          count(
+            db
+              .selectFrom('files')
+              .select(sql<string>`count(*)`.as('n'))
+              .where('upload_status', '=', 'pending')
+              .where('deleted_at', 'is', null)
+              .where(
+                'created_at',
+                '<',
+                sql<Date>`now() - make_interval(hours => ${PENDING_MAX_AGE_HOURS})`,
+              )
+              .executeTakeFirst(),
+          ),
+          count(
+            db
+              .selectFrom('files')
+              .select(sql<string>`count(*)`.as('n'))
+              .where('deleted_at', 'is not', null)
+              .executeTakeFirst(),
+          ),
+        ]);
+        return { wouldRemoveStalePending: pending, wouldRemoveSoftDeleted: softDeleted };
+      }
+      return { ...(await runFileCleanup()) };
+    },
+  },
+  {
+    name: 'verification.overdue',
+    description: 'Tell verifiers + supers about submissions waiting more than 24 h (once each)',
+    schedule: { kind: 'hourly', minute: 5 },
+    enabled: true,
+    destructive: false,
+    run: async () => ({ ...(await runVerificationOverdue()) }),
+  },
+  {
+    name: 'courts.sync',
+    description: 'Court data sync from an outside provider (DISABLED: no approved provider)',
+    schedule: { kind: 'daily', at: '04:00' },
+    enabled: false,
+    destructive: false,
+    run: async () => ({ skipped: 'disabled' }),
+  },
+];
+
+export function purgeMode(): PurgeMode {
+  return env.PURGE_MODE;
+}
+
+/** The latest scheduled time at or before `now`. */
+export function latestSlot(schedule: Schedule, now: Date): Date {
+  if (schedule.kind === 'hourly') {
+    const slot = new Date(now);
+    slot.setUTCMinutes(schedule.minute, 0, 0);
+    if (slot > now) slot.setUTCHours(slot.getUTCHours() - 1);
+    return slot;
+  }
+  const today = istDateOf(now);
+  const slot = istDateTimeToUtc(today, schedule.at);
+  return slot <= now ? slot : istDateTimeToUtc(addCalendarDays(today, -1), schedule.at);
+}
+
+/** Due when it has never run, or last started before the latest slot. */
+export function isDue(job: PeriodicJob, now: Date, lastStartedAt: Date | null): boolean {
+  if (!job.enabled) return false;
+  return lastStartedAt === null || lastStartedAt < latestSlot(job.schedule, now);
+}

@@ -85,21 +85,31 @@ const schema = z
     // Breached-password check: `hibp` queries the Have I Been Pwned range API (k-anonymity).
     PASSWORD_BREACH_CHECK: z.enum(['hibp', 'off']).default('hibp'),
 
-    // SMS (DLT-registered). `log` prints messages instead of sending (development only).
-    // A second provider (Gupshup) is added with the notifications module.
-    SMS_PRIMARY_PROVIDER: z.enum(['msg91', 'log']).default('log'),
-    MSG91_AUTH_KEY: optionalString,
-    MSG91_SENDER_ID: optionalString,
-    MSG91_TEMPLATE_OTP: optionalString, // Flow template id; template variable `otp`
-
-    // Email (transactional). `log` prints instead of sending (development only).
-    EMAIL_PROVIDER: z.enum(['postmark', 'log']).default('log'),
-    EMAIL_FROM: z.string().default('Advo360 <no-reply@advo360.in>'),
-    POSTMARK_SERVER_TOKEN: optionalString,
-
-    // Push: FCM HTTP v1 for Android and iOS (APNs settings passed through by FCM).
+    // Notifications (Module 9): PUSH ONLY for now. Every provider value is read leniently: an
+    // unknown or removed value (e.g. EMAIL_PROVIDER=postmark) never stops the server; it is logged
+    // as a warning and the `log` provider is used (src/lib/providers/index.ts).
+    // Push: `fcm` (Firebase Cloud Messaging, HTTP v1) or `log` (default: recorded, not sent).
+    PUSH_PROVIDER: optionalString,
     FCM_PROJECT_ID: optionalString,
-    FCM_SERVICE_ACCOUNT_PATH: optionalString,
+    FCM_SERVICE_ACCOUNT_PATH: optionalString, // service-account JSON on the server (chmod 600)
+    // SMS and email are not built yet. Any value set here is ignored with a startup warning.
+    SMS_PROVIDER: optionalString,
+    SMS_PRIMARY_PROVIDER: optionalString,
+    EMAIL_PROVIDER: optionalString,
+
+    // Background jobs (src/jobs/runner.ts): reminders, push retries, purges. `report` = destructive
+    // jobs only record what they WOULD delete; `delete` (or `apply`) deletes. Anything else is
+    // `report`. Switch to `delete` before launch (account deletion must really happen).
+    JOBS_ENABLED: z
+      .enum(['true', 'false', '1', '0'])
+      .default('true')
+      .transform((v) => v === 'true' || v === '1'),
+    PURGE_MODE: z
+      .string()
+      .optional()
+      .transform((v): 'delete' | 'report' =>
+        ['delete', 'apply'].includes(v?.trim().toLowerCase() ?? '') ? 'delete' : 'report',
+      ),
 
     // File storage on the server's disk. Missing settings never stop the app: file routes answer
     // 503 STORAGE_UNAVAILABLE, avatarUrl is null and /health shows storage "not_configured".
@@ -143,11 +153,10 @@ const schema = z
     const issue = (path: string, message: string) =>
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: [path], message });
 
-    // Integrations are optional in development/test (stubbed or logged) but mandatory in production.
+    // Integrations are optional in development/test (stubbed or logged) but mandatory in production
+    // (except notification providers, see below).
     const requiredInProduction = [
       'JWT_PRIVATE_KEY_PATH',
-      'FCM_PROJECT_ID',
-      'FCM_SERVICE_ACCOUNT_PATH',
       'GOOGLE_MAPS_API_KEY',
       'APPLE_IAP_ISSUER_ID',
       'APPLE_IAP_KEY_ID',
@@ -167,18 +176,8 @@ const schema = z
     // if (cfg.APPLE_SIGNIN_CLIENT_IDS.length === 0)
     //   issue('APPLE_SIGNIN_CLIENT_IDS', 'required in production');
 
-    if (cfg.SMS_PRIMARY_PROVIDER === 'log')
-      issue('SMS_PRIMARY_PROVIDER', 'log is not allowed in production');
-    if (cfg.EMAIL_PROVIDER === 'log') issue('EMAIL_PROVIDER', 'log is not allowed in production');
-
-    if (cfg.SMS_PRIMARY_PROVIDER === 'msg91') {
-      for (const key of ['MSG91_AUTH_KEY', 'MSG91_SENDER_ID', 'MSG91_TEMPLATE_OTP'] as const) {
-        if (!cfg[key]) issue(key, 'required when SMS_PRIMARY_PROVIDER=msg91');
-      }
-    }
-    if (cfg.EMAIL_PROVIDER === 'postmark' && !cfg.POSTMARK_SERVER_TOKEN) {
-      issue('POSTMARK_SERVER_TOKEN', 'required when EMAIL_PROVIDER=postmark');
-    }
+    // Push / SMS / email keys are never required: missing ones mean the `log` provider plus a
+    // startup warning (plans/09-notifications.md principle: the app works with no keys set).
 
     if (cfg.HMAC_KEY.includes('change-me')) {
       issue('HMAC_KEY', 'placeholder secret is not allowed in production');

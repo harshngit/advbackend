@@ -18,6 +18,8 @@ describe('GET /health', () => {
     expect(res.body).toMatchObject({
       status: 'ok',
       checks: { database: { status: 'up' }, redis: { status: 'up' } },
+      // No Firebase keys in tests: log provider, a warning only (still 200).
+      notifications: { push: { provider: 'log' } },
     });
     expect(typeof res.body.uptimeSec).toBe('number');
   });

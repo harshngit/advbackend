@@ -1,70 +1,558 @@
 /**
- * Notification events catalog (plans/00-architecture.md §3.2; spec-v1 §11, spec-v2 §5.5 / §6.2).
- * Modules emit these through `notify()`. Delivery (in-app row, push, SMS, email) arrives with
- * Module 9; until then `notify()` only logs. Add an event here before emitting it.
+ * Notification events catalog (plans/09-notifications.md §7; spec-v1 §11, spec-v2 §5.5 / §6.2).
+ * Modules emit these through `notify()`. Add an event here before emitting it.
+ *
+ * PUSH ONLY for now: `sms` and `email` are listed where the event will use them, but they are in
+ * DISABLED_CHANNELS: no delivery attempt and no delivery row until a provider is built.
+ *
+ * Text rules (decided 16 Dec):
+ *  - push title/body are GENERIC by default ("You have a hearing tomorrow"); the case title is added
+ *    only when the user turns on `showDetailsOnLockScreen`;
+ *  - the in-app list (inside the signed-in app) shows the case title;
+ *  - never case note text, SOS location/details, rejection reasons, fees or document names;
+ *  - push `data` = ids + deep link only.
  */
 export type Channel = 'push' | 'sms' | 'email';
 export type Priority = 'critical' | 'high' | 'normal' | 'low';
+export type PrefGroup = 'reminders' | 'account' | 'sos' | 'work' | 'social' | 'billing';
+type Role = 'client' | 'advocate';
 
-export interface EventSpec {
-  /** Who receives it, in words (for readers; the payload names the ids). */
-  recipients: string;
-  channels: Channel[];
-  priority: Priority;
+/** Channels with no provider yet: skipped entirely (no delivery rows). */
+export const DISABLED_CHANNELS: readonly Channel[] = ['sms', 'email'];
+
+/** Ids for the deep link and push data. */
+export type NotifyData = Record<string, string | number | boolean | null | undefined>;
+/** Display text used to build titles; never stored in `data` or sent as push data. */
+export type NotifyContext = Record<string, string | number | null | undefined>;
+
+export interface Rendered {
+  title: string;
+  body: string | null;
 }
 
-export const NOTIFICATION_EVENTS = {
-  // Module 6 (cases). Proposed name (spec-v1 §8.1 "Invite client to Advo360" SMS). No SMS is sent
-  // until client linking is decided (plans/06-cases.md Q1) and a DLT template exists.
-  'case.client_invited': {
-    recipients: "the case's client phone",
-    channels: ['sms'],
-    priority: 'normal',
-  },
+export interface EventSpec {
+  /** Who receives it, in words (the payload names the ids). */
+  recipients: string;
+  channels: readonly Channel[];
+  priority: Priority;
+  /** Write an in-app row (false for events whose receiver has no account / can't sign in). */
+  inApp: boolean;
+  /** Shown on the prefs screen. */
+  label: string;
+  group: PrefGroup;
+  /** Roles that can receive it (prefs list). Empty = nobody in the app (ops / phone-only). */
+  roles: readonly Role[];
+  /** false = the user can't turn it off (SOS, account and verification messages). */
+  prefsEditable: boolean;
+  /** Emitted today (the rest are defined for later modules). */
+  live: boolean;
+  deepLink: (data: NotifyData) => string | null;
+  /** In-app row text (may name the case). */
+  inAppText: (data: NotifyData, ctx: NotifyContext) => Rendered;
+  /** Push text: generic unless `details` (user opted in to details on the lock screen). */
+  pushText: (data: NotifyData, ctx: NotifyContext, details: boolean) => Rendered;
+}
 
-  // Module 7 (diary) / 8 (limitation), fired by the reminder runner (Module 9).
-  'hearing.reminder': { recipients: 'advocate', channels: ['push'], priority: 'normal' },
-  'diary.reminder': { recipients: 'advocate', channels: ['push'], priority: 'normal' },
+const link = (path: string) => `advo360://${path}`;
+const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+const join = (...parts: unknown[]) => parts.map(str).filter(Boolean).join(' · ') || null;
+const same = (r: Rendered) => () => r;
+
+function plural(n: unknown, word: string) {
+  return Number(n) === 1 ? `1 ${word}` : `${str(n)} ${word}s`;
+}
+
+const hearingTitle = (data: NotifyData) =>
+  data.slot === 'morning_of' ? 'Hearing today' : 'Hearing tomorrow';
+
+export const NOTIFICATION_EVENTS = {
+  // --- Reminders (Module 7 / 8), sent by the reminder runner ----------------------------------
+  'hearing.reminder': {
+    recipients: 'advocate',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Hearing reminders',
+    group: 'reminders',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: true,
+    deepLink: (d) => (d.caseId ? link(`cases/${str(d.caseId)}`) : null),
+    inAppText: (d, c) => ({ title: hearingTitle(d), body: join(c.caseTitle, c.courtName) }),
+    pushText: (d, c, details) => ({
+      title: hearingTitle(d),
+      body: details
+        ? join(c.caseTitle, c.courtName)
+        : d.slot === 'morning_of'
+          ? 'You have a hearing today.'
+          : 'You have a hearing tomorrow.',
+    }),
+  },
+  'diary.reminder': {
+    recipients: 'advocate',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Diary reminders',
+    group: 'reminders',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: true,
+    deepLink: (d) =>
+      d.eventId ? link(`diary/${str(d.date)}?event=${str(d.eventId)}`) : link('diary'),
+    inAppText: (d, c) => ({
+      title: d.kind === 'appointment' ? `Appointment at ${str(c.time)}` : 'Reminder',
+      body: join(c.eventTitle, c.caseTitle),
+    }),
+    pushText: (d, c, details) => ({
+      title: d.kind === 'appointment' ? `Appointment at ${str(c.time)}` : 'Diary reminder',
+      body: details
+        ? join(c.caseTitle ?? c.eventTitle)
+        : d.kind === 'appointment'
+          ? 'You have an appointment coming up.'
+          : 'You have a reminder in your diary.',
+    }),
+  },
   'limitation.reminder': {
     recipients: 'advocate',
     channels: ['push', 'email'],
     priority: 'normal',
+    inApp: true,
+    label: 'Limitation deadlines',
+    group: 'reminders',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: true,
+    deepLink: (d) => (d.calcId ? link(`limitation/${str(d.calcId)}`) : null),
+    inAppText: (d, c) => ({
+      title: `Limitation deadline in ${plural(d.daysBefore, 'day')}`,
+      body: join(c.caseTitle ?? c.calcTitle, `Last date ${str(d.lastDate)}`),
+    }),
+    pushText: (d, c, details) => ({
+      title: `Limitation deadline in ${plural(d.daysBefore, 'day')}`,
+      body: details
+        ? join(c.caseTitle ?? c.calcTitle, `Last date ${str(d.lastDate)}`)
+        : 'A limitation deadline is coming up. Open Advo360 to check.',
+    }),
   },
 
-  // Module 12 (leads), 13 (my notes).
-  'lead.new': { recipients: 'advocate', channels: ['push'], priority: 'normal' },
-  'lead.follow_up': { recipients: 'advocate', channels: ['push'], priority: 'normal' },
-  'note.reminder': { recipients: 'note owner', channels: ['push'], priority: 'normal' },
+  // --- Verification / account (Module 4, admin) ------------------------------------------------
+  'verification.submitted': {
+    recipients: 'admins (admin_notifications via admin-notify.ts), nothing in the app',
+    channels: [],
+    priority: 'normal',
+    inApp: false,
+    label: 'Verification submitted',
+    group: 'account',
+    roles: [],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => null,
+    inAppText: same({ title: 'Verification submitted', body: null }),
+    pushText: same({ title: 'Verification submitted', body: null }),
+  },
+  'verification.in_review': {
+    recipients: 'advocate',
+    channels: [],
+    priority: 'normal',
+    inApp: true,
+    label: 'Verification in review',
+    group: 'account',
+    roles: ['advocate'],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => link('profile/verification'),
+    inAppText: same({
+      title: 'Your verification is in review',
+      body: 'We are checking your enrolment details.',
+    }),
+    pushText: same({ title: 'Your verification is in review', body: null }),
+  },
+  'verification.approved': {
+    recipients: 'advocate',
+    channels: ['push', 'email'],
+    priority: 'high',
+    inApp: true,
+    label: 'Verification approved',
+    group: 'account',
+    roles: ['advocate'],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => link('digital-id'),
+    inAppText: same({
+      title: 'Your verification was approved',
+      body: 'Welcome to the Bar. Your Digital ID is ready.',
+    }),
+    pushText: same({
+      title: 'Your verification was approved',
+      body: 'Your Digital ID is ready.',
+    }),
+  },
+  'verification.rejected': {
+    recipients: 'advocate',
+    channels: ['push', 'email'],
+    priority: 'high',
+    inApp: true,
+    label: 'Verification needs changes',
+    group: 'account',
+    roles: ['advocate'],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => link('profile/verification'),
+    // Never the reason: the app loads it over REST.
+    inAppText: same({
+      title: 'Your verification needs changes',
+      body: 'Open your verification to see what to fix.',
+    }),
+    pushText: same({
+      title: 'Your verification needs changes',
+      body: 'Open Advo360 to see what to fix.',
+    }),
+  },
+  'advocate.suspended': {
+    recipients: 'advocate',
+    channels: ['push', 'email'],
+    priority: 'high',
+    inApp: true,
+    label: 'Account suspended',
+    group: 'account',
+    roles: ['advocate'],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => null,
+    inAppText: same({ title: 'Your Advo360 account was suspended', body: null }),
+    pushText: same({ title: 'Your Advo360 account was suspended', body: null }),
+  },
+  'advocate.reinstated': {
+    recipients: 'advocate',
+    channels: ['push', 'email'],
+    priority: 'high',
+    inApp: true,
+    label: 'Account reinstated',
+    group: 'account',
+    roles: ['advocate'],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => link('home'),
+    inAppText: same({ title: 'Your account is active again', body: null }),
+    pushText: same({ title: 'Your account is active again', body: null }),
+  },
+  'account.deleted': {
+    recipients: 'user (email; the account is signed out)',
+    channels: ['email'],
+    priority: 'normal',
+    inApp: false,
+    label: 'Account deleted',
+    group: 'account',
+    roles: [],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => null,
+    inAppText: same({ title: 'Your account will be deleted', body: null }),
+    pushText: same({ title: 'Your account will be deleted', body: null }),
+  },
+  'account.restored': {
+    recipients: 'user',
+    channels: ['email'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Account restored',
+    group: 'account',
+    roles: [],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => link('home'),
+    inAppText: same({ title: 'Your account was restored', body: null }),
+    pushText: same({ title: 'Your account was restored', body: null }),
+  },
+  'system.test': {
+    recipients: 'one user (super admin test route)',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Test notification',
+    group: 'account',
+    roles: [],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => link('notifications'),
+    inAppText: same({ title: 'Test notification', body: 'Push notifications are working.' }),
+    pushText: same({ title: 'Test notification', body: 'Push notifications are working.' }),
+  },
 
-  // Module 11 (SOS). SOS types ignore preferences and quiet hours.
-  'sos.incoming': { recipients: 'advocates in the band', channels: ['push'], priority: 'critical' },
+  // --- Cases (Module 6) ------------------------------------------------------------------------
+  // SMS to the client's phone; no SMS provider yet → nothing is sent (logged only).
+  'case.client_invited': {
+    recipients: "the case's client phone",
+    channels: ['sms'],
+    priority: 'normal',
+    inApp: false,
+    label: 'Client invited',
+    group: 'work',
+    roles: [],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => null,
+    inAppText: same({ title: 'You were invited to Advo360', body: null }),
+    pushText: same({ title: 'You were invited to Advo360', body: null }),
+  },
+
+  // --- Later modules (defined now, emitted when built) -----------------------------------------
+  'lead.new': {
+    recipients: 'advocate',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'New enquiries',
+    group: 'work',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.leadId ? link(`leads/${str(d.leadId)}`) : link('leads')),
+    inAppText: same({ title: 'New enquiry', body: null }),
+    pushText: same({ title: 'New enquiry', body: 'Open Advo360 to see it.' }),
+  },
+  'lead.follow_up': {
+    recipients: 'advocate',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Lead follow-ups',
+    group: 'work',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.leadId ? link(`leads/${str(d.leadId)}`) : link('leads')),
+    inAppText: same({ title: 'Follow up today', body: null }),
+    pushText: same({ title: 'Follow up today', body: 'You have a lead to follow up.' }),
+  },
+  'note.reminder': {
+    recipients: 'note owner',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Note reminders',
+    group: 'reminders',
+    roles: ['advocate', 'client'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.noteId ? link(`notes/${str(d.noteId)}`) : null),
+    // Never the note text.
+    inAppText: same({ title: 'Note reminder', body: null }),
+    pushText: same({ title: 'Note reminder', body: 'Open Advo360 to see your note.' }),
+  },
+  'sos.incoming': {
+    recipients: 'advocates in the band',
+    channels: ['push'],
+    priority: 'critical',
+    inApp: true,
+    label: 'SOS nearby',
+    group: 'sos',
+    roles: ['advocate'],
+    prefsEditable: false,
+    live: false,
+    deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
+    // No name, no place: the app loads the detail after the responder opens it.
+    inAppText: (d) => ({ title: 'SOS nearby', body: join(`Category ${str(d.category)}`) }),
+    pushText: (d) => ({
+      title: 'SOS nearby',
+      body: d.distanceKm !== undefined ? `${str(d.distanceKm)} km away` : 'Open Advo360 now.',
+    }),
+  },
   'sos.contact_alert': {
     recipients: 'trusted contacts',
     channels: ['push', 'sms'],
     priority: 'critical',
+    inApp: true,
+    label: 'SOS from a contact',
+    group: 'sos',
+    roles: ['advocate', 'client'],
+    prefsEditable: false,
+    live: false,
+    deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
+    inAppText: same({ title: 'Someone you know needs help', body: 'Open to see live location.' }),
+    pushText: same({ title: 'Someone you know needs help', body: 'Open Advo360 now.' }),
   },
   'sos.bar_alert': {
     recipients: 'bar association secretary / SOS number',
     channels: ['push', 'sms'],
     priority: 'critical',
+    inApp: true,
+    label: 'SOS raised by a member',
+    group: 'sos',
+    roles: ['advocate'],
+    prefsEditable: false,
+    live: false,
+    deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
+    inAppText: same({ title: 'SOS raised by a member', body: null }),
+    pushText: same({ title: 'SOS raised by a member', body: 'Open Advo360 now.' }),
   },
-  'sos.update': { recipients: 'requester', channels: ['push'], priority: 'high' },
-  'sos.ended': { recipients: 'responders and contacts', channels: ['push'], priority: 'high' },
-
-  // Module 15 (consultations), 16 (chat), 17 (court data), 18–21.
-  'consultation.new': { recipients: 'advocate', channels: ['push'], priority: 'normal' },
-  'consultation.accepted': { recipients: 'client', channels: ['push'], priority: 'normal' },
-  'consultation.declined': { recipients: 'client', channels: ['push'], priority: 'normal' },
-  'chat.message': { recipients: 'thread members', channels: ['push'], priority: 'high' },
-  'board.item_near': { recipients: 'advocate', channels: ['push'], priority: 'high' },
-  'cnr.updated': { recipients: 'watcher', channels: ['push'], priority: 'normal' },
+  'sos.update': {
+    recipients: 'requester',
+    channels: ['push'],
+    priority: 'high',
+    inApp: true,
+    label: 'SOS updates',
+    group: 'sos',
+    roles: ['advocate', 'client'],
+    prefsEditable: false,
+    live: false,
+    deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
+    inAppText: same({ title: 'An advocate accepted', body: null }),
+    pushText: same({ title: 'An advocate accepted', body: 'Help is on the way.' }),
+  },
+  'sos.ended': {
+    recipients: 'responders and contacts',
+    channels: ['push'],
+    priority: 'high',
+    inApp: true,
+    label: 'SOS ended',
+    group: 'sos',
+    roles: ['advocate', 'client'],
+    prefsEditable: false,
+    live: false,
+    deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
+    inAppText: same({ title: 'SOS ended', body: null }),
+    pushText: same({ title: 'SOS ended', body: 'Marked safe.' }),
+  },
+  'consultation.new': {
+    recipients: 'advocate',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Consultation requests',
+    group: 'work',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.consultationId ? link(`consultations/${str(d.consultationId)}`) : null),
+    inAppText: same({ title: 'New consultation request', body: null }),
+    pushText: same({ title: 'New consultation request', body: 'Open Advo360 to reply.' }),
+  },
+  'consultation.accepted': {
+    recipients: 'client',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Consultation accepted',
+    group: 'work',
+    roles: ['client'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.consultationId ? link(`consultations/${str(d.consultationId)}`) : null),
+    inAppText: same({ title: 'Your consultation was accepted', body: null }),
+    pushText: same({ title: 'Your consultation was accepted', body: null }),
+  },
+  'consultation.declined': {
+    recipients: 'client',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Consultation declined',
+    group: 'work',
+    roles: ['client'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.consultationId ? link(`consultations/${str(d.consultationId)}`) : null),
+    inAppText: same({ title: 'Your consultation was declined', body: null }),
+    pushText: same({ title: 'Your consultation was declined', body: null }),
+  },
+  'chat.message': {
+    recipients: 'thread members',
+    channels: ['push'],
+    priority: 'high',
+    inApp: false,
+    label: 'Chat messages',
+    group: 'social',
+    roles: ['advocate', 'client'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.threadId ? link(`chat/${str(d.threadId)}`) : null),
+    inAppText: same({ title: 'New message', body: null }),
+    pushText: same({ title: 'New message', body: null }),
+  },
+  'board.item_near': {
+    recipients: 'advocate',
+    channels: ['push'],
+    priority: 'high',
+    inApp: true,
+    label: 'Display board alerts',
+    group: 'work',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.caseId ? link(`cases/${str(d.caseId)}`) : null),
+    inAppText: same({ title: 'Your item is near', body: null }),
+    pushText: same({ title: 'Your item is near', body: 'Check the display board.' }),
+  },
+  'cnr.updated': {
+    recipients: 'watcher',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Case status updates',
+    group: 'work',
+    roles: ['advocate', 'client'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.caseId ? link(`cases/${str(d.caseId)}`) : null),
+    inAppText: same({ title: 'Case updated', body: null }),
+    pushText: same({ title: 'Case updated', body: 'Open Advo360 to see what changed.' }),
+  },
   'proxy.nearby': {
     recipients: 'advocates near the court',
     channels: ['push'],
     priority: 'normal',
+    inApp: true,
+    label: 'Proxy requests nearby',
+    group: 'work',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.proxyId ? link(`proxy/${str(d.proxyId)}`) : null),
+    inAppText: same({ title: 'Proxy request nearby', body: null }),
+    pushText: same({ title: 'Proxy request nearby', body: null }),
   },
-  'proxy.accepted': { recipients: 'requester', channels: ['push'], priority: 'normal' },
-  'premium.changed': { recipients: 'subscriber', channels: ['push', 'email'], priority: 'normal' },
+  'proxy.accepted': {
+    recipients: 'requester',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Proxy accepted',
+    group: 'work',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: false,
+    deepLink: (d) => (d.proxyId ? link(`proxy/${str(d.proxyId)}`) : null),
+    inAppText: same({ title: 'Your proxy request was accepted', body: null }),
+    pushText: same({ title: 'Your proxy request was accepted', body: null }),
+  },
+  'premium.changed': {
+    recipients: 'subscriber',
+    channels: ['push', 'email'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Premium',
+    group: 'billing',
+    roles: ['advocate', 'client'],
+    prefsEditable: false,
+    live: false,
+    deepLink: () => link('premium'),
+    inAppText: same({ title: 'Your Premium plan changed', body: null }),
+    pushText: same({ title: 'Your Premium plan changed', body: null }),
+  },
 } as const satisfies Record<string, EventSpec>;
 
 export type NotificationEvent = keyof typeof NOTIFICATION_EVENTS;
+
+export function eventSpec(event: string): EventSpec | undefined {
+  return (NOTIFICATION_EVENTS as Record<string, EventSpec>)[event];
+}
+
+/** Types shown on the prefs screen for a role. */
+export function prefTypesFor(role: Role): NotificationEvent[] {
+  return (Object.keys(NOTIFICATION_EVENTS) as NotificationEvent[]).filter((t) => {
+    const spec: EventSpec = NOTIFICATION_EVENTS[t];
+    return spec.roles.includes(role) && spec.channels.includes('push');
+  });
+}

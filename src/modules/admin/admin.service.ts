@@ -13,6 +13,7 @@ import * as filesRepo from '../files/files.repo.js';
 import * as digitalIds from '../digital-id/digital-id.service.js';
 import { afterRevokeAll, revokeAllSessions } from '../auth/session.service.js';
 import { refreshAuthState } from '../auth/auth.cache.js';
+import { notify } from '../notifications/notify.js';
 import * as repo from './admin.repo.js';
 import type {
   AuditLogsQuery,
@@ -537,7 +538,7 @@ export type DeleteOutcome = 'deleted' | 'already_deleted' | 'not_found';
  * Deletes one app user in its own transaction: status `deleted` (login and every token refused at
  * once, unlike a user's own request, which a new login cancels), all sessions end, an advocate's
  * Digital ID is revoked. The data is erased after RETENTION.deletedAccountsDays by the purge job
- * (Module 9); until then an admin can restore the account. Audited (user.delete).
+ * (src/jobs/purge-accounts.ts); until then an admin can restore the account. Audited (user.delete).
  */
 async function deleteAccount(
   userId: string,
@@ -574,7 +575,11 @@ async function deleteAccount(
     }
     return { outcome: 'deleted' as const, sessionIds };
   });
-  if (result.outcome === 'deleted') await afterRevokeAll(userId, result.sessionIds);
+  if (result.outcome === 'deleted') {
+    await afterRevokeAll(userId, result.sessionIds);
+    // Email only (not built yet): logged.
+    void notify('account.deleted', { data: { userId } });
+  }
   return result.outcome;
 }
 
@@ -659,6 +664,7 @@ export async function restoreUser(userId: string, actor: AdminActor) {
     throw err;
   }
   await refreshAuthState(userId);
+  void notify('account.restored', { recipients: [userId], data: { userId } });
   return userItem(userId);
 }
 

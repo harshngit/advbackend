@@ -1,12 +1,14 @@
-import { logger } from '../../lib/logger.js';
+import { notifyVerificationSubmitted } from '../notifications/admin-notify.js';
+import { notify } from '../notifications/notify.js';
 
 /**
- * Notification hooks for verification events (spec-v1 §6.3, §6.4, §11). Push, email and the
- * realtime gateway don't exist yet: each hook only writes a log line.
- *
- * TODO(notifications): submitted → alert ops (24 h SLA); approved → push + email "Welcome to the
- * Bar"; rejected → push with the reason; every change → realtime `{ fields: ["advocateStatus"] }` so
- * the app refetches GET /v1/me.
+ * Verification / advocate-status notifications (spec-v1 §6.3, §6.4, §11) through notify():
+ *   submitted   → admin console list: every active verifier + super (admin_notifications)
+ *   in_review   → advocate, in-app only
+ *   approved    → advocate, push + in-app
+ *   rejected    → advocate, push + in-app (never the reason: the app loads it over REST)
+ *   suspended / reinstated → advocate, push + in-app
+ * Email for these is listed in the catalog but disabled until an email provider is built.
  */
 export type VerificationEvent =
   | 'verification.submitted'
@@ -18,6 +20,15 @@ export type VerificationEvent =
 
 export const verificationNotifier = {
   notify(event: VerificationEvent, advocateId: string, meta: Record<string, unknown> = {}): void {
-    logger.info({ event, advocateId, ...meta }, 'TODO(notifications): verification event not sent');
+    const submissionId = typeof meta.submissionId === 'string' ? meta.submissionId : undefined;
+    if (event === 'verification.submitted' && submissionId) {
+      void notifyVerificationSubmitted(advocateId, submissionId);
+    }
+    void notify(event, {
+      recipients: event === 'verification.submitted' ? [] : [advocateId],
+      data: { advocateId, submissionId },
+      // One per submission and decision; suspend / reinstate can repeat, so no key.
+      dedupeKey: submissionId ? `${event}:${submissionId}` : undefined,
+    });
   },
 };

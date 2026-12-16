@@ -1,0 +1,154 @@
+import { sql } from 'kysely';
+import { env } from '../config/env.js';
+import { db } from '../db/kysely.js';
+import { logger } from '../lib/logger.js';
+import { runDeliveriesTick } from '../modules/notifications/deliveries.js';
+import { isDue, PERIODIC_JOBS, purgeMode, type PeriodicJob } from './jobs.js';
+import { withLock } from './lock.js';
+import { runRemindersTick } from './reminders.job.js';
+
+/**
+ * Background job runner inside the API process (plans/09-notifications.md §2). PM2 runs one
+ * process today; every job takes a Redis lock, so a second process later is safe.
+ *   reminders     every 30 s
+ *   push retries  every 5 s
+ *   periodic jobs checked every 60 s (src/jobs/jobs.ts)
+ * JOBS_ENABLED=false turns it off (tests call the ticks directly).
+ */
+const REMINDERS_EVERY_MS = 30_000;
+const DELIVERIES_EVERY_MS = 5_000;
+const PERIODIC_CHECK_MS = 60_000;
+
+export async function recordStart(name: string): Promise<void> {
+  await db
+    .insertInto('job_runs')
+    .values({ name, last_started_at: new Date(), last_status: 'running', runs: 1 })
+    .onConflict((oc) =>
+      oc.column('name').doUpdateSet({
+        last_started_at: new Date(),
+        last_status: 'running',
+        runs: sql`job_runs.runs + 1`,
+        updated_at: new Date(),
+      }),
+    )
+    .execute();
+}
+
+export async function recordFinish(
+  name: string,
+  status: 'ok' | 'error',
+  report: Record<string, unknown> | null,
+  error: string | null = null,
+): Promise<void> {
+  await db
+    .updateTable('job_runs')
+    .set({
+      last_finished_at: new Date(),
+      last_status: status,
+      last_report: report === null ? null : JSON.stringify(report),
+      last_error: error,
+      updated_at: new Date(),
+    })
+    .where('name', '=', name)
+    .execute();
+}
+
+async function recorded(
+  name: string,
+  fn: () => Promise<Record<string, unknown>>,
+): Promise<Record<string, unknown> | null> {
+  await recordStart(name);
+  try {
+    const report = await fn();
+    await recordFinish(name, 'ok', report);
+    return report;
+  } catch (err) {
+    await recordFinish(name, 'error', null, (err as Error).message?.slice(0, 500) ?? 'error');
+    logger.error({ err, job: name }, 'job failed');
+    return null;
+  }
+}
+
+/** One reminders tick under its lock (recorded as job `reminders`). */
+export async function remindersTick() {
+  return withLock('reminders', 25_000, () =>
+    recorded('reminders', async () => ({ ...(await runRemindersTick()) })),
+  );
+}
+
+export async function deliveriesTick() {
+  return withLock('deliveries', 30_000, () => runDeliveriesTick());
+}
+
+/** Runs one periodic job now (lock + job_runs record). */
+export async function runPeriodicJob(job: PeriodicJob) {
+  return withLock(`job:${job.name}`, 10 * 60_000, async () => {
+    const mode = purgeMode();
+    return recorded(job.name, async () => ({
+      mode: job.destructive ? mode : 'run',
+      ...(await job.run(mode)),
+    }));
+  });
+}
+
+/** Checks every periodic job and runs the ones that are due. */
+export async function periodicTick(now = new Date()): Promise<string[]> {
+  const rows = await db.selectFrom('job_runs').select(['name', 'last_started_at']).execute();
+  const last = new Map(rows.map((r) => [r.name, r.last_started_at]));
+  const ran: string[] = [];
+  for (const job of PERIODIC_JOBS) {
+    const started = last.get(job.name);
+    if (!isDue(job, now, started ? new Date(started) : null)) continue;
+    const result = await runPeriodicJob(job);
+    if (result.ran) {
+      ran.push(job.name);
+      logger.info({ job: job.name, report: result.value }, 'periodic job finished');
+    }
+  }
+  return ran;
+}
+
+const timers: NodeJS.Timeout[] = [];
+let running: Promise<unknown> = Promise.resolve();
+let stopped = false;
+
+function every(ms: number, name: string, fn: () => Promise<unknown>) {
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy || stopped) return;
+    busy = true;
+    running = fn()
+      .catch((err: unknown) => logger.error({ err, job: name }, 'runner tick failed'))
+      .finally(() => {
+        busy = false;
+      });
+  }, ms);
+  timers.push(timer);
+}
+
+export function startRunner(): void {
+  if (!env.JOBS_ENABLED) {
+    logger.warn('job runner disabled (JOBS_ENABLED=false): reminders and purges will not run');
+    return;
+  }
+  stopped = false;
+  every(REMINDERS_EVERY_MS, 'reminders', remindersTick);
+  every(DELIVERIES_EVERY_MS, 'deliveries', deliveriesTick);
+  every(PERIODIC_CHECK_MS, 'periodic', () => periodicTick());
+  // First reminders tick soon after start (expires the old backlog at once).
+  const first = setTimeout(() => {
+    running = remindersTick().catch((err: unknown) =>
+      logger.error({ err }, 'first reminders tick failed'),
+    );
+  }, 5_000);
+  timers.push(first);
+  logger.info({ purgeMode: purgeMode() }, 'job runner started');
+}
+
+/** Shutdown: stop scheduling, wait for the tick in progress. */
+export async function stopRunner(): Promise<void> {
+  stopped = true;
+  for (const t of timers) clearInterval(t);
+  timers.length = 0;
+  await running.catch(() => undefined);
+}

@@ -27,6 +27,19 @@ export type Numeric = ColumnType<string, number | string, number | string>;
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
+export interface AdminNotifications {
+  admin_id: string;
+  body: string | null;
+  created_at: Generated<Timestamp>;
+  data: Generated<Json>;
+  dedupe_key: string | null;
+  id: Generated<string>;
+  read_at: Timestamp | null;
+  title: string;
+  type: string;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface AdminSessions {
   admin_id: string;
   created_at: Generated<Timestamp>;
@@ -463,6 +476,18 @@ export interface IdempotencyKeys {
   user_id: string;
 }
 
+export interface JobRuns {
+  created_at: Generated<Timestamp>;
+  last_error: string | null;
+  last_finished_at: Timestamp | null;
+  last_report: Json | null;
+  last_started_at: Timestamp | null;
+  last_status: string | null;
+  name: string;
+  runs: Generated<number>;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface JobApplications {
   applicant_id: string;
   created_at: Generated<Timestamp>;
@@ -581,12 +606,41 @@ export interface NotificationPrefs {
   user_id: string;
 }
 
+export interface NotificationDeliveries {
+  attempts: Generated<number>;
+  body: string | null;
+  channel: string;
+  created_at: Generated<Timestamp>;
+  error: string | null;
+  id: Generated<string>;
+  next_attempt_at: Timestamp | null;
+  notification_id: string;
+  provider: string;
+  provider_message_id: string | null;
+  sent_at: Timestamp | null;
+  session_id: string | null;
+  status: Generated<string>;
+  target_masked: string | null;
+  title: string;
+  updated_at: Generated<Timestamp>;
+  user_id: string;
+}
+
+export interface NotificationSettings {
+  created_at: Generated<Timestamp>;
+  show_details_on_lock_screen: Generated<boolean>;
+  updated_at: Generated<Timestamp>;
+  user_id: string;
+}
+
 export interface Notifications {
   body: string | null;
   created_at: Generated<Timestamp>;
   data: Generated<Json>;
+  dedupe_key: string | null;
   deep_link: string | null;
   id: Generated<string>;
+  priority: string | null;
   read_at: Timestamp | null;
   title: string;
   type: string;
@@ -677,6 +731,7 @@ export interface Reminders {
   fire_at: Timestamp;
   id: Generated<string>;
   last_error: string | null;
+  next_attempt_at: Timestamp | null;
   sent_at: Timestamp | null;
   source_id: string;
   source_type: string;
@@ -908,6 +963,7 @@ export interface VerificationSubmissions {
 }
 
 export interface DB {
+  admin_notifications: AdminNotifications;
   admin_sessions: AdminSessions;
   admin_users: AdminUsers;
   advocate_locations: AdvocateLocations;
@@ -941,12 +997,15 @@ export interface DB {
   hearings: Hearings;
   idempotency_keys: IdempotencyKeys;
   job_applications: JobApplications;
+  job_runs: JobRuns;
   jobs: Jobs;
   legal_updates: LegalUpdates;
   limitation_calcs: LimitationCalcs;
   limitation_rules: LimitationRules;
   messages: Messages;
+  notification_deliveries: NotificationDeliveries;
   notification_prefs: NotificationPrefs;
+  notification_settings: NotificationSettings;
   notifications: Notifications;
   otp_requests: OtpRequests;
   post_comments: PostComments;

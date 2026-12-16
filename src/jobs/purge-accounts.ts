@@ -1,0 +1,77 @@
+import { sql } from 'kysely';
+import { RETENTION } from '../config/retention.js';
+import { db } from '../db/kysely.js';
+import { logger } from '../lib/logger.js';
+import { insertAudit } from '../modules/audit/audit.repo.js';
+import type { Executor } from '../modules/auth/auth.repo.js';
+
+/**
+ * Account purge (spec-v1 §12, plans/09-notifications.md §2.1). A user is erased when their deletion
+ * was asked (DELETE /v1/me, or an admin delete) more than RETENTION.deletedAccountsDays ago, and an
+ * admin delete (deleted_at) is also that old (the restore window has passed). Signing in again
+ * clears a user's own request, so those are never purged.
+ *
+ * Every table that references users cascades or sets null (checked against 001_schema.sql):
+ * the user's own data goes with the row; shared rows (case client link, chat sender, files owner)
+ * keep the row with the id set to null. The user's files are soft-deleted first so the file cleanup
+ * removes their bytes. Each user in its own transaction; one failure doesn't stop the others.
+ */
+const days = RETENTION.deletedAccountsDays;
+const cutoff = sql<Date>`now() - make_interval(days => ${days})`;
+
+function due(executor: Executor) {
+  return executor
+    .selectFrom('users')
+    .where('deletion_requested_at', 'is not', null)
+    .where('deletion_requested_at', '<=', cutoff)
+    .where((eb) => eb.or([eb('deleted_at', 'is', null), eb('deleted_at', '<=', cutoff)]));
+}
+
+export async function countAccountsToPurge(): Promise<{ count: number; sampleIds: string[] }> {
+  const [count, sample] = await Promise.all([
+    due(db)
+      .select(sql<string>`count(*)`.as('n'))
+      .executeTakeFirstOrThrow(),
+    due(db).select('id').orderBy('deletion_requested_at').limit(20).execute(),
+  ]);
+  return { count: Number(count.n), sampleIds: sample.map((r) => r.id) };
+}
+
+export async function purgeAccounts(): Promise<{ purged: number; failed: number }> {
+  const ids = await due(db).select('id').orderBy('deletion_requested_at').limit(500).execute();
+  let purged = 0;
+  let failed = 0;
+  for (const { id } of ids) {
+    try {
+      const done = await db.transaction().execute(async (trx) => {
+        const user = await due(trx)
+          .select(['id', 'role'])
+          .where('id', '=', id)
+          .forUpdate()
+          .executeTakeFirst();
+        if (!user) return false;
+        await trx
+          .updateTable('files')
+          .set({ deleted_at: new Date(), updated_at: new Date() })
+          .where('owner_id', '=', id)
+          .where('deleted_at', 'is', null)
+          .execute();
+        await trx.deleteFrom('users').where('id', '=', id).execute();
+        await insertAudit(trx, {
+          actorType: 'system',
+          actorId: null,
+          action: 'user.purged',
+          targetType: 'user',
+          targetId: id,
+          meta: { role: user.role, days },
+        });
+        return true;
+      });
+      if (done) purged += 1;
+    } catch (err) {
+      failed += 1;
+      logger.error({ err, userId: id }, 'account purge failed for one user');
+    }
+  }
+  return { purged, failed };
+}

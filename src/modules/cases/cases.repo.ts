@@ -461,7 +461,7 @@ export async function feeTotals(
   return { total: Number(row.total), received: Number(row.received) };
 }
 
-// --- Purge (scheduled by the Module 9 runner) -------------------------------------------------
+// --- Purge (job purge.cases, src/jobs/jobs.ts) -------------------------------------------------
 
 /**
  * Hard-deletes cases deleted more than RETENTION.deletedCasesDays ago (hearings, notes and fees

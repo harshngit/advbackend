@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
 import { env } from '../../config/env.js';
 import { db } from '../../db/kysely.js';
+import { providerHealth } from '../../lib/providers/index.js';
 import { redis } from '../../lib/redis.js';
 import { storageHealth, type StorageHealth } from '../../lib/storage.js';
 import { withTimeout } from '../../lib/timeout.js';
@@ -24,6 +25,8 @@ export interface HealthReport {
   uptimeSec: number;
   timestamp: string;
   checks: { database: DependencyCheck; redis: DependencyCheck; storage: StorageCheck };
+  /** Notification providers in use. `log` is a warning only (never degrades /health). */
+  notifications: ReturnType<typeof providerHealth>;
 }
 
 async function check(name: string, probe: () => Promise<unknown>): Promise<DependencyCheck> {
@@ -53,5 +56,6 @@ export async function getHealth(): Promise<HealthReport> {
     uptimeSec: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
     checks: { database, redis: redisCheck, storage },
+    notifications: providerHealth(),
   };
 }

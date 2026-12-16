@@ -1,6 +1,6 @@
 /**
- * Retention rules in one place (plans/00-architecture.md §3.6). Purge jobs read these values; the
- * job runner that schedules them arrives with Module 9 (until then nothing is purged automatically).
+ * Retention rules in one place (plans/00-architecture.md §3.6). Purge jobs (src/jobs/jobs.ts) read
+ * these values. With PURGE_MODE=report (the default) they only record what they would delete.
  *
  * Rules owned by later modules are listed as they are built:
  *   notes (Module 13): deleted, restorable 30 days (spec-v2 §6.2)
@@ -16,4 +16,8 @@ export const RETENTION = {
    * this window (POST /v1/admin/users/:id/restore).
    */
   deletedAccountsDays: 30,
+  /** Module 9: push delivery records (who was sent what, when). */
+  notificationDeliveriesDays: 90,
+  /** Module 9: in-app notifications already read. Unread ones are kept. */
+  readNotificationsDays: 180,
 } as const;
