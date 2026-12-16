@@ -71,6 +71,16 @@ describe('OpenAPI route coverage', () => {
     expect(routes.filter((r) => !documented.includes(r))).toEqual([]);
   });
 
+  it('documents the "Recently deleted" query params (leads and notes)', () => {
+    const doc = buildOpenApiDocument();
+    const params = (path: string) =>
+      ((doc.paths?.[path]?.get?.parameters ?? []) as Array<{ name?: string; in?: string }>)
+        .filter((p) => p.in === 'query')
+        .map((p) => p.name);
+    expect(params('/v1/leads')).toContain('deleted');
+    expect(params('/v1/notes')).toContain('deleted');
+  });
+
   it('has no documented route that does not exist', () => {
     expect(documented.filter((r) => !routes.includes(r))).toEqual([]);
   });

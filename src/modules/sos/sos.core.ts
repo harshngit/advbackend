@@ -273,10 +273,18 @@ export async function incidentView(i: IncidentRow, access: Access) {
     addressText: access === 'contact' ? null : i.address_text,
     note: access === 'requester' || access === 'responder' ? noteOf(i) : null,
     videoAvailable: videoProvider().available,
-    emergencyNumbers: SOS.emergencyNumbers,
+    emergencyNumbers: emergencyNumbersView(),
   };
 }
 export type IncidentView = Awaited<ReturnType<typeof incidentView>>;
+
+/**
+ * The emergency numbers block: same shape on the incident and on GET /v1/sos/emergency-numbers.
+ * nearestPoliceStation is null until a data source exists.
+ */
+export function emergencyNumbersView() {
+  return { ...SOS.emergencyNumbers, nearestPoliceStation: null };
+}
 
 /** Realtime `sos:status` to the room and the requester. */
 export async function publishStatus(incidentId: string): Promise<void> {

@@ -75,10 +75,16 @@ export const leadParams = z.object({ id: z.string().uuid() }).strict();
 
 export const listLeadsQuery = z
   .object({
-    stage: z.enum(['open', 'all', ...LEAD_STAGES]).default('open'),
+    /** Default `open`; with `deleted=true` the default is `all`. */
+    stage: z.enum(['open', 'all', ...LEAD_STAGES]).optional(),
     q: z.string().trim().min(2).max(80).optional(),
     source: z.enum(LEAD_SOURCES).optional(),
     matterType: z.enum(MATTER_TYPES).optional(),
+    /** `true` = "Recently deleted": deleted in the last 30 days, newest delete first. */
+    deleted: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional(),
     cursor,
     limit,
   })
@@ -167,6 +173,8 @@ export const leadSchema = z.object({
   closedReason: z.enum(CLOSED_REASONS).nullable(),
   receivedAt: z.string(),
   updatedAt: z.string(),
+  /** Set only in "Recently deleted" (`?deleted=true`). */
+  deletedAt: z.string().nullable(),
 });
 export type Lead = z.infer<typeof leadSchema>;
 

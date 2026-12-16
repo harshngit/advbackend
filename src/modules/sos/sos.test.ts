@@ -329,6 +329,10 @@ describe('raise (requester)', () => {
       ambulance: '108',
       nearestPoliceStation: null,
     });
+    // The incident carries the same block, nearestPoliceStation included.
+    expect(created.body.incident.emergencyNumbers).toEqual(n.body);
+    const viewed = await call(app, c.token).get(`/v1/sos/${created.body.incident.id}`);
+    expect(viewed.body.incident.emergencyNumbers).toEqual(n.body);
     const h = await call(app, c.token).get('/v1/sos/history');
     expect(h.body.items).toHaveLength(1);
     expect(h.body.stats).toMatchObject({ raised: 1, responded: 0 });

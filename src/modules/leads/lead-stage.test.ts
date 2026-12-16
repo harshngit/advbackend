@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  advocateLabel,
   allowedFrom,
   canMove,
   istWhen,
@@ -79,5 +80,26 @@ describe('nextStep', () => {
       });
       expect(s.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('advocateLabel (referral sourceDetail)', () => {
+  it('adds exactly one "Adv." prefix, whatever the stored name starts with', () => {
+    expect(advocateLabel('Rohit Gokhale')).toBe('Adv. Rohit Gokhale');
+    expect(advocateLabel('Adv. Rohit Gokhale')).toBe('Adv. Rohit Gokhale');
+    expect(advocateLabel('adv Rohit Gokhale')).toBe('Adv. Rohit Gokhale');
+    expect(advocateLabel('Adv.Rohit Gokhale')).toBe('Adv. Rohit Gokhale');
+    expect(advocateLabel('Advocate Rohit Gokhale')).toBe('Adv. Rohit Gokhale');
+    expect(advocateLabel('Adv. Adv. Rohit Gokhale')).toBe('Adv. Rohit Gokhale');
+    expect(advocateLabel('  Adv.  Rohit Gokhale ')).toBe('Adv. Rohit Gokhale');
+  });
+
+  it('keeps names that only start with the letters "Adv"', () => {
+    expect(advocateLabel('Advait Kulkarni')).toBe('Adv. Advait Kulkarni');
+    expect(advocateLabel('Advika Rao')).toBe('Adv. Advika Rao');
+  });
+
+  it('a name that is only the title keeps it', () => {
+    expect(advocateLabel('Adv.')).toBe('Adv. Adv.');
   });
 });

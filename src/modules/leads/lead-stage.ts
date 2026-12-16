@@ -98,3 +98,13 @@ export function nextStep(lead: {
       return lead.closedReason ? `Closed: ${CLOSED_LABEL[lead.closedReason]}` : 'Closed';
   }
 }
+
+/**
+ * "Adv. <name>" for a referral's sourceDetail. Advocates often store their name with the title
+ * already ("Adv. Rohit Gokhale"), so any leading "Adv." / "Adv" / "Advocate" is dropped first:
+ * exactly one prefix, whatever was stored. "Advait" is a name, not a title, and stays.
+ */
+export function advocateLabel(name: string): string {
+  const bare = name.replace(/^\s*(?:(?:adv(?:ocate)?)(?:\.\s*|\s+))+/i, '').trim();
+  return `Adv. ${bare || name.trim()}`;
+}

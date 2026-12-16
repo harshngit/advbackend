@@ -2652,7 +2652,10 @@ registry.registerPath({
   description:
     'stage: open (default: new, contacted, consultation, quoted) | all | one stage. q (2–80): part ' +
     'of the name, enquiry, area or source detail; with 4+ digits also the phone. source, ' +
-    'matterType: exact. Newest received first; page with nextCursor.' +
+    'matterType: exact. Newest received first; page with nextCursor. **deleted=true**: ' +
+    '"Recently deleted": your leads deleted in the last 30 days (restorable with POST ' +
+    '/v1/leads/{id}/restore), newest delete first, each with deletedAt; stage then defaults to ' +
+    'all. deletedAt is null everywhere else.' +
     leadNote,
   security: secured,
   request: { query: leadsSchemas.listLeadsQuery },
@@ -3358,7 +3361,19 @@ const raiserNote =
 const responderNote =
   ' Verified advocates who were alerted to this SOS (client → 403 FORBIDDEN; not verified → 403 ' +
   'ADVOCATE_NOT_VERIFIED; not alerted → 404).';
-const EmergencyNumbers = z.object({ police: z.string(), women: z.string(), ambulance: z.string() });
+/** Same shape on the incident and on GET /v1/sos/emergency-numbers. */
+const EmergencyNumbers = registry.register(
+  'SosEmergencyNumbers',
+  z.object({
+    police: z.string(),
+    women: z.string(),
+    ambulance: z.string(),
+    nearestPoliceStation: z
+      .string()
+      .nullable()
+      .openapi({ description: 'null until a data source exists.' }),
+  }),
+);
 const SosCounts = z.object({
   notified: z.number().int(),
   seen: z.number().int(),
@@ -3642,7 +3657,7 @@ registry.registerPath({
   description: 'nearestPoliceStation is null until a data source exists.',
   security: secured,
   responses: {
-    200: json(EmergencyNumbers.extend({ nearestPoliceStation: z.null() }), 'Numbers'),
+    200: json(EmergencyNumbers, 'Numbers'),
     ...errors(401),
   },
 });

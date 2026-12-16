@@ -17,6 +17,7 @@ import { notify } from '../notifications/notify.js';
 import { cancelReminders } from '../reminders/reminders.service.js';
 import { syncEventReminders } from '../reminders/reminders.sync.js';
 import {
+  advocateLabel,
   allowedFrom,
   canMove,
   isOpen,
@@ -94,6 +95,7 @@ export function toLead(row: repo.LeadRow): Lead {
     closedReason,
     receivedAt: iso(row.received_at)!,
     updatedAt: iso(row.updated_at)!,
+    deletedAt: iso(row.deleted_at),
   };
 }
 
@@ -148,12 +150,16 @@ export async function listLeads(advocateId: string, query: ListLeadsQuery) {
       (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)),
       isUuidValue,
     ]);
-    after = { receivedAt: at!, id: id! };
+    after = { at: at!, id: id! };
   }
+  const deleted = query.deleted === true;
+  // Live list defaults to open leads; "Recently deleted" to every stage.
+  const stage = query.stage ?? (deleted ? 'all' : 'open');
   const digits = query.q?.replace(/\D/g, '') ?? '';
   const rows = await repo.listLeads(db, {
     advocateId,
-    stages: query.stage === 'all' ? null : query.stage === 'open' ? OPEN_STAGES : [query.stage],
+    deleted,
+    stages: stage === 'all' ? null : stage === 'open' ? OPEN_STAGES : [stage],
     pattern: query.q ? containsPattern(query.q) : undefined,
     phonePattern: digits.length >= 4 ? containsPattern(digits) : undefined,
     source: query.source,
@@ -167,7 +173,10 @@ export async function listLeads(advocateId: string, query: ListLeadsQuery) {
     items: page.map(toLead),
     nextCursor:
       rows.length > query.limit && last
-        ? encodeCursor([new Date(last.received_at).toISOString(), last.id])
+        ? encodeCursor([
+            new Date((deleted ? last.deleted_at : last.received_at)!).toISOString(),
+            last.id,
+          ])
         : null,
   };
 }
@@ -537,7 +546,7 @@ export async function refer(caller: Caller, id: string, body: ReferBody): Promis
       matter_type: row.matter_type,
       area: row.area,
       source: 'referral',
-      source_detail: referrer ? `Adv. ${referrer}`.slice(0, 120) : null,
+      source_detail: referrer ? advocateLabel(referrer).slice(0, 120) : null,
       enquiry: row.enquiry,
       referred_from_lead_id: row.id,
     });

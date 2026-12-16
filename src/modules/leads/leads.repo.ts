@@ -86,17 +86,22 @@ export interface LeadListFilters {
   phonePattern?: string;
   source?: string;
   matterType?: string;
-  after?: { receivedAt: string; id: string };
+  /** "Recently deleted": deleted within the restore window, newest delete first. */
+  deleted?: boolean;
+  /** Live list: (received_at, id) of the last item; deleted list: (deleted_at, id). */
+  after?: { at: string; id: string };
   limit: number;
 }
 
-/** GET /v1/leads: newest received first, ties by id. */
+/** GET /v1/leads: newest received first (deleted list: newest delete first), ties by id. */
 export async function listLeads(db: Executor, f: LeadListFilters): Promise<LeadRow[]> {
   let q = db
     .selectFrom('leads')
     .selectAll()
-    .where('advocate_id', '=', f.advocateId)
-    .where('deleted_at', 'is', null);
+    .where('advocate_id', '=', f.advocateId);
+  q = f.deleted
+    ? q.where('deleted_at', 'is not', null).where('deleted_at', '>', restorableSince)
+    : q.where('deleted_at', 'is', null);
   if (f.stages) q = q.where('stage', 'in', f.stages);
   if (f.source) q = q.where('source', '=', f.source);
   if (f.matterType) q = q.where('matter_type', '=', f.matterType);
@@ -113,13 +118,14 @@ export async function listLeads(db: Executor, f: LeadListFilters): Promise<LeadR
       ]),
     );
   }
+  const orderCol = f.deleted ? 'deleted_at' : 'received_at';
   if (f.after) {
     q = q.where(
-      sql<boolean>`(received_at, id) < (${f.after.receivedAt}::timestamptz, ${f.after.id}::uuid)`,
+      sql<boolean>`(${sql.ref(orderCol)}, id) < (${f.after.at}::timestamptz, ${f.after.id}::uuid)`,
     );
   }
   return q
-    .orderBy('received_at', 'desc')
+    .orderBy(orderCol, 'desc')
     .orderBy('id', 'desc')
     .limit(f.limit + 1)
     .execute();

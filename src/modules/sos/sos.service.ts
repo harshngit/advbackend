@@ -11,6 +11,7 @@ import { activateIfDue, scheduleActivation } from './sos.alerting.js';
 import {
   acceptedResponders,
   addEvent,
+  emergencyNumbersView,
   endIncident,
   endedAt,
   incidentFor,
@@ -433,7 +434,7 @@ export async function history(userId: string, q: HistoryQuery) {
 }
 
 export function emergencyNumbers() {
-  return { ...SOS.emergencyNumbers, nearestPoliceStation: null };
+  return emergencyNumbersView();
 }
 
 // ---------------------------------------------------------------------------

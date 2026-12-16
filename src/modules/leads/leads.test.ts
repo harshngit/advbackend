@@ -500,6 +500,15 @@ describe('refer', () => {
     expect(audit.map((r) => r.action)).toEqual(['lead.refer']);
   });
 
+  it('a referrer whose stored name already has "Adv." gets the prefix once', async () => {
+    const a = await advocate('Adv. Rohit Gokhale');
+    const b = await advocate('Bina Rao');
+    const lead = await newLead(a.api);
+    expect((await a.api.post(`/v1/leads/${lead.id}/refer`, { advocateId: b.id })).status).toBe(200);
+    const theirs = await b.api.get('/v1/leads');
+    expect(theirs.body.items[0].sourceDetail).toBe('Adv. Rohit Gokhale');
+  });
+
   it('self → 422 LEAD_REFER_SELF', async () => {
     const a = await advocate();
     const lead = await newLead(a.api);
@@ -597,6 +606,100 @@ describe('delete and restore', () => {
       .where('id', '=', lead.id)
       .execute();
     expect((await a.api.post(`/v1/leads/${lead.id}/restore`)).status).toBe(404);
+  });
+});
+
+// --- recently deleted (?deleted=true) ----------------------------------------------------------
+describe('recently deleted', () => {
+  const setDeletedAt = (id: string, interval: string) =>
+    db
+      .updateTable('leads')
+      .set({ deleted_at: sql<Date>`now() - ${sql.raw(`interval '${interval}'`)}` })
+      .where('id', '=', id)
+      .execute();
+
+  it('lists a deleted lead with deletedAt; gone again after restore', async () => {
+    const a = await advocate();
+    const live = await newLead(a.api, { name: 'Still here' });
+    const lead = await newLead(a.api, { name: 'Ganesh Jadhav' });
+    expect((await a.api.get('/v1/leads?deleted=true')).body).toEqual({ items: [], nextCursor: null });
+    expect((await a.api.get(`/v1/leads/${live.id}`)).body.deletedAt).toBeNull();
+
+    await a.api.del(`/v1/leads/${lead.id}`);
+    const res = await a.api.get('/v1/leads?deleted=true');
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(1);
+    expect(res.body.items[0]).toMatchObject({ id: lead.id, name: 'Ganesh Jadhav', stage: 'new' });
+    expect(Date.parse(res.body.items[0].deletedAt)).not.toBeNaN();
+    // The live list is unchanged.
+    expect((await a.api.get('/v1/leads')).body.items.map((l: { id: string }) => l.id)).toEqual([
+      live.id,
+    ]);
+
+    const restored = await a.api.post(`/v1/leads/${lead.id}/restore`);
+    expect(restored.body.deletedAt).toBeNull();
+    expect((await a.api.get('/v1/leads?deleted=true')).body.items).toEqual([]);
+  });
+
+  it('includes every stage by default; a stage filter still works', async () => {
+    const a = await advocate();
+    const closed = await newLead(a.api);
+    await forceStage(closed.id, 'closed');
+    const fresh = await newLead(a.api);
+    await a.api.del(`/v1/leads/${closed.id}`);
+    await a.api.del(`/v1/leads/${fresh.id}`);
+    expect((await a.api.get('/v1/leads?deleted=true')).body.items).toHaveLength(2);
+    const onlyClosed = await a.api.get('/v1/leads?deleted=true&stage=closed');
+    expect(onlyClosed.body.items.map((l: { id: string }) => l.id)).toEqual([closed.id]);
+  });
+
+  it("another advocate's deleted leads are never listed", async () => {
+    const a = await advocate();
+    const b = await advocate();
+    const lead = await newLead(a.api);
+    await a.api.del(`/v1/leads/${lead.id}`);
+    expect((await b.api.get('/v1/leads?deleted=true')).body.items).toEqual([]);
+  });
+
+  it('not listed after 30 days', async () => {
+    const a = await advocate();
+    const recent = await newLead(a.api, { name: 'Recent' });
+    const old = await newLead(a.api, { name: 'Old' });
+    await a.api.del(`/v1/leads/${recent.id}`);
+    await a.api.del(`/v1/leads/${old.id}`);
+    await setDeletedAt(recent.id, '29 days');
+    await setDeletedAt(old.id, '31 days');
+    const res = await a.api.get('/v1/leads?deleted=true');
+    expect(res.body.items.map((l: { id: string }) => l.id)).toEqual([recent.id]);
+  });
+
+  it('newest delete first, paged with nextCursor', async () => {
+    const a = await advocate();
+    const ids: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const lead = await newLead(a.api, { name: `Lead ${i}` });
+      await a.api.del(`/v1/leads/${lead.id}`);
+      await setDeletedAt(lead.id, `${10 - i} hours`); // Lead 2 deleted most recently
+      ids.push(lead.id);
+    }
+    const first = await a.api.get('/v1/leads?deleted=true&limit=2');
+    expect(first.body.items.map((l: { id: string }) => l.id)).toEqual([ids[2], ids[1]]);
+    expect(first.body.nextCursor).toEqual(expect.any(String));
+    const second = await a.api.get(
+      `/v1/leads?deleted=true&limit=2&cursor=${encodeURIComponent(first.body.nextCursor)}`,
+    );
+    expect(second.body.items.map((l: { id: string }) => l.id)).toEqual([ids[0]]);
+    expect(second.body.nextCursor).toBeNull();
+  });
+
+  it('bad deleted value → 400; client → 403; no token → 401', async () => {
+    const a = await advocate();
+    const bad = await a.api.get('/v1/leads?deleted=yes');
+    expect(bad.status).toBe(400);
+    expect(paths(bad)).toContain('deleted');
+    const c = await person(app, 'client');
+    expect((await api(c.token).get('/v1/leads?deleted=true')).status).toBe(403);
+    expect((await request(app).get('/v1/leads?deleted=true')).status).toBe(401);
   });
 });
 
