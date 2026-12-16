@@ -31,7 +31,21 @@ export async function putAvailability(
 }
 
 export async function nearby(req: Request, res: Response) {
-  const out = await service.nearby(requireAuth(req).userId, query<NearbyQuery>(req));
+  const q = query<NearbyQuery>(req);
+  // Where the point came from, for logs only (never the coordinates or the typed text).
+  req.log?.info(
+    {
+      nearby: {
+        origin: q.lat === undefined ? 'area' : (q.origin ?? 'gps'),
+        radiusKm: q.radiusKm,
+        filters: (['q', 'practiceArea', 'courtId', 'language', 'area'] as const).filter(
+          (k) => q[k] !== undefined,
+        ),
+      },
+    },
+    'advocates.nearby',
+  );
+  const out = await service.nearby(requireAuth(req).userId, q);
   sendList(res, out.items, out.nextCursor, out.total === null ? {} : { total: out.total });
 }
 

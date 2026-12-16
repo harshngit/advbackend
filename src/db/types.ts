@@ -85,6 +85,7 @@ export interface AdvocateProfiles {
   bio: string | null;
   chamber_address: string | null;
   chamber_area: string | null;
+  chamber_city: string | null;
   chamber_location: string | null;
   chamber_place_id: string | null;
   created_at: Generated<Timestamp>;

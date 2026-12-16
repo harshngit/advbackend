@@ -21,6 +21,7 @@ export async function loadOwnProfile(db: Executor, userId: string) {
       'a.available',
       'a.open_to_work',
       'a.chamber_area',
+      'a.chamber_city',
       'a.chamber_place_id',
       'a.location_sharing',
       'a.sos_radius_km',
@@ -51,7 +52,7 @@ export async function updateProfile(
     practice_areas?: string[];
     open_to_work?: boolean;
     primary_court_id?: string;
-    chamber?: (LatLng & { area: string; placeId: string | null }) | null;
+    chamber?: (LatLng & { area: string; city: string | null; placeId: string | null }) | null;
   },
 ): Promise<void> {
   if (Object.keys(set).length === 0) return;
@@ -63,6 +64,7 @@ export async function updateProfile(
       ...(chamber !== undefined && {
         chamber_location: chamber ? pointSql(chamber) : null,
         chamber_area: chamber?.area ?? null,
+        chamber_city: chamber?.city ?? null,
         chamber_place_id: chamber?.placeId ?? null,
       }),
       updated_at: new Date(),

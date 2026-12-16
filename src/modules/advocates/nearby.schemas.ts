@@ -46,6 +46,8 @@ export const chamberLocationField = z
   .object({
     ...latLngBody,
     area: z.string().trim().min(2).max(120),
+    /** City / locality text from the Places result (used by the `area` search). */
+    city: z.string().trim().min(2).max(120).nullish(),
     placeId: z.string().trim().min(1).max(300).nullish(),
   })
   .strict()
@@ -65,27 +67,57 @@ const latLngTogether = (v: { lat?: number; lng?: number }, ctx: z.RefinementCtx)
   }
 };
 
+/** One or more practice areas: `practiceArea=civil&practiceArea=family` or `practiceArea=civil,family`. */
+const practiceAreasQuery = z.preprocess(
+  (v) =>
+    (Array.isArray(v) ? v : [v])
+      .flatMap((x) => (typeof x === 'string' ? x.split(',') : [x]))
+      .map((x) => (typeof x === 'string' ? x.trim() : x))
+      .filter((x) => x !== ''),
+  z.array(z.enum(PRACTICE_AREAS)).min(1).max(PRACTICE_AREAS.length),
+);
+
+/** Shared optional filters for nearby and search (combinable). */
+const directoryFilters = {
+  q: z.string().trim().min(2).max(80).optional(),
+  practiceArea: practiceAreasQuery.optional(),
+  courtId: z.string().uuid().optional(),
+  language: z.string().trim().min(2).max(40).optional(),
+  /** Case-insensitive partial match on the chamber area / city text, e.g. "Kothrud". */
+  area: z.string().trim().min(2).max(80).optional(),
+};
+
 export const nearbyQuery = z
   .object({
-    lat: latField,
-    lng: lngField,
+    ...optionalLatLng,
+    /** Where lat/lng came from: the device GPS or a place the user picked. Logging only. */
+    origin: z.enum(['gps', 'place']).optional(),
     radiusKm: z.coerce
       .number()
-      .min(NEARBY.minRadiusKm)
-      .max(NEARBY.maxRadiusKm)
+      .refine((v) => (NEARBY.radiusOptionsKm as readonly number[]).includes(v), {
+        message: `radiusKm must be one of ${NEARBY.radiusOptionsKm.join(', ')}.`,
+      })
       .default(NEARBY.defaultRadiusKm),
-    practiceArea: z.enum(PRACTICE_AREAS).optional(),
+    ...directoryFilters,
     cursor: z.string().max(500).optional(),
     limit,
   })
-  .strict();
+  .strict()
+  .superRefine((v, ctx) => {
+    latLngTogether(v, ctx);
+    if (v.lat === undefined && v.lng === undefined && v.area === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['lat'],
+        message: 'Send lat and lng, or area.',
+      });
+    }
+  });
 export type NearbyQuery = z.infer<typeof nearbyQuery>;
 
 export const searchQuery = z
   .object({
-    q: z.string().trim().min(2).max(80).optional(),
-    practiceArea: z.enum(PRACTICE_AREAS).optional(),
-    courtId: z.string().uuid().optional(),
+    ...directoryFilters,
     available: boolQuery.optional(),
     ...optionalLatLng,
     cursor: z.string().max(500).optional(),

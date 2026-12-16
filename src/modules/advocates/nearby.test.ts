@@ -37,9 +37,10 @@ async function advocate(
     status?: string;
     available?: boolean;
     live?: { lat: number; lng: number };
-    chamber?: { lat: number; lng: number; area?: string };
+    chamber?: { lat: number; lng: number; area?: string; city?: string };
     practiceAreas?: string[];
     courtId?: string;
+    languages?: string[];
   } = {},
 ): Promise<Who> {
   const r = await signUpWithGoogle(app, { role: 'advocate' });
@@ -48,6 +49,7 @@ async function advocate(
     .set({
       full_name: opts.name ?? 'Adv Someone',
       phone_e164: `+9198${String(++phoneSeq).padStart(8, '0')}`,
+      ...(opts.languages && { languages: opts.languages }),
     })
     .where('id', '=', r.user.id)
     .execute();
@@ -288,6 +290,7 @@ describe('chamber location (PATCH /v1/advocates/me)', () => {
       lat: 18.53,
       lng: 73.85,
       area: 'Shivajinagar, Pune',
+      city: null,
       placeId: 'ChIJx',
     });
     const cleared = await request(app)
@@ -461,7 +464,7 @@ describe('GET /v1/advocates/nearby', () => {
       .set(bearer(c.token));
     expect(r1.status).toBe(400);
     expect(paths(r1)).toContain('lat');
-    for (const radiusKm of [0, 26]) {
+    for (const radiusKm of [0, 3, 26]) {
       expect((await nearby(c.token, { radiusKm })).status).toBe(400);
     }
     const bad = await nearby(c.token, { cursor: 'abc' });
@@ -683,5 +686,182 @@ describe('profile stats.sosResponded', () => {
     expect(res.body.stats.sosResponded).toBe(2);
     const pub = await request(app).get(`/v1/advocates/${a.id}`).set(bearer(c.token));
     expect(pub.body.stats.sosResponded).toBe(2);
+  });
+});
+
+describe('nearby: place origin, filters, area text', () => {
+  it('a place point (origin=place) works exactly like GPS; bad origin → 400', async () => {
+    const c = await client();
+    const a = await advocate({ live: north(0.01) });
+    const gps = await nearby(c.token, { origin: 'gps' });
+    const place = await nearby(c.token, { origin: 'place' });
+    expect(place.status).toBe(200);
+    expect(place.body).toEqual(gps.body);
+    expect(ids(place)).toEqual([a.id]);
+    const bad = await nearby(c.token, { origin: 'map' });
+    expect(bad.status).toBe(400);
+    expect(paths(bad)).toContain('origin');
+  });
+
+  it('a point ~20 km away → empty at the default 10 km; found at 25 km', async () => {
+    const c = await client();
+    await advocate({ live: north(0.01) });
+    const far = { lat: ORIGIN.lat + 0.18, lng: ORIGIN.lng }; // ~20 km north
+    const res = await nearby(c.token, { ...far, origin: 'place' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ items: [], nextCursor: null, total: 0 });
+    expect(ids(await nearby(c.token, { ...far, radiusKm: 25 }))).toHaveLength(1);
+  });
+
+  it('radius: only 2, 5, 10, 25; default 10', async () => {
+    const c = await client();
+    const at = (km: number) => advocate({ live: north(Math.round((km / 111.2) * 100) / 100) });
+    const a1 = await at(1);
+    const a4 = await at(4);
+    const a8 = await at(8);
+    const a20 = await at(20);
+    expect(ids(await nearby(c.token, { radiusKm: 2 }))).toEqual([a1.id]);
+    expect(ids(await nearby(c.token, { radiusKm: 5 }))).toEqual([a1.id, a4.id]);
+    expect(ids(await nearby(c.token))).toEqual([a1.id, a4.id, a8.id]);
+    expect(ids(await nearby(c.token, { radiusKm: 25 }))).toEqual([a1.id, a4.id, a8.id, a20.id]);
+    for (const radiusKm of [1, 6, 15, 30, 'x']) {
+      const r = await nearby(c.token, { radiusKm });
+      expect(r.status).toBe(400);
+      expect(paths(r)).toContain('radiusKm');
+    }
+  });
+
+  it('filters: q, practiceArea (one or more), courtId, language, area; combined', async () => {
+    const c = await client();
+    const courtId = await insertCourt();
+    const priya = await advocate({
+      name: 'Priya Deshmukh',
+      live: north(0.01),
+      practiceAreas: ['family'],
+      courtId,
+      languages: ['Marathi', 'English'],
+      chamber: { lat: 18.53, lng: 73.81, area: 'Kothrud', city: 'Pune' },
+    });
+    const rahul = await advocate({
+      name: 'Rahul Patil',
+      live: north(0.02),
+      practiceAreas: ['criminal', 'civil'],
+      languages: ['Hindi'],
+      chamber: { lat: 18.52, lng: 73.85, area: 'Shivajinagar', city: 'Pune' },
+    });
+    const sunil = await advocate({
+      name: 'Sunil Priyadarshi',
+      live: north(0.03),
+      practiceAreas: ['labour'],
+      courtId,
+      languages: ['english'],
+    });
+    expect(ids(await nearby(c.token, { q: 'priya' }))).toEqual([priya.id, sunil.id]);
+    expect(ids(await nearby(c.token, { practiceArea: 'family' }))).toEqual([priya.id]);
+    expect(ids(await nearby(c.token, { practiceArea: 'family,civil' }))).toEqual([
+      priya.id,
+      rahul.id,
+    ]);
+    const repeated = await request(app)
+      .get('/v1/advocates/nearby?practiceArea=labour&practiceArea=criminal')
+      .query(ORIGIN)
+      .set(bearer(c.token));
+    expect(ids(repeated)).toEqual([rahul.id, sunil.id]);
+    expect(ids(await nearby(c.token, { courtId }))).toEqual([priya.id, sunil.id]);
+    expect(ids(await nearby(c.token, { language: 'ENGLISH' }))).toEqual([priya.id, sunil.id]);
+    expect(ids(await nearby(c.token, { area: 'kothr' }))).toEqual([priya.id]);
+    expect(ids(await nearby(c.token, { area: 'pune' }))).toEqual([priya.id, rahul.id]);
+    // combined
+    expect(
+      ids(
+        await nearby(c.token, {
+          q: 'priya',
+          language: 'english',
+          courtId,
+          practiceArea: 'labour',
+        }),
+      ),
+    ).toEqual([sunil.id]);
+    expect(ids(await nearby(c.token, { q: 'rahul', practiceArea: 'family' }))).toEqual([]);
+    // the same filters on search
+    expect(ids(await search(c.token, { area: 'Shivaji', language: 'hindi' }))).toEqual([rahul.id]);
+    expect(ids(await search(c.token, { practiceArea: 'labour,family' }))).toEqual([
+      priya.id,
+      sunil.id,
+    ]);
+    // bad values
+    for (const query of [
+      { practiceArea: 'cooking' },
+      { courtId: 'x' },
+      { language: 'a' },
+      { area: 'k' },
+    ]) {
+      const r = await nearby(c.token, query);
+      expect(r.status).toBe(400);
+      const key = Object.keys(query)[0]!;
+      expect(paths(r).some((p: string) => p === key || p.startsWith(`${key}.`))).toBe(true);
+    }
+  });
+
+  it('area text without lat/lng: available matches only, A → Z, distance null', async () => {
+    const c = await client();
+    const z = await advocate({
+      name: 'Zoya Kale',
+      chamber: { lat: 18.5, lng: 73.8, area: 'Kothrud' },
+    });
+    const a = await advocate({
+      name: 'Amit Joshi',
+      live: north(0.01),
+      chamber: { lat: 18.51, lng: 73.8, area: 'Kothrud Depot', city: 'Pune' },
+    });
+    await advocate({
+      name: 'Off Duty',
+      available: false,
+      chamber: { lat: 18.5, lng: 73.8, area: 'Kothrud' },
+    });
+    await advocate({ name: 'Other Place', chamber: { lat: 18.5, lng: 73.9, area: 'Hadapsar' } });
+    const res = await request(app)
+      .get('/v1/advocates/nearby')
+      .query({ area: 'KOTHRUD' })
+      .set(bearer(c.token));
+    expect(res.status).toBe(200);
+    expect(ids(res)).toEqual([a.id, z.id]);
+    expect(res.body.total).toBe(2);
+    expect(res.body.items.map((i: { distanceKm: unknown }) => i.distanceKm)).toEqual([null, null]);
+    expect(res.body.items[0].area).toBe('Kothrud Depot');
+    expect(JSON.stringify(res.body)).not.toMatch(/"lat"|"lng"|18\.5/);
+    // pages by name
+    const p1 = await request(app)
+      .get('/v1/advocates/nearby')
+      .query({ area: 'kothrud', limit: 1 })
+      .set(bearer(c.token));
+    const p2 = await request(app)
+      .get('/v1/advocates/nearby')
+      .query({ area: 'kothrud', limit: 1, cursor: p1.body.nextCursor })
+      .set(bearer(c.token));
+    expect([...ids(p1), ...ids(p2)]).toEqual([a.id, z.id]);
+    expect(p2.body.nextCursor).toBeNull();
+    // with lat/lng too: area filters, distance sort, distance shown
+    // with lat/lng too: area filters, sorted by distance, distance shown (Zoya's chamber ~6.7 km)
+    const both = await nearby(c.token, { area: 'kothrud' });
+    expect(ids(both)).toEqual([a.id, z.id]);
+    expect(both.body.items.map((i: { distanceKm: number }) => i.distanceKm)).toEqual([1.5, 7]);
+    expect(ids(await nearby(c.token, { area: 'kothrud', radiusKm: 2 }))).toEqual([a.id]);
+    // no match → empty
+    const none = await request(app)
+      .get('/v1/advocates/nearby')
+      .query({ area: 'Baner' })
+      .set(bearer(c.token));
+    expect(none.body).toMatchObject({ items: [], nextCursor: null, total: 0 });
+  });
+
+  it('400 with neither lat/lng nor area; chamber city is stored and returned', async () => {
+    const c = await client();
+    const r = await request(app).get('/v1/advocates/nearby').set(bearer(c.token));
+    expect(r.status).toBe(400);
+    expect(paths(r)).toContain('lat');
+    const a = await advocate({ chamber: { lat: 18.5, lng: 73.8, area: 'Kothrud', city: 'Pune' } });
+    const me = await request(app).get('/v1/advocates/me').set(bearer(a.token));
+    expect(me.body.chamberLocation).toMatchObject({ area: 'Kothrud', city: 'Pune' });
   });
 });

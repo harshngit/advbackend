@@ -912,6 +912,7 @@ const AdvocateProfile = registry.register(
         lat: z.number(),
         lng: z.number(),
         area: z.string().nullable(),
+        city: z.string().nullable(),
         placeId: z.string().nullable(),
       })
       .nullable()
@@ -962,7 +963,7 @@ registry.registerPath({
     'GET /v1/courts (else 400 path primaryCourtId); changes are audited and do not reset verification. ' +
     'While the enrolment is under review (advocateStatus pending), practiceAreas / primaryCourtId → ' +
     '409 VERIFICATION_PENDING; other fields are editable in any status. `chamberLocation` ' +
-    '{ lat, lng, area, placeId } comes from Google Places in the app (inside India; area 2–120 ' +
+    '{ lat, lng, area, city?, placeId } comes from Google Places in the app (inside India; area 2–120 ' +
     'chars); `null` clears it. It is the Nearby fallback when there is no fresh live location ' +
     '(never used for SOS). Returns the same body as GET.',
   security: secured,
@@ -2905,8 +2906,13 @@ registry.registerPath({
   tags: NEARBY_TAGS,
   summary: 'Available advocates near a point, nearest first',
   description:
-    '`lat`,`lng` = the caller’s current position (not stored). radiusKm 1–25 (default 6). Only ' +
-    'advocates with available = true. Sorted by distance only (no ranking), ties by id.' +
+    '`lat`,`lng` = any point: the device GPS or a place picked with Google Places autocomplete ' +
+    '(not stored). `origin` = gps | place, logging only. radiusKm one of 2, 5, 10, 25 (default ' +
+    '10). Optional, combinable filters: q (name, partial), practiceArea (one or more: repeat the ' +
+    'param or comma-separate), courtId, language, area (chamber area / city text, partial, case ' +
+    'insensitive). Only advocates with available = true. Sorted by distance only (no ranking), ' +
+    'ties by id. Without lat/lng, `area` is required: matching advocates come A → Z by name with ' +
+    '`distanceKm: null`. 400 when neither lat/lng nor area is sent, or radiusKm is not allowed.' +
     listingNote,
   security: secured,
   request: { query: nearbySchemas.nearbyQuery },
@@ -2918,7 +2924,8 @@ registry.registerPath({
   tags: NEARBY_TAGS,
   summary: 'Search verified advocates by name (available or not)',
   description:
-    '`q` (2–80 chars) matches the name. Filters: practiceArea, courtId, available. Every verified ' +
+    '`q` (2–80 chars) matches the name. Filters: practiceArea (one or more), courtId, language, ' +
+    'area (chamber area / city text), available. Every verified ' +
     'advocate is included with `available: true/false` (show a badge). Sorted A → Z by name. ' +
     'Send `lat`,`lng` (together) to get distanceKm.' +
     listingNote,

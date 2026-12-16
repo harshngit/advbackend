@@ -15,6 +15,7 @@ import type {
   NearbyQuery,
   ProfileQuery,
   PublicProfile,
+  SearchQuery,
   PutAvailabilityBody,
   PutLocationBody,
 } from './nearby.schemas.js';
@@ -116,7 +117,7 @@ async function toCards(rows: repo.DirectoryRow[]): Promise<AdvocateCard[]> {
         yearsAtBar: yearsAtBar(r.enrolment_year),
         practiceAreas: r.practice_areas as PracticeArea[],
         primaryCourt: court,
-        area: r.chamber_area ?? court?.city ?? court?.district ?? null,
+        area: r.chamber_area ?? r.chamber_city ?? court?.city ?? court?.district ?? null,
         available: r.available,
         distanceKm: r.bucket === null ? null : r.bucket * NEARBY.roundStepKm,
       };
@@ -127,60 +128,74 @@ async function toCards(rows: repo.DirectoryRow[]): Promise<AdvocateCard[]> {
 const isBucket = (v: string | null) => v !== null && /^[1-9]\d{0,5}$/.test(v);
 const isName = (v: string | null) => v !== null && v.length <= 300;
 
-/** GET /v1/advocates/nearby: available + verified advocates within radiusKm, nearest first. */
-export async function nearby(me: string, q: NearbyQuery) {
-  const after = q.cursor ? decodeCursor(q.cursor, [isBucket, isUuidValue]) : undefined;
-  const { rows, total } = await repo.findNearby(db, {
-    me,
-    from: { lat: q.lat, lng: q.lng },
-    radiusKm: q.radiusKm,
-    practiceArea: q.practiceArea,
-    after: after ? { bucket: Number(after[0]), id: after[1]! } : undefined,
-    limit: q.limit,
-  });
-  const page = rows.slice(0, q.limit);
+const filtersOf = (q: {
+  q?: string;
+  practiceArea?: string[];
+  courtId?: string;
+  language?: string;
+  area?: string;
+}): repo.DirectoryFilters => ({
+  q: q.q ? containsPattern(q.q) : undefined,
+  practiceAreas: q.practiceArea,
+  courtId: q.courtId,
+  language: q.language,
+  area: q.area ? containsPattern(q.area) : undefined,
+});
+
+type Page<R> = { rows: R[]; total: number | null };
+
+async function toPage<R extends repo.DirectoryRow>(
+  { rows, total }: Page<R>,
+  limit: number,
+  cursorOf: (r: R) => string[],
+) {
+  const page = rows.slice(0, limit);
   const last = page.at(-1);
   return {
     items: await toCards(page),
-    nextCursor: rows.length > q.limit && last ? encodeCursor([String(last.bucket), last.id]) : null,
+    nextCursor: rows.length > limit && last ? encodeCursor(cursorOf(last)) : null,
     total,
   };
 }
 
+/**
+ * GET /v1/advocates/nearby: available + verified advocates. With lat/lng (GPS or a picked place):
+ * within radiusKm, nearest first. With only `area`: chamber area / city match, A → Z, no distance.
+ */
+export async function nearby(me: string, q: NearbyQuery) {
+  const base = { me, radiusKm: q.radiusKm, limit: q.limit, ...filtersOf(q) };
+  if (q.lat !== undefined && q.lng !== undefined) {
+    const after = q.cursor ? decodeCursor(q.cursor, [isBucket, isUuidValue]) : undefined;
+    const res = await repo.findNearby(db, {
+      ...base,
+      from: { lat: q.lat, lng: q.lng },
+      after: after ? { bucket: Number(after[0]), id: after[1]! } : undefined,
+    });
+    return toPage(res, q.limit, (r) => [String(r.bucket), r.id]);
+  }
+  const after = q.cursor ? decodeCursor(q.cursor, [isName, isUuidValue]) : undefined;
+  const res = await repo.findNearbyByArea(db, {
+    ...base,
+    area: base.area!,
+    after: after ? { name: after[0]!, id: after[1]! } : undefined,
+  });
+  return toPage(res, q.limit, (r) => [r.name_key, r.id]);
+}
+
 /** GET /v1/advocates/search: all verified advocates (available or not), A → Z by name. */
-export async function search(
-  me: string,
-  q: {
-    q?: string;
-    practiceArea?: string;
-    courtId?: string;
-    available?: boolean;
-    lat?: number;
-    lng?: number;
-    cursor?: string;
-    limit: number;
-  },
-) {
+export async function search(me: string, q: SearchQuery) {
   const after = q.cursor ? decodeCursor(q.cursor, [isName, isUuidValue]) : undefined;
   const from: LatLng | null =
     q.lat !== undefined && q.lng !== undefined ? { lat: q.lat, lng: q.lng } : null;
-  const { rows, total } = await repo.search(db, {
+  const res = await repo.search(db, {
     me,
     from,
-    q: q.q ? containsPattern(q.q) : undefined,
-    practiceArea: q.practiceArea,
-    courtId: q.courtId,
+    ...filtersOf(q),
     available: q.available,
     after: after ? { name: after[0]!, id: after[1]! } : undefined,
     limit: q.limit,
   });
-  const page = rows.slice(0, q.limit);
-  const last = page.at(-1);
-  return {
-    items: await toCards(page),
-    nextCursor: rows.length > q.limit && last ? encodeCursor([last.name_key, last.id]) : null,
-    total,
-  };
+  return toPage(res, q.limit, (r) => [r.name_key, r.id]);
 }
 
 /** GET /v1/advocates/:id: 404 unless the advocate is listed for this caller. */

@@ -91,6 +91,7 @@ export interface DirectoryRow {
   practice_areas: string[];
   primary_court_id: string | null;
   chamber_area: string | null;
+  chamber_city: string | null;
   bar_association: string | null;
   available: boolean;
   stats_sos_responded: number;
@@ -114,6 +115,7 @@ function directory(db: Executor, me: string, from: LatLng | null) {
       'ap.practice_areas',
       'ap.primary_court_id',
       'ap.chamber_area',
+      'ap.chamber_city',
       'ap.bar_association',
       'ap.available',
       'ap.stats_sos_responded',
@@ -127,26 +129,74 @@ function directory(db: Executor, me: string, from: LatLng | null) {
     .where(notBlockedSql(me, 'u.id'));
 }
 
-export interface NearbyFilter {
+/** Optional filters shared by nearby and search (all combinable). */
+export interface DirectoryFilters {
+  /** ILIKE pattern on the name. */
+  q?: string;
+  /** Any of these practice areas. */
+  practiceAreas?: string[];
+  courtId?: string;
+  /** Exact language, case-insensitive. */
+  language?: string;
+  /** ILIKE pattern on chamber area / city. */
+  area?: string;
+}
+
+type DirectoryQuery = ReturnType<typeof directory>;
+
+function withFilters(q: DirectoryQuery, f: DirectoryFilters): DirectoryQuery {
+  return q
+    .$if(f.q !== undefined, (b) =>
+      b.where((eb) => eb.or([eb('u.full_name', 'ilike', f.q!), eb('ap.roll_name', 'ilike', f.q!)])),
+    )
+    .$if(f.practiceAreas !== undefined && f.practiceAreas.length > 0, (b) =>
+      b.where(sql<boolean>`ap.practice_areas && ${sql.val(f.practiceAreas!)}::text[]`),
+    )
+    .$if(f.courtId !== undefined, (b) => b.where('ap.primary_court_id', '=', f.courtId!))
+    .$if(f.language !== undefined, (b) =>
+      b.where(
+        sql<boolean>`exists (select 1 from unnest(u.languages) as l(v) where lower(l.v) = lower(${f.language!}))`,
+      ),
+    )
+    .$if(f.area !== undefined, (b) =>
+      b.where((eb) =>
+        eb.or([eb('ap.chamber_area', 'ilike', f.area!), eb('ap.chamber_city', 'ilike', f.area!)]),
+      ),
+    );
+}
+
+const nameKey = sql<string>`lower(coalesce(u.full_name, ap.roll_name, ''))`;
+
+async function countOf(db: Executor, base: DirectoryQuery) {
+  const row = await db
+    .selectFrom(base.limit(NEARBY.totalCap).as('t'))
+    .select(sql<string>`count(*)`.as('n'))
+    .executeTakeFirst();
+  return Number(row?.n ?? 0);
+}
+
+export interface NearbyFilter extends DirectoryFilters {
   me: string;
-  from: LatLng;
   radiusKm: number;
-  practiceArea?: string;
-  after?: { bucket: number; id: string };
   limit: number;
 }
 
-/** GET /v1/advocates/nearby: available advocates within the radius, nearest first. */
-export async function findNearby(db: Executor, f: NearbyFilter) {
-  const base = directory(db, f.me, f.from)
-    .where('ap.available', '=', true)
-    .where(
-      sql<boolean>`ST_DWithin(${effectiveLocation}, ${pointSql(f.from)}, ${f.radiusKm * 1000}::float8)`,
-    )
-    .$if(f.practiceArea !== undefined, (q) =>
-      q.where(sql<boolean>`${f.practiceArea!} = any(ap.practice_areas)`),
-    );
-
+/**
+ * GET /v1/advocates/nearby with a point: available advocates within the radius, nearest first
+ * (ties by id).
+ */
+export async function findNearby(
+  db: Executor,
+  f: NearbyFilter & { from: LatLng; after?: { bucket: number; id: string } },
+) {
+  const base = withFilters(
+    directory(db, f.me, f.from)
+      .where('ap.available', '=', true)
+      .where(
+        sql<boolean>`ST_DWithin(${effectiveLocation}, ${pointSql(f.from)}, ${f.radiusKm * 1000}::float8)`,
+      ),
+    f,
+  );
   const page = db
     .selectFrom(base.as('d'))
     .selectAll()
@@ -156,45 +206,29 @@ export async function findNearby(db: Executor, f: NearbyFilter) {
     .orderBy('d.bucket')
     .orderBy('d.id')
     .limit(f.limit + 1);
-
-  const totalRow = f.after
-    ? undefined
-    : await db
-        .selectFrom(base.limit(NEARBY.totalCap).as('t'))
-        .select(sql<string>`count(*)`.as('n'))
-        .executeTakeFirst();
   return {
     rows: (await page.execute()) as DirectoryRow[],
-    total: totalRow ? Number(totalRow.n) : null,
+    total: f.after ? null : await countOf(db, base),
   };
 }
 
-export interface SearchFilter {
-  me: string;
-  from: LatLng | null;
-  q?: string;
-  practiceArea?: string;
-  courtId?: string;
-  available?: boolean;
-  after?: { name: string; id: string };
-  limit: number;
+/**
+ * GET /v1/advocates/nearby without a point (area text only): available advocates whose chamber
+ * area / city matches, no distance, A → Z by name.
+ */
+export async function findNearbyByArea(
+  db: Executor,
+  f: NearbyFilter & { area: string; after?: { name: string; id: string } },
+) {
+  return byName(db, withFilters(directory(db, f.me, null).where('ap.available', '=', true), f), f);
 }
 
-const nameKey = sql<string>`lower(coalesce(u.full_name, ap.roll_name, ''))`;
-
-/** GET /v1/advocates/search: every verified advocate (available or not), by name. */
-export async function search(db: Executor, f: SearchFilter) {
-  const base = directory(db, f.me, f.from)
-    .select(nameKey.as('name_key'))
-    .$if(f.q !== undefined, (q) =>
-      q.where((eb) => eb.or([eb('u.full_name', 'ilike', f.q!), eb('ap.roll_name', 'ilike', f.q!)])),
-    )
-    .$if(f.practiceArea !== undefined, (q) =>
-      q.where(sql<boolean>`${f.practiceArea!} = any(ap.practice_areas)`),
-    )
-    .$if(f.courtId !== undefined, (q) => q.where('ap.primary_court_id', '=', f.courtId!))
-    .$if(f.available !== undefined, (q) => q.where('ap.available', '=', f.available!));
-
+async function byName(
+  db: Executor,
+  filtered: DirectoryQuery,
+  f: { after?: { name: string; id: string }; limit: number },
+) {
+  const base = filtered.select(nameKey.as('name_key'));
   const page = db
     .selectFrom(base.as('d'))
     .selectAll()
@@ -204,17 +238,27 @@ export async function search(db: Executor, f: SearchFilter) {
     .orderBy('d.name_key')
     .orderBy('d.id')
     .limit(f.limit + 1);
-
-  const totalRow = f.after
-    ? undefined
-    : await db
-        .selectFrom(base.limit(NEARBY.totalCap).as('t'))
-        .select(sql<string>`count(*)`.as('n'))
-        .executeTakeFirst();
   return {
     rows: (await page.execute()) as (DirectoryRow & { name_key: string })[],
-    total: totalRow ? Number(totalRow.n) : null,
+    total: f.after ? null : await countOf(db, filtered),
   };
+}
+
+export interface SearchFilter extends DirectoryFilters {
+  me: string;
+  from: LatLng | null;
+  available?: boolean;
+  after?: { name: string; id: string };
+  limit: number;
+}
+
+/** GET /v1/advocates/search: every verified advocate (available or not), by name. */
+export async function search(db: Executor, f: SearchFilter) {
+  const filtered = withFilters(directory(db, f.me, f.from), f).$if(
+    f.available !== undefined,
+    (q) => q.where('ap.available', '=', f.available!),
+  );
+  return byName(db, filtered, f);
 }
 
 /** GET /v1/advocates/:id: one listed advocate, or undefined (→ 404). */

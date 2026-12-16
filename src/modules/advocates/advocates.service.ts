@@ -35,7 +35,13 @@ export interface AdvocateProfile {
   available: boolean;
   openToWork: boolean;
   /** Your own chamber point (only you see the coordinates; others see `area`). */
-  chamberLocation: { lat: number; lng: number; area: string | null; placeId: string | null } | null;
+  chamberLocation: {
+    lat: number;
+    lng: number;
+    area: string | null;
+    city: string | null;
+    placeId: string | null;
+  } | null;
   locationSharing: boolean;
   sosRadiusKm: number;
   liveLocationFreshUntil: string | null;
@@ -78,6 +84,7 @@ export async function getMyProfile(userId: string): Promise<AdvocateProfile> {
             lat: row.chamber_lat,
             lng: row.chamber_lng,
             area: row.chamber_area,
+            city: row.chamber_city,
             placeId: row.chamber_place_id,
           }
         : null,
@@ -138,6 +145,7 @@ export async function updateMyProfile(
           lat: patch.chamberLocation.lat,
           lng: patch.chamberLocation.lng,
           area: patch.chamberLocation.area,
+          city: patch.chamberLocation.city ?? null,
           placeId: patch.chamberLocation.placeId ?? null,
         },
       }),

@@ -6,9 +6,9 @@ export const NEARBY = {
   liveFreshMinutes: 30,
   /** Live rows untouched this long are deleted by the locations.cleanup job. */
   liveKeepHours: 24,
-  defaultRadiusKm: 6,
-  minRadiusKm: 1,
-  maxRadiusKm: 25,
+  /** Nearby radius: one of these (km). */
+  radiusOptionsKm: [2, 5, 10, 25],
+  defaultRadiusKm: 10,
   /** Distances are shown rounded to this step (km); anything closer shows as one step. */
   roundStepKm: 0.5,
   /** Live points are snapped to this grid (degrees, ~1.1 km) before any distance is computed. */
