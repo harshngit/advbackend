@@ -21,6 +21,7 @@ import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.co
 import * as documentsSchemas from '../modules/documents/documents.schemas.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
+import * as leadsSchemas from '../modules/leads/leads.schemas.js';
 import * as limitationSchemas from '../modules/limitation/limitation.schemas.js';
 import * as meSchemas from '../modules/me/me.schemas.js';
 import * as notifAdmin from '../modules/notifications/notifications.admin.js';
@@ -2625,6 +2626,220 @@ registry.registerPath({
 });
 
 // ---------------------------------------------------------------------------
+// Module 12: Leads (/v1/leads) — spec-v2 §5
+// ---------------------------------------------------------------------------
+const LEADS = ['Leads'];
+const LeadSchema = registry.register('Lead', leadsSchemas.leadSchema);
+const LeadDetailSchema = registry.register('LeadDetail', leadsSchemas.leadDetailSchema);
+const LeadActivitySchema = registry.register('LeadActivity', leadsSchemas.activitySchema);
+const LeadSummarySchema = registry.register('LeadSummary', leadsSchemas.leadSummarySchema);
+const leadNote =
+  ' Verified advocates only (client → 403 FORBIDDEN, unverified → 403 ADVOCATE_NOT_VERIFIED). ' +
+  "Owner only: another advocate's lead, a deleted one or a missing one → 404.";
+const stageNote =
+  ' Pipeline: new → contacted → consultation → quoted → retained (forward, skipping allowed); ' +
+  'any open stage → closed; closed → contacted (reopen); retained is final. Anything else → 422 ' +
+  'LEAD_STAGE_INVALID with details { from, to, allowed[], route? }.';
+const leadId = { params: leadsSchemas.leadParams };
+const leadOk = (description: string) => json(LeadSchema, description);
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/leads',
+  tags: LEADS,
+  summary: 'List your leads',
+  description:
+    'stage: open (default: new, contacted, consultation, quoted) | all | one stage. q (2–80): part ' +
+    'of the name, enquiry, area or source detail; with 4+ digits also the phone. source, ' +
+    'matterType: exact. Newest received first; page with nextCursor.' +
+    leadNote,
+  security: secured,
+  request: { query: leadsSchemas.listLeadsQuery },
+  responses: { 200: json(page(LeadSchema), 'Leads'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/leads/summary',
+  tags: LEADS,
+  summary: 'Stats card + pipeline bar',
+  description:
+    'open = leads in open stages; retained = all retained leads; feesQuotedPaise = sum of fees of ' +
+    'leads now in `quoted`; byStage = counts per stage. Deleted leads are not counted.' +
+    leadNote,
+  security: secured,
+  responses: { 200: json(LeadSummarySchema, 'Summary'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads',
+  tags: LEADS,
+  summary: 'Add a lead (manual)',
+  description:
+    'Required: name, source (referral | walk_in | phone_call | network | other; client_app is set ' +
+    'by the server only). phone: Indian mobile, stored +91…. Unknown fields → 400 naming each. ' +
+    'Starts in stage new (counts in GET /v1/me counts.newLeads). Accepts Idempotency-Key.' +
+    leadNote,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(leadsSchemas.createLeadBody) },
+  responses: { 201: leadOk('Created'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/leads/{id}',
+  tags: LEADS,
+  summary: 'A lead with its timeline',
+  description: 'activities: newest first (up to 100).' + leadNote,
+  security: secured,
+  request: leadId,
+  responses: { 200: json(LeadDetailSchema, 'Lead'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/leads/{id}',
+  tags: LEADS,
+  summary: 'Edit contact or enquiry fields',
+  description:
+    'Any of name, phone, email, matterType, area, sourceDetail, enquiry (null clears an optional ' +
+    'one). Any stage.' +
+    leadNote,
+  security: secured,
+  request: { ...leadId, ...body(leadsSchemas.patchLeadBody) },
+  responses: { 200: leadOk('Updated'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/leads/{id}',
+  tags: LEADS,
+  summary: 'Delete a lead (restorable for 30 days)',
+  description:
+    'Soft delete. Its follow-up reminder and any future consultation appointment are removed from ' +
+    'the diary. Purged 30 days later.' +
+    leadNote,
+  security: secured,
+  request: leadId,
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads/{id}/restore',
+  tags: LEADS,
+  summary: 'Restore a deleted lead (within 30 days)',
+  description:
+    'Not deleted, or deleted more than 30 days ago → 404. Diary entries removed by the delete ' +
+    'are not brought back.' +
+    leadNote,
+  security: secured,
+  request: leadId,
+  responses: { 200: leadOk('Restored'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads/{id}/stage',
+  tags: LEADS,
+  summary: 'Mark contacted, close (Not a fit / lost / ...) or reopen',
+  description:
+    'stage: contacted | closed. closed needs reason (not_a_fit | lost | duplicate | other; use ' +
+    '/refer for referred) and removes the follow-up and any future consultation from the diary. ' +
+    'contacted on a closed lead reopens it. consultation / quoted / retained have their own routes.' +
+    stageNote +
+    leadNote,
+  security: secured,
+  request: { ...leadId, ...body(leadsSchemas.stageBody) },
+  responses: { 200: leadOk('Lead'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads/{id}/activities',
+  tags: LEADS,
+  summary: 'Log a Call / WhatsApp / Chat tap or a note',
+  description:
+    'kind: called | whatsapp | chat | note (note needs text). A call/WhatsApp/chat on a new lead ' +
+    'moves it to contacted.' +
+    leadNote,
+  security: secured,
+  request: { ...leadId, ...body(leadsSchemas.activityBody) },
+  responses: { 201: json(LeadActivitySchema, 'Logged'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads/{id}/consultation',
+  tags: LEADS,
+  summary: 'Book (or move) the consultation',
+  description:
+    'startsAt (future, within a year), durationMin 5–480, mode in_person | call | video, place?. ' +
+    'Creates a diary appointment "Consultation: <name>" (reminder 60 min before) or moves it; ' +
+    'stage consultation. Allowed from new, contacted, consultation. Accepts Idempotency-Key.' +
+    stageNote +
+    leadNote,
+  security: secured,
+  request: { ...leadId, ...idempotencyHeader, ...body(leadsSchemas.consultationBody) },
+  responses: { 200: leadOk('Lead'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads/{id}/quote',
+  tags: LEADS,
+  summary: 'Fee quoted',
+  description:
+    'amountPaise (≥ 0), note?. Stage quoted; again while quoted updates the amount.' +
+    stageNote +
+    leadNote,
+  security: secured,
+  request: { ...leadId, ...body(leadsSchemas.quoteBody) },
+  responses: { 200: leadOk('Lead'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads/{id}/convert',
+  tags: LEADS,
+  summary: 'Convert to a case (retained)',
+  description:
+    'Creates a case: title (default: the lead name), caseType (default: the matter type, else ' +
+    'other), courtId (an active court, else 400). The lead name + phone become the case client ' +
+    '(no account is linked, no invite). The enquiry is added as an internal case note. The lead ' +
+    'becomes retained (final) with caseId; its follow-up reminder is removed. Audited ' +
+    '(lead.convert). Accepts Idempotency-Key.' +
+    stageNote +
+    leadNote,
+  security: secured,
+  request: { ...leadId, ...idempotencyHeader, ...body(leadsSchemas.convertBody) },
+  responses: {
+    201: json(leadsSchemas.convertResponse, '{ caseId, lead }'),
+    ...errors(400, 401, 403, 404, 422),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads/{id}/reminder',
+  tags: LEADS,
+  summary: 'Follow-up reminder (diary + push)',
+  description:
+    'at: a future time within a year, or null to remove it. Creates or moves a diary reminder ' +
+    '"Follow up: <name>"; at that time a lead.follow_up push (generic text) is sent. Moving or ' +
+    'deleting it in the diary updates followUpAt. Open leads only (else 422 LEAD_STAGE_INVALID).' +
+    leadNote,
+  security: secured,
+  request: { ...leadId, ...body(leadsSchemas.reminderBody) },
+  responses: { 200: leadOk('Lead'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/leads/{id}/refer',
+  tags: LEADS,
+  summary: 'Refer the lead to another advocate',
+  description:
+    'advocateId: a verified advocate, active, not deleted, not blocked either way (else 422 ' +
+    'LEAD_REFER_TARGET_INVALID); yourself → 422 LEAD_REFER_SELF. They get a copy (source ' +
+    'referral, sourceDetail "Adv. <your name>", stage new) and a lead.new push (generic text). ' +
+    'This lead is closed with reason referred. Open leads only. Audited (lead.refer). Accepts ' +
+    'Idempotency-Key.' +
+    leadNote,
+  security: secured,
+  request: { ...leadId, ...idempotencyHeader, ...body(leadsSchemas.referBody) },
+  responses: { 200: leadOk('This lead, now closed'), ...errors(400, 401, 403, 404, 422) },
+});
+
+// ---------------------------------------------------------------------------
 // Module 9: Notifications (/v1/notifications) — push only for now
 // ---------------------------------------------------------------------------
 const NOTIFICATIONS = ['Notifications'];
@@ -3090,12 +3305,9 @@ const SosCall = registry.register(
     endReason: z.string().nullable(),
     provider: z.string().openapi({ example: 'none' }),
     videoAvailable: z.boolean(),
-    providerData: z
-      .record(z.unknown())
-      .nullable()
-      .openapi({
-        description: 'What YOUR app needs to join (e.g. room + token). null with provider none.',
-      }),
+    providerData: z.record(z.unknown()).nullable().openapi({
+      description: 'What YOUR app needs to join (e.g. room + token). null with provider none.',
+    }),
   }),
 );
 const SosContact = registry.register(

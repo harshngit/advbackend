@@ -1,0 +1,607 @@
+import { DIARY_DEFAULT_OFFSETS } from '../../config/reminders.js';
+import { db } from '../../db/kysely.js';
+import { isBlockedEitherWay } from '../../lib/blocks.js';
+import { encrypt } from '../../lib/crypto.js';
+import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
+import { AppError } from '../../lib/errors.js';
+import { containsPattern } from '../../lib/search.js';
+import { toTimelineEntry } from '../../lib/timeline.js';
+import { publish } from '../../realtime/publish.js';
+import { insertAudit } from '../audit/audit.repo.js';
+import type { Executor } from '../auth/auth.repo.js';
+import * as casesRepo from '../cases/cases.repo.js';
+import type { CreateCaseBody } from '../cases/cases.schemas.js';
+import { createCase, type Caller } from '../cases/cases.service.js';
+import * as diaryRepo from '../diary/diary.repo.js';
+import { notify } from '../notifications/notify.js';
+import { cancelReminders } from '../reminders/reminders.service.js';
+import { syncEventReminders } from '../reminders/reminders.sync.js';
+import {
+  allowedFrom,
+  canMove,
+  isOpen,
+  nextStep,
+  OPEN_STAGES,
+  ROUTE_FOR_STAGE,
+  type ClosedReason,
+  type LeadStage,
+} from './lead-stage.js';
+import * as repo from './leads.repo.js';
+import {
+  CONTACT_KINDS,
+  type ActivityBody,
+  type ConsultationBody,
+  type ConvertBody,
+  type CreateLeadBody,
+  type Lead,
+  type LeadActivity,
+  type LeadDetail,
+  type LeadSummary,
+  type ListLeadsQuery,
+  type PatchLeadBody,
+  type QuoteBody,
+  type ReferBody,
+  type ReminderBody,
+  type StageBody,
+} from './leads.schemas.js';
+
+/**
+ * Leads (spec-v2 §5, plans/12-leads.md). Owner only: another advocate's lead, a deleted one or a
+ * missing one → 404. Never log a lead's phone, email or enquiry (only ids go into logs, audit meta
+ * and notification data).
+ */
+
+const ACTIVITIES_SHOWN = 100;
+
+const leadNotFound = () => AppError.notFound('Lead not found.');
+
+function stageInvalid(from: LeadStage, to: LeadStage, message?: string): AppError {
+  const route = ROUTE_FOR_STAGE[to];
+  return AppError.businessRule(
+    'LEAD_STAGE_INVALID',
+    message ??
+      (from === 'retained'
+        ? 'This lead is already a case. Its stage can no longer change.'
+        : `A lead can't move from ${from} to ${to}.`),
+    { from, to, allowed: allowedFrom(from), ...(route && { route }) },
+  );
+}
+
+const iso = (d: Date | string | null) => (d === null ? null : new Date(d).toISOString());
+
+export function toLead(row: repo.LeadRow): Lead {
+  const followUpAt = row.follow_up_at ? new Date(row.follow_up_at) : null;
+  const consultationAt = row.consultation_at ? new Date(row.consultation_at) : null;
+  const stage = row.stage as LeadStage;
+  const closedReason = row.closed_reason as ClosedReason | null;
+  return {
+    id: row.id,
+    name: row.name,
+    phone: row.phone_e164,
+    email: row.email,
+    matterType: row.matter_type as Lead['matterType'],
+    area: row.area,
+    source: row.source as Lead['source'],
+    sourceDetail: row.source_detail,
+    enquiry: row.enquiry,
+    stage,
+    nextStep: nextStep({ stage, followUpAt, consultationAt, closedReason }),
+    feeQuotedPaise: row.fee_quoted_paise === null ? null : Number(row.fee_quoted_paise),
+    consultationAt: iso(consultationAt),
+    consultationMode: row.consultation_mode as Lead['consultationMode'],
+    followUpAt: iso(followUpAt),
+    caseId: row.case_id,
+    closedReason,
+    receivedAt: iso(row.received_at)!,
+    updatedAt: iso(row.updated_at)!,
+  };
+}
+
+async function ownLead(
+  executor: Executor,
+  advocateId: string,
+  id: string,
+  options: { forUpdate?: boolean } = {},
+) {
+  const row = await repo.findOwnLead(executor, advocateId, id, options);
+  if (!row) throw leadNotFound();
+  return row;
+}
+
+async function loadLead(advocateId: string, id: string): Promise<Lead> {
+  return toLead(await ownLead(db, advocateId, id));
+}
+
+/** Moves the stage (and stamps stage_changed_at) when it changes. */
+const stageSet = (row: repo.LeadRow, to: LeadStage): repo.LeadUpdate =>
+  row.stage === to ? {} : { stage: to, stage_changed_at: new Date() };
+
+/** Removes a diary event the lead owns, with its reminders. */
+async function dropEvent(trx: Executor, eventId: string | null) {
+  if (!eventId) return;
+  await cancelReminders(trx, 'diary_event', eventId);
+  await diaryRepo.deleteEvent(trx, eventId);
+}
+
+/**
+ * Removes the follow-up event and, when it is still ahead, the consultation appointment (used when
+ * a lead is closed, referred or deleted).
+ */
+async function dropOpenEvents(trx: Executor, row: repo.LeadRow, keepConsultation = false) {
+  await dropEvent(trx, row.follow_up_event_id);
+  const future = row.consultation_at && new Date(row.consultation_at).getTime() > Date.now();
+  if (!keepConsultation && future) await dropEvent(trx, row.diary_event_id);
+  return {
+    follow_up_event_id: null,
+    follow_up_at: null,
+    ...(!keepConsultation && future && { diary_event_id: null }),
+  } satisfies repo.LeadUpdate;
+}
+
+// --- Reads --------------------------------------------------------------------------------------
+
+/** GET /v1/leads. */
+export async function listLeads(advocateId: string, query: ListLeadsQuery) {
+  let after: repo.LeadListFilters['after'];
+  if (query.cursor) {
+    const [at, id] = decodeCursor(query.cursor, [
+      (v) => typeof v === 'string' && !Number.isNaN(Date.parse(v)),
+      isUuidValue,
+    ]);
+    after = { receivedAt: at!, id: id! };
+  }
+  const digits = query.q?.replace(/\D/g, '') ?? '';
+  const rows = await repo.listLeads(db, {
+    advocateId,
+    stages: query.stage === 'all' ? null : query.stage === 'open' ? OPEN_STAGES : [query.stage],
+    pattern: query.q ? containsPattern(query.q) : undefined,
+    phonePattern: digits.length >= 4 ? containsPattern(digits) : undefined,
+    source: query.source,
+    matterType: query.matterType,
+    after,
+    limit: query.limit,
+  });
+  const page = rows.slice(0, query.limit);
+  const last = page.at(-1);
+  return {
+    items: page.map(toLead),
+    nextCursor:
+      rows.length > query.limit && last
+        ? encodeCursor([new Date(last.received_at).toISOString(), last.id])
+        : null,
+  };
+}
+
+/** GET /v1/leads/summary. */
+export async function getSummary(advocateId: string): Promise<LeadSummary> {
+  const rows = await repo.summary(db, advocateId);
+  const byStage: LeadSummary['byStage'] = {
+    new: 0,
+    contacted: 0,
+    consultation: 0,
+    quoted: 0,
+    retained: 0,
+    closed: 0,
+  };
+  let feesQuotedPaise = 0;
+  for (const r of rows) {
+    byStage[r.stage as LeadStage] = Number(r.n);
+    if (r.stage === 'quoted') feesQuotedPaise = Number(r.fees);
+  }
+  return {
+    open: OPEN_STAGES.reduce((sum, s) => sum + byStage[s], 0),
+    retained: byStage.retained,
+    feesQuotedPaise,
+    byStage,
+  };
+}
+
+/** GET /v1/leads/:id: the lead and its timeline (newest first). */
+export async function getLead(advocateId: string, id: string): Promise<LeadDetail> {
+  const row = await ownLead(db, advocateId, id);
+  const activities = await repo.listActivities(db, id, ACTIVITIES_SHOWN);
+  return {
+    ...toLead(row),
+    activities: activities.map((a) => toTimelineEntry<LeadActivity['kind']>(a)),
+  };
+}
+
+// --- Writes -------------------------------------------------------------------------------------
+
+/** POST /v1/leads (manual "Add lead"). */
+export async function createLead(advocateId: string, input: CreateLeadBody): Promise<Lead> {
+  const id = await db.transaction().execute(async (trx) => {
+    const leadId = await repo.insertLead(trx, {
+      advocate_id: advocateId,
+      name: input.name,
+      phone_e164: input.phone ?? null,
+      email: input.email ?? null,
+      matter_type: input.matterType ?? null,
+      area: input.area ?? null,
+      source: input.source,
+      source_detail: input.sourceDetail ?? null,
+      enquiry: input.enquiry ?? null,
+    });
+    await repo.insertActivity(trx, {
+      lead_id: leadId,
+      actor_id: advocateId,
+      kind: 'created',
+      data: { source: input.source },
+    });
+    return leadId;
+  });
+  return loadLead(advocateId, id);
+}
+
+/** PATCH /v1/leads/:id: contact or enquiry fields (any stage). */
+export async function patchLead(advocateId: string, id: string, patch: PatchLeadBody) {
+  await db.transaction().execute(async (trx) => {
+    await ownLead(trx, advocateId, id, { forUpdate: true });
+    await repo.updateLead(trx, id, {
+      ...(patch.name !== undefined && { name: patch.name }),
+      ...(patch.phone !== undefined && { phone_e164: patch.phone }),
+      ...(patch.email !== undefined && { email: patch.email }),
+      ...(patch.matterType !== undefined && { matter_type: patch.matterType }),
+      ...(patch.area !== undefined && { area: patch.area }),
+      ...(patch.sourceDetail !== undefined && { source_detail: patch.sourceDetail }),
+      ...(patch.enquiry !== undefined && { enquiry: patch.enquiry }),
+    });
+  });
+  return loadLead(advocateId, id);
+}
+
+/** POST /v1/leads/:id/stage: Mark contacted, Close (Not a fit / lost / ...), Reopen. */
+export async function setStage(advocateId: string, id: string, body: StageBody): Promise<Lead> {
+  await db.transaction().execute(async (trx) => {
+    const row = await ownLead(trx, advocateId, id, { forUpdate: true });
+    const from = row.stage as LeadStage;
+    if (!canMove(from, body.stage)) throw stageInvalid(from, body.stage);
+
+    if (body.stage === 'closed') {
+      const cleared = await dropOpenEvents(trx, row);
+      await repo.updateLead(trx, id, {
+        ...stageSet(row, 'closed'),
+        closed_reason: body.reason!,
+        ...cleared,
+      });
+      await repo.insertActivity(trx, {
+        lead_id: id,
+        actor_id: advocateId,
+        kind: 'closed',
+        data: { from, reason: body.reason },
+      });
+      return;
+    }
+    // contacted: a first contact, or a reopen of a closed lead.
+    await repo.updateLead(trx, id, { ...stageSet(row, 'contacted'), closed_reason: null });
+    await repo.insertActivity(trx, {
+      lead_id: id,
+      actor_id: advocateId,
+      kind: from === 'closed' ? 'reopened' : 'stage_changed',
+      data: { from, to: 'contacted' },
+    });
+  });
+  return loadLead(advocateId, id);
+}
+
+/** POST /v1/leads/:id/activities: Call / WhatsApp / Chat taps and notes. */
+export async function logActivity(
+  advocateId: string,
+  id: string,
+  body: ActivityBody,
+): Promise<LeadActivity> {
+  return db.transaction().execute(async (trx) => {
+    const row = await ownLead(trx, advocateId, id, { forUpdate: true });
+    const activity = await repo.insertActivity(trx, {
+      lead_id: id,
+      actor_id: advocateId,
+      kind: body.kind,
+      text: body.text ?? null,
+    });
+    // A first contact moves a new lead to contacted.
+    if (row.stage === 'new' && (CONTACT_KINDS as readonly string[]).includes(body.kind)) {
+      await repo.updateLead(trx, id, stageSet(row, 'contacted'));
+      await repo.insertActivity(trx, {
+        lead_id: id,
+        actor_id: advocateId,
+        kind: 'stage_changed',
+        data: { from: 'new', to: 'contacted', by: body.kind },
+      });
+    }
+    return toTimelineEntry<LeadActivity['kind']>(activity);
+  });
+}
+
+/** POST /v1/leads/:id/consultation: books (or moves) the diary appointment; stage consultation. */
+export async function bookConsultation(
+  advocateId: string,
+  id: string,
+  body: ConsultationBody,
+): Promise<Lead> {
+  await db.transaction().execute(async (trx) => {
+    const row = await ownLead(trx, advocateId, id, { forUpdate: true });
+    const from = row.stage as LeadStage;
+    if (from !== 'consultation' && !canMove(from, 'consultation')) {
+      throw stageInvalid(from, 'consultation');
+    }
+    const title = `Consultation: ${row.name}`.slice(0, 200);
+    let eventId = row.diary_event_id;
+    if (eventId) {
+      await diaryRepo.updateEvent(trx, eventId, {
+        title,
+        starts_at: body.startsAt,
+        duration_min: body.durationMin,
+        place: body.place ?? null,
+      });
+    } else {
+      eventId = await diaryRepo.insertEvent(trx, {
+        advocate_id: advocateId,
+        kind: 'appointment',
+        title,
+        starts_at: body.startsAt,
+        duration_min: body.durationMin,
+        place: body.place ?? null,
+        note: null,
+        case_id: null,
+        remind_before_min: [...DIARY_DEFAULT_OFFSETS.appointment],
+      });
+    }
+    await syncEventReminders(trx, eventId);
+    await repo.updateLead(trx, id, {
+      ...stageSet(row, 'consultation'),
+      consultation_at: body.startsAt,
+      consultation_mode: body.mode,
+      diary_event_id: eventId,
+    });
+    await repo.insertActivity(trx, {
+      lead_id: id,
+      actor_id: advocateId,
+      kind: 'consultation_booked',
+      data: { startsAt: body.startsAt.toISOString(), mode: body.mode, eventId },
+    });
+  });
+  return loadLead(advocateId, id);
+}
+
+/** POST /v1/leads/:id/quote: fee sent; stage quoted (repeat updates the amount). */
+export async function quote(advocateId: string, id: string, body: QuoteBody): Promise<Lead> {
+  await db.transaction().execute(async (trx) => {
+    const row = await ownLead(trx, advocateId, id, { forUpdate: true });
+    const from = row.stage as LeadStage;
+    if (from !== 'quoted' && !canMove(from, 'quoted')) throw stageInvalid(from, 'quoted');
+    await repo.updateLead(trx, id, {
+      ...stageSet(row, 'quoted'),
+      fee_quoted_paise: body.amountPaise,
+    });
+    await repo.insertActivity(trx, {
+      lead_id: id,
+      actor_id: advocateId,
+      kind: 'quote_sent',
+      text: body.note ?? null,
+      data: { amountPaise: body.amountPaise },
+    });
+  });
+  return loadLead(advocateId, id);
+}
+
+/**
+ * POST /v1/leads/:id/convert: creates a Module 6 case with the lead's name and phone as the client
+ * (createCase), the enquiry as an internal case note; the lead becomes retained. Audited.
+ */
+export async function convert(
+  caller: Caller,
+  id: string,
+  body: ConvertBody,
+): Promise<{ caseId: string; lead: Lead }> {
+  const caseId = await db.transaction().execute(async (trx) => {
+    const row = await ownLead(trx, caller.userId, id, { forUpdate: true });
+    const from = row.stage as LeadStage;
+    if (!canMove(from, 'retained')) throw stageInvalid(from, 'retained');
+
+    const input: CreateCaseBody = {
+      title: body.title ?? row.name,
+      type: (body.caseType ?? row.matter_type ?? 'other') as CreateCaseBody['type'],
+      courtId: body.courtId ?? null,
+      client: { name: row.name, phone: row.phone_e164 },
+      inviteClient: false,
+    };
+    // TODO(Module 15): a client-app lead (client_user_id set) links the case to that client's
+    // account here (decided 16 Dec: Module 15 only). Never by phone match: linkInvitedCases stays
+    // unused.
+    const newCaseId = await createCase(trx, caller, input);
+    if (row.enquiry) {
+      await casesRepo.insertNote(trx, {
+        case_id: newCaseId,
+        author_id: caller.userId,
+        body: encrypt(`Enquiry (from lead): ${row.enquiry}`),
+        internal: true,
+      });
+    }
+    await dropEvent(trx, row.follow_up_event_id);
+    await repo.updateLead(trx, id, {
+      ...stageSet(row, 'retained'),
+      case_id: newCaseId,
+      follow_up_event_id: null,
+      follow_up_at: null,
+    });
+    await repo.insertActivity(trx, {
+      lead_id: id,
+      actor_id: caller.userId,
+      kind: 'converted',
+      data: { caseId: newCaseId },
+    });
+    await insertAudit(trx, {
+      actorType: 'user',
+      actorId: caller.userId,
+      action: 'lead.convert',
+      targetType: 'lead',
+      targetId: id,
+      ip: caller.ip,
+      meta: { caseId: newCaseId, from },
+    });
+    return newCaseId;
+  });
+  return { caseId, lead: await loadLead(caller.userId, id) };
+}
+
+/** POST /v1/leads/:id/reminder: follow-up reminder in the diary (+ lead.follow_up push); null clears. */
+export async function setReminder(advocateId: string, id: string, body: ReminderBody) {
+  await db.transaction().execute(async (trx) => {
+    const row = await ownLead(trx, advocateId, id, { forUpdate: true });
+    const stage = row.stage as LeadStage;
+    if (!isOpen(stage)) {
+      throw AppError.businessRule('LEAD_STAGE_INVALID', 'Follow-ups are only for open leads.', {
+        from: stage,
+        to: stage,
+        allowed: allowedFrom(stage),
+      });
+    }
+    if (body.at === null) {
+      await dropEvent(trx, row.follow_up_event_id);
+      await repo.updateLead(trx, id, { follow_up_event_id: null, follow_up_at: null });
+      return;
+    }
+    const title = `Follow up: ${row.name}`.slice(0, 200);
+    let eventId = row.follow_up_event_id;
+    if (eventId) {
+      await diaryRepo.updateEvent(trx, eventId, { title, starts_at: body.at });
+    } else {
+      eventId = await diaryRepo.insertEvent(trx, {
+        advocate_id: advocateId,
+        kind: 'reminder',
+        title,
+        starts_at: body.at,
+        duration_min: null,
+        place: null,
+        note: null,
+        case_id: null,
+        remind_before_min: [...DIARY_DEFAULT_OFFSETS.reminder],
+      });
+    }
+    await repo.updateLead(trx, id, { follow_up_event_id: eventId, follow_up_at: body.at });
+    // Reminders keyed to the diary event; lead.follow_up is picked from the link.
+    await syncEventReminders(trx, eventId);
+    await repo.insertActivity(trx, {
+      lead_id: id,
+      actor_id: advocateId,
+      kind: 'reminder_set',
+      data: { at: body.at.toISOString(), eventId },
+    });
+  });
+  return loadLead(advocateId, id);
+}
+
+/**
+ * POST /v1/leads/:id/refer: a copy of the lead for another advocate (source referral); this one
+ * is closed with `referred`. The target must be a verified advocate, active, not deleted, not
+ * blocked either way (else 422 LEAD_REFER_TARGET_INVALID); not yourself (422 LEAD_REFER_SELF).
+ */
+export async function refer(caller: Caller, id: string, body: ReferBody): Promise<Lead> {
+  if (body.advocateId === caller.userId) {
+    throw AppError.businessRule('LEAD_REFER_SELF', "You can't refer a lead to yourself.");
+  }
+  const newLeadId = await db.transaction().execute(async (trx) => {
+    const row = await ownLead(trx, caller.userId, id, { forUpdate: true });
+    const from = row.stage as LeadStage;
+    if (!canMove(from, 'closed')) throw stageInvalid(from, 'closed');
+
+    const target = await repo.findReferTarget(trx, body.advocateId);
+    const valid =
+      target !== undefined &&
+      target.role === 'advocate' &&
+      target.status === 'active' &&
+      target.deleted_at === null &&
+      target.deletion_requested_at === null &&
+      target.advocate_status === 'verified' &&
+      !(await isBlockedEitherWay(trx, caller.userId, body.advocateId));
+    if (!valid) {
+      throw AppError.businessRule(
+        'LEAD_REFER_TARGET_INVALID',
+        'You can refer a lead only to a verified advocate.',
+      );
+    }
+
+    const me = await trx
+      .selectFrom('users as u')
+      .leftJoin('advocate_profiles as ap', 'ap.user_id', 'u.id')
+      .select(['u.full_name', 'ap.roll_name'])
+      .where('u.id', '=', caller.userId)
+      .executeTakeFirst();
+    const referrer = me?.full_name ?? me?.roll_name ?? null;
+
+    const copyId = await repo.insertLead(trx, {
+      advocate_id: body.advocateId,
+      name: row.name,
+      phone_e164: row.phone_e164,
+      email: row.email,
+      matter_type: row.matter_type,
+      area: row.area,
+      source: 'referral',
+      source_detail: referrer ? `Adv. ${referrer}`.slice(0, 120) : null,
+      enquiry: row.enquiry,
+      referred_from_lead_id: row.id,
+    });
+    await repo.insertActivity(trx, {
+      lead_id: copyId,
+      actor_id: caller.userId,
+      kind: 'created',
+      text: body.note ?? null,
+      data: { source: 'referral', referredBy: caller.userId },
+    });
+
+    const cleared = await dropOpenEvents(trx, row);
+    await repo.updateLead(trx, id, {
+      ...stageSet(row, 'closed'),
+      closed_reason: 'referred',
+      ...cleared,
+    });
+    await repo.insertActivity(trx, {
+      lead_id: id,
+      actor_id: caller.userId,
+      kind: 'referred',
+      text: body.note ?? null,
+      data: { toAdvocateId: body.advocateId, leadId: copyId },
+    });
+    await insertAudit(trx, {
+      actorType: 'user',
+      actorId: caller.userId,
+      action: 'lead.refer',
+      targetType: 'lead',
+      targetId: id,
+      ip: caller.ip,
+      meta: { toAdvocateId: body.advocateId, newLeadId: copyId },
+    });
+    return copyId;
+  });
+
+  // After commit: the target's bell + badge. Generic text only (catalog), ids only in data.
+  await notify('lead.new', {
+    recipients: [body.advocateId],
+    data: { leadId: newLeadId },
+    dedupeKey: `lead.new:${newLeadId}`,
+  });
+  publish(`user:${body.advocateId}`, 'me:changed', { fields: ['counts'] });
+  return loadLead(caller.userId, id);
+}
+
+/** DELETE /v1/leads/:id: soft delete, restorable for 30 days. */
+export async function deleteLead(advocateId: string, id: string): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const row = await ownLead(trx, advocateId, id, { forUpdate: true });
+    const cleared = await dropOpenEvents(trx, row);
+    await repo.updateLead(trx, id, { ...cleared, deleted_at: new Date() });
+  });
+}
+
+/** POST /v1/leads/:id/restore: within 30 days of the delete; later → 404. */
+export async function restoreLead(advocateId: string, id: string): Promise<Lead> {
+  await db.transaction().execute(async (trx) => {
+    const row = await repo.findOwnLead(trx, advocateId, id, {
+      state: 'restorable',
+      forUpdate: true,
+    });
+    if (!row) throw leadNotFound();
+    await repo.updateLead(trx, id, { deleted_at: null });
+  });
+  return loadLead(advocateId, id);
+}

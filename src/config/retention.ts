@@ -4,7 +4,6 @@
  *
  * Rules owned by later modules are listed as they are built:
  *   notes (Module 13): deleted, restorable 30 days (spec-v2 §6.2)
- *   leads (Module 12): closed leads purged after a period still to be agreed (spec-v2 §5.5)
  *   sos_location_points (Module 11): 90 days (spec-v1 §12)
  */
 export const RETENTION = {
@@ -16,6 +15,13 @@ export const RETENTION = {
    * this window (POST /v1/admin/users/:id/restore).
    */
   deletedAccountsDays: 30,
+  /** Module 12: a deleted lead can be restored for 30 days, then it is purged (decided 16 Dec). */
+  deletedLeadsDays: 30,
+  /**
+   * Module 12 (spec-v2 §5.5, decided 16 Dec): closed leads are purged 24 months after closing.
+   * Retained leads are kept while their case exists, then follow the same rule.
+   */
+  closedLeadsMonths: 24,
   /** Module 9: push delivery records (who was sent what, when). */
   notificationDeliveriesDays: 90,
   /** Module 9: in-app notifications already read. Unread ones are kept. */

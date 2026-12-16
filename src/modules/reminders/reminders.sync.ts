@@ -92,6 +92,7 @@ async function syncEventRows(
     starts_at: Date;
     remind_before_min: number[];
     case_deleted_at: Date | null;
+    follow_up_lead_id?: string | null;
   }[],
 ) {
   for (const e of rows) {
@@ -103,10 +104,12 @@ async function syncEventRows(
       userId: e.advocate_id,
       sourceType: 'diary_event',
       sourceId: e.id,
-      type: 'diary.reminder',
+      type: e.follow_up_lead_id ? 'lead.follow_up' : 'diary.reminder',
       reminders: eventReminderTimes(new Date(e.starts_at), e.remind_before_min).map((t) => ({
         fireAt: t.fireAt,
-        data: { eventId: e.id, caseId: e.case_id, offsetMin: t.offsetMin },
+        data: e.follow_up_lead_id
+          ? { leadId: e.follow_up_lead_id, eventId: e.id, offsetMin: t.offsetMin }
+          : { eventId: e.id, caseId: e.case_id, offsetMin: t.offsetMin },
       })),
     });
   }
@@ -124,6 +127,16 @@ const eventQuery = (trx: Executor) =>
       'e.remind_before_min',
       'c.deleted_at as case_deleted_at',
     ])
+    // A lead's follow-up event pushes lead.follow_up (decided 16 Dec, architecture §3.1).
+    .select((eb) =>
+      eb
+        .selectFrom('leads as ld')
+        .select('ld.id')
+        .whereRef('ld.follow_up_event_id', '=', 'e.id')
+        .where('ld.deleted_at', 'is', null)
+        .limit(1)
+        .as('follow_up_lead_id'),
+    )
     .where('e.kind', 'in', ['appointment', 'reminder']);
 
 /** One diary event: reminders at startsAt − each offset, unless its case is deleted. */

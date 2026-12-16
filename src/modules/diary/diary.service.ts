@@ -2,12 +2,12 @@ import { DIARY_DEFAULT_OFFSETS } from '../../config/reminders.js';
 import { db } from '../../db/kysely.js';
 import { AppError } from '../../lib/errors.js';
 import { addCalendarDays, istDateOf, istMidnight, todayIst } from '../../lib/istDate.js';
-import type { Executor } from '../auth/auth.repo.js';
-import { findOwnLiveCase } from '../cases/case-access.js';
+import { assertOwnLiveCase, findOwnLiveCase } from '../cases/case-access.js';
 import { bodyFieldError, caseNotFound, iso } from '../cases/cases.errors.js';
 import * as courtsRepo from '../courts/courts.repo.js';
 import { courtTier } from '../courts/courts.service.js';
 import { cancelReminders } from '../reminders/reminders.service.js';
+import { syncLeadFromEvent } from '../leads/leads.repo.js';
 import { syncEventReminders } from '../reminders/reminders.sync.js';
 import * as repo from './diary.repo.js';
 import type {
@@ -83,7 +83,11 @@ function toEventItem(row: repo.DiaryEventRow): DiaryItem {
         ? { id: row.case_id, title: row.case_title, caseNo: row.case_no }
         : null,
     hearing: null,
-    event: { remindBeforeMin: row.remind_before_min, limitationCalcId: row.limitation_calc_id },
+    event: {
+      remindBeforeMin: row.remind_before_min,
+      limitationCalcId: row.limitation_calc_id,
+      leadId: row.lead_id,
+    },
     holiday: null,
   };
 }
@@ -103,6 +107,7 @@ export function toDiaryEvent(row: repo.DiaryEventRow): DiaryEvent {
         : null,
     remindBeforeMin: row.remind_before_min,
     limitationCalcId: row.limitation_calc_id,
+    leadId: row.lead_id,
     createdAt: iso(row.created_at)!,
     updatedAt: iso(row.updated_at)!,
   };
@@ -252,10 +257,6 @@ export async function getToday(advocateId: string): Promise<DiaryToday> {
 
 // --- Events -----------------------------------------------------------------------------------
 
-async function assertOwnLiveCase(executor: Executor, advocateId: string, caseId: string) {
-  if (!(await findOwnLiveCase(executor, advocateId, caseId))) throw caseNotFound();
-}
-
 async function loadEvent(advocateId: string, id: string): Promise<DiaryEvent> {
   const row = await repo.findOwnEvent(db, advocateId, id);
   if (!row) throw eventNotFound();
@@ -309,6 +310,10 @@ export async function updateEvent(
       ...(patch.remindBeforeMin !== undefined && { remind_before_min: patch.remindBeforeMin }),
     });
     await syncEventReminders(trx, id);
+    // A lead's consultation / follow-up keeps its time in step (Module 12).
+    if (patch.startsAt !== undefined) {
+      await syncLeadFromEvent(trx, id, new Date(patch.startsAt));
+    }
   });
   return loadEvent(advocateId, id);
 }
@@ -319,6 +324,7 @@ export async function deleteEvent(advocateId: string, id: string): Promise<void>
     const row = await repo.findOwnEvent(trx, advocateId, id, { forUpdate: true });
     if (!row) throw eventNotFound();
     await cancelReminders(trx, 'diary_event', id);
+    await syncLeadFromEvent(trx, id, null);
     await repo.deleteEvent(trx, id);
   });
 }

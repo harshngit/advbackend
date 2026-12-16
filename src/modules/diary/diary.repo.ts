@@ -63,6 +63,21 @@ const eventQuery = (db: Executor, advocateId: string) =>
         .limit(1)
         .as('limitation_calc_id'),
     )
+    // The lead this entry belongs to (Module 12: consultation appointment or follow-up), if any.
+    .select((eb) =>
+      eb
+        .selectFrom('leads as ld')
+        .select('ld.id')
+        .where((w) =>
+          w.or([
+            w('ld.diary_event_id', '=', w.ref('e.id')),
+            w('ld.follow_up_event_id', '=', w.ref('e.id')),
+          ]),
+        )
+        .where('ld.deleted_at', 'is', null)
+        .limit(1)
+        .as('lead_id'),
+    )
     .where('e.advocate_id', '=', advocateId)
     .where('e.kind', 'in', ['appointment', 'reminder'])
     // An event linked to a deleted case is hidden with it.

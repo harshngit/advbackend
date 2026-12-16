@@ -309,7 +309,7 @@ export const NOTIFICATION_EVENTS = {
     pushText: same({ title: 'You were invited to Advo360', body: null }),
   },
 
-  // --- Later modules (defined now, emitted when built) -----------------------------------------
+  // --- Module 12: Leads (advocate only; generic text, never the person's name or matter) --------
   'lead.new': {
     recipients: 'advocate',
     channels: ['push'],
@@ -319,7 +319,7 @@ export const NOTIFICATION_EVENTS = {
     group: 'work',
     roles: ['advocate'],
     prefsEditable: true,
-    live: false,
+    live: true,
     deepLink: (d) => (d.leadId ? link(`leads/${str(d.leadId)}`) : link('leads')),
     inAppText: same({ title: 'New enquiry', body: null }),
     pushText: same({ title: 'New enquiry', body: 'Open Advo360 to see it.' }),
@@ -333,11 +333,13 @@ export const NOTIFICATION_EVENTS = {
     group: 'work',
     roles: ['advocate'],
     prefsEditable: true,
-    live: false,
+    live: true,
     deepLink: (d) => (d.leadId ? link(`leads/${str(d.leadId)}`) : link('leads')),
     inAppText: same({ title: 'Follow up today', body: null }),
     pushText: same({ title: 'Follow up today', body: 'You have a lead to follow up.' }),
   },
+
+  // --- Later modules (defined now, emitted when built) -----------------------------------------
   'note.reminder': {
     recipients: 'note owner',
     channels: ['push'],

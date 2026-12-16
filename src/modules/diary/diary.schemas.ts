@@ -124,6 +124,8 @@ export const diaryEventPart = z.object({
   remindBeforeMin: z.array(z.number().int()),
   /** Set when the entry is the last date of a saved limitation calculation. */
   limitationCalcId: z.string().uuid().nullable(),
+  /** Set when the entry is a lead's consultation or follow-up (Module 12). */
+  leadId: z.string().uuid().nullable(),
 });
 
 export const diaryHoliday = z.object({
@@ -172,6 +174,7 @@ export const diaryEvent = z.object({
   case: caseRef.nullable(),
   remindBeforeMin: z.array(z.number().int()),
   limitationCalcId: z.string().uuid().nullable(),
+  leadId: z.string().uuid().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

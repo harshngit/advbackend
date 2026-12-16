@@ -524,6 +524,46 @@ export interface Jobs {
   updated_at: Generated<Timestamp>;
 }
 
+export interface LeadActivities {
+  actor_id: string | null;
+  at: Generated<Timestamp>;
+  data: Generated<Json>;
+  id: Generated<string>;
+  kind: string;
+  lead_id: string;
+  text: string | null;
+}
+
+export interface Leads {
+  advocate_id: string;
+  area: string | null;
+  case_id: string | null;
+  client_user_id: string | null;
+  closed_reason: string | null;
+  consultation_at: Timestamp | null;
+  consultation_mode: string | null;
+  consultation_request_id: string | null;
+  created_at: Generated<Timestamp>;
+  deleted_at: Timestamp | null;
+  diary_event_id: string | null;
+  email: string | null;
+  enquiry: string | null;
+  fee_quoted_paise: Int8 | null;
+  follow_up_at: Timestamp | null;
+  follow_up_event_id: string | null;
+  id: Generated<string>;
+  matter_type: string | null;
+  name: string;
+  phone_e164: string | null;
+  received_at: Generated<Timestamp>;
+  referred_from_lead_id: string | null;
+  source: string;
+  source_detail: string | null;
+  stage: Generated<string>;
+  stage_changed_at: Generated<Timestamp>;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface LegalUpdates {
   body_md: string;
   category: string;
@@ -1067,6 +1107,8 @@ export interface DB {
   job_applications: JobApplications;
   job_runs: JobRuns;
   jobs: Jobs;
+  lead_activities: LeadActivities;
+  leads: Leads;
   legal_updates: LegalUpdates;
   limitation_calcs: LimitationCalcs;
   limitation_rules: LimitationRules;

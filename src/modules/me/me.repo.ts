@@ -80,6 +80,18 @@ export async function countUnreadChatThreads(db: Executor, userId: string): Prom
   return Number(row.n);
 }
 
+/** Leads in stage `new`, not deleted (the Leads tile badge, spec-v2 §5 / §4.3). */
+export async function countNewLeads(db: Executor, advocateId: string): Promise<number> {
+  const row = await db
+    .selectFrom('leads')
+    .select((eb) => eb.fn.countAll<string>().as('n'))
+    .where('advocate_id', '=', advocateId)
+    .where('stage', '=', 'new')
+    .where('deleted_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  return Number(row.n);
+}
+
 export async function countPendingConsultations(db: Executor, advocateId: string): Promise<number> {
   const row = await db
     .selectFrom('consultation_requests')

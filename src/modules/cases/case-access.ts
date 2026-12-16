@@ -1,5 +1,6 @@
 import { sql } from 'kysely';
 import type { Executor } from '../auth/auth.repo.js';
+import { caseNotFound } from './cases.errors.js';
 import { findOwnCase, type CaseRowWithNext } from './cases.repo.js';
 
 /**
@@ -23,6 +24,18 @@ export function findOwnLiveCase(
   options: { forUpdate?: boolean } = {},
 ): Promise<CaseRowWithNext | undefined> {
   return findOwnCase(db, advocateId, caseId, { state: 'live', ...options });
+}
+
+/**
+ * The one "own live case" check for modules that link to a case (diary, limitation, leads, notes):
+ * another advocate's case, a deleted one or a missing one → 404 NOT_FOUND.
+ */
+export async function assertOwnLiveCase(
+  db: Executor,
+  advocateId: string,
+  caseId: string,
+): Promise<void> {
+  if (!(await findOwnLiveCase(db, advocateId, caseId))) throw caseNotFound();
 }
 
 /** Cases a client may see (Module 15 builds its routes on this). */

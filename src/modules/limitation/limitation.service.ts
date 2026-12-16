@@ -4,8 +4,8 @@ import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { istDateOf, istDateTimeToUtc, todayIst } from '../../lib/istDate.js';
 import type { Executor } from '../auth/auth.repo.js';
-import { findOwnLiveCase } from '../cases/case-access.js';
-import { bodyFieldError, caseNotFound, iso } from '../cases/cases.errors.js';
+import { assertOwnLiveCase } from '../cases/case-access.js';
+import { bodyFieldError, iso } from '../cases/cases.errors.js';
 import { loadCourtCalendar } from '../courts/courts.calendar.js';
 import { findActiveCourt } from '../courts/courts.repo.js';
 import * as diaryRepo from '../diary/diary.repo.js';
@@ -211,10 +211,6 @@ function toSaved(row: repo.CalcRow): SavedCalc {
     createdAt: iso(row.created_at)!,
     updatedAt: iso(row.updated_at)!,
   };
-}
-
-async function assertOwnLiveCase(executor: Executor, advocateId: string, caseId: string) {
-  if (!(await findOwnLiveCase(executor, advocateId, caseId))) throw caseNotFound();
 }
 
 const diaryTitle = (title: string) => `Last date: ${title}`.slice(0, 200);

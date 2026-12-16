@@ -22,10 +22,11 @@ export async function getMe(userId: string): Promise<MeResponse> {
   // The auth middleware already rejects deleted / suspended accounts; this covers a race.
   if (!subject || subject.status !== 'active') throw AppError.unauthenticated();
 
-  const [notifications, unreadChat, clientRequests, storage] = await Promise.all([
+  const [notifications, unreadChat, clientRequests, newLeads, storage] = await Promise.all([
     repo.countUnreadNotifications(db, userId),
     repo.countUnreadChatThreads(db, userId),
     subject.role === 'advocate' ? repo.countPendingConsultations(db, userId) : Promise.resolve(0),
+    subject.role === 'advocate' ? repo.countNewLeads(db, userId) : Promise.resolve(0),
     repo.getStorage(db, userId),
   ]);
 
@@ -34,7 +35,7 @@ export async function getMe(userId: string): Promise<MeResponse> {
     counts: {
       unreadChat,
       notifications,
-      newLeads: 0, // TODO(Module 12, Leads): count leads in stage 'new' once the leads table exists
+      newLeads,
       clientRequests,
     },
     storage: {

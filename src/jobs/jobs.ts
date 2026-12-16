@@ -6,6 +6,7 @@ import { istDateOf, istDateTimeToUtc, addCalendarDays } from '../lib/istDate.js'
 import { NEARBY } from '../config/nearby.js';
 import { deleteStaleLiveLocations } from '../modules/advocates/locations.repo.js';
 import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
+import { countLeadsToPurge, purgeLeads } from '../modules/leads/leads.repo.js';
 import { runSosRetention } from '../modules/sos/sos.retention.js';
 import {
   runVerificationRetention,
@@ -68,6 +69,19 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
         return { wouldDelete: n };
       }
       return { deleted: await purgeDeletedCases(db) };
+    },
+  },
+  {
+    name: 'purge.leads',
+    description:
+      `Erase leads deleted more than ${RETENTION.deletedLeadsDays} days ago, and closed leads ` +
+      `${RETENTION.closedLeadsMonths} months after closing (retained: once their case is gone)`,
+    schedule: { kind: 'daily', at: '03:20' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return { wouldDelete: await countLeadsToPurge(db) };
+      return { deleted: await purgeLeads(db) };
     },
   },
   {
