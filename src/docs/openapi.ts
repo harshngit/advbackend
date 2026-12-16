@@ -22,6 +22,7 @@ import * as documentsSchemas from '../modules/documents/documents.schemas.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
 import * as leadsSchemas from '../modules/leads/leads.schemas.js';
+import * as notesSchemas from '../modules/my-notes/notes.schemas.js';
 import * as limitationSchemas from '../modules/limitation/limitation.schemas.js';
 import * as meSchemas from '../modules/me/me.schemas.js';
 import * as notifAdmin from '../modules/notifications/notifications.admin.js';
@@ -2837,6 +2838,146 @@ registry.registerPath({
   security: secured,
   request: { ...leadId, ...idempotencyHeader, ...body(leadsSchemas.referBody) },
   responses: { 200: leadOk('This lead, now closed'), ...errors(400, 401, 403, 404, 422) },
+});
+
+// ---------------------------------------------------------------------------
+// Module 13: My notes (/v1/notes) — spec-v2 §6
+// ---------------------------------------------------------------------------
+const NOTES = ['My notes'];
+const NoteSchema = registry.register('Note', notesSchemas.noteSchema);
+const noteAccess =
+  " Advocates only, verified or not (client → 403 FORBIDDEN). Owner only: another advocate's " +
+  'note, a deleted one or a missing one → 404. Private: never shown to clients or admins, never ' +
+  'in push text or logs.';
+const conflictNote =
+  ' ifEditedAt = the editedAt you last received; if the note changed since → 409 NOTE_CONFLICT ' +
+  'with details.note = the current note (show "Changed on another device").';
+const noteId = { params: notesSchemas.noteParams };
+const noteOk = (description: string) => json(NoteSchema, description);
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/notes',
+  tags: NOTES,
+  summary: 'List your notes (pinned first, then most recently edited)',
+  description:
+    'Filters: tag, caseId (only while that case is live), pinned (true|false). q: full-text prefix ' +
+    'search over the title, body and checklist items (every word must match the start of a word; ' +
+    'English, Marathi, Hindi). deleted=true → "Recently deleted" (deleted within 30 days, newest ' +
+    'delete first, with deletedAt). Page with nextCursor.' +
+    noteAccess,
+  security: secured,
+  request: { query: notesSchemas.listNotesQuery },
+  responses: { 200: json(page(NoteSchema), 'Notes'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/notes',
+  tags: NOTES,
+  summary: 'Create a note (text and/or checklist)',
+  description:
+    'At least a title, some body text or one checklist item. tag: general (default) | arguments | ' +
+    'todo | client_call | court | research. checklist: up to 200 items { id (1–40, unique, made by ' +
+    'the app), text (1–500), done }. caseId: your own live case (else 404). Accepts ' +
+    'Idempotency-Key.' +
+    noteAccess,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(notesSchemas.createNoteBody) },
+  responses: { 201: noteOk('Created'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/notes/{id}',
+  tags: NOTES,
+  summary: 'A note',
+  description:
+    'case is null while the linked case is deleted (it shows again if the case is restored). ' +
+    'voice has no URL: GET /v1/files/{fileId}/url.' +
+    noteAccess,
+  security: secured,
+  request: noteId,
+  responses: { 200: noteOk('Note'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/notes/{id}',
+  tags: NOTES,
+  summary: 'Edit a note, or pin / unpin it',
+  description:
+    'Content fields: title, body, tag, caseId (null clears), checklist (the whole array). They need ' +
+    'ifEditedAt (missing → 400) and move editedAt.' +
+    conflictNote +
+    ' pinned alone needs no ifEditedAt and does not change editedAt.' +
+    noteAccess,
+  security: secured,
+  request: { ...noteId, ...body(notesSchemas.patchNoteBody) },
+  responses: {
+    200: noteOk('Updated'),
+    409: json(ErrorBody, 'NOTE_CONFLICT (details.note = the current note)'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/notes/{id}',
+  tags: NOTES,
+  summary: 'Delete a note (restorable for 30 days)',
+  description:
+    'Soft delete; its reminder is removed from the diary (no push). Purged 30 days later with its ' +
+    'voice recording.' +
+    noteAccess,
+  security: secured,
+  request: noteId,
+  responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/notes/{id}/restore',
+  tags: NOTES,
+  summary: 'Restore a deleted note (within 30 days)',
+  description:
+    'Not deleted, or deleted more than 30 days ago → 404. A reminder still in the future comes ' +
+    'back; one whose time has passed does not.' +
+    noteAccess,
+  security: secured,
+  request: noteId,
+  responses: { 200: noteOk('Restored'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/notes/{id}/reminder',
+  tags: NOTES,
+  summary: 'Set, move or remove the note reminder',
+  description:
+    'at: a future time within a year, or null to remove. One reminder per note: a diary reminder ' +
+    '(event.noteId set) with a note.reminder push at that time; the push text is always generic. ' +
+    'Moving or deleting it in the Diary updates reminderAt. Needs no ifEditedAt; editedAt does not ' +
+    'change.' +
+    noteAccess,
+  security: secured,
+  request: { ...noteId, ...body(notesSchemas.reminderBody) },
+  responses: { 200: noteOk('Updated'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/notes/{id}/voice',
+  tags: NOTES,
+  summary: 'Attach, replace or remove the voice note',
+  description:
+    'fileId: a finished upload of yours with purpose note_voice (m4a/aac/mp3, up to 10 min and ' +
+    '15 MB; send durationSec when uploading), or null to remove. Wrong purpose → 400; not yours → ' +
+    '404; upload not finished → 409 UPLOAD_NOT_COMPLETE; attached to another note → 409 ' +
+    'FILE_IN_USE. A replaced or removed recording is deleted and its space returned. No ' +
+    'transcription.' +
+    conflictNote +
+    noteAccess,
+  security: secured,
+  request: { ...noteId, ...body(notesSchemas.voiceBody) },
+  responses: {
+    200: noteOk('Updated'),
+    409: json(ErrorBody, 'NOTE_CONFLICT / UPLOAD_NOT_COMPLETE / FILE_IN_USE'),
+    ...errors(400, 401, 403, 404),
+  },
 });
 
 // ---------------------------------------------------------------------------

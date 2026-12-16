@@ -64,6 +64,7 @@ describe('OpenAPI route coverage', () => {
     expect(routes).toContain('POST /v1/auth/login');
     expect(routes).toContain('GET /health');
     expect(routes).toContain('POST /v1/leads/{id}/convert');
+    expect(routes).toContain('PUT /v1/notes/{id}/voice');
   });
 
   it('documents every registered route', () => {

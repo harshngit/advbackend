@@ -7,8 +7,8 @@ import { PURPOSES, type PurposeRule } from './purposes.js';
 /**
  * Who may download a file (GET /v1/files/:id/url), in one place (plans/00-architecture.md §3.3).
  * A caller may read a file when ANY rule says yes; otherwise the route answers 404.
- * Later modules add their rule here: note voice (13, owner only = covered), chat members (16),
- * post media (18).
+ * Later modules add their rule here: chat members (16), post media (18). Note voice (Module 13) is
+ * owner only: the uploader rule below covers it (only the owner can attach their own file).
  */
 export interface FileReader {
   userId: string;

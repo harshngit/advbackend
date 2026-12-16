@@ -8,6 +8,7 @@ import * as courtsRepo from '../courts/courts.repo.js';
 import { courtTier } from '../courts/courts.service.js';
 import { cancelReminders } from '../reminders/reminders.service.js';
 import { syncLeadFromEvent } from '../leads/leads.repo.js';
+import { syncNoteFromEvent } from '../my-notes/notes.repo.js';
 import { syncEventReminders } from '../reminders/reminders.sync.js';
 import * as repo from './diary.repo.js';
 import type {
@@ -87,6 +88,7 @@ function toEventItem(row: repo.DiaryEventRow): DiaryItem {
       remindBeforeMin: row.remind_before_min,
       limitationCalcId: row.limitation_calc_id,
       leadId: row.lead_id,
+      noteId: row.note_id,
     },
     holiday: null,
   };
@@ -108,6 +110,7 @@ export function toDiaryEvent(row: repo.DiaryEventRow): DiaryEvent {
     remindBeforeMin: row.remind_before_min,
     limitationCalcId: row.limitation_calc_id,
     leadId: row.lead_id,
+    noteId: row.note_id,
     createdAt: iso(row.created_at)!,
     updatedAt: iso(row.updated_at)!,
   };
@@ -310,9 +313,11 @@ export async function updateEvent(
       ...(patch.remindBeforeMin !== undefined && { remind_before_min: patch.remindBeforeMin }),
     });
     await syncEventReminders(trx, id);
-    // A lead's consultation / follow-up keeps its time in step (Module 12).
+    // A lead's consultation / follow-up (Module 12) and a note's reminder (Module 13) keep their
+    // time in step.
     if (patch.startsAt !== undefined) {
       await syncLeadFromEvent(trx, id, new Date(patch.startsAt));
+      await syncNoteFromEvent(trx, id, new Date(patch.startsAt));
     }
   });
   return loadEvent(advocateId, id);
@@ -325,6 +330,7 @@ export async function deleteEvent(advocateId: string, id: string): Promise<void>
     if (!row) throw eventNotFound();
     await cancelReminders(trx, 'diary_event', id);
     await syncLeadFromEvent(trx, id, null);
+    await syncNoteFromEvent(trx, id, null);
     await repo.deleteEvent(trx, id);
   });
 }

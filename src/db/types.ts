@@ -640,6 +640,25 @@ export interface Messages {
   updated_at: Generated<Timestamp>;
 }
 
+export interface Notes {
+  body: Generated<string>;
+  case_id: string | null;
+  checklist: Generated<Json>;
+  created_at: Generated<Timestamp>;
+  deleted_at: Timestamp | null;
+  edited_at: Generated<Timestamp>;
+  id: Generated<string>;
+  owner_id: string;
+  pinned: Generated<boolean>;
+  reminder_at: Timestamp | null;
+  reminder_event_id: string | null;
+  search: Generated<string | null>;
+  tag: Generated<string>;
+  title: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  voice_file_id: string | null;
+}
+
 export interface NotificationDeliveries {
   attempts: Generated<number>;
   body: string | null;
@@ -1113,6 +1132,7 @@ export interface DB {
   limitation_calcs: LimitationCalcs;
   limitation_rules: LimitationRules;
   messages: Messages;
+  notes: Notes;
   notification_deliveries: NotificationDeliveries;
   notification_prefs: NotificationPrefs;
   notification_settings: NotificationSettings;

@@ -93,6 +93,7 @@ async function syncEventRows(
     remind_before_min: number[];
     case_deleted_at: Date | null;
     follow_up_lead_id?: string | null;
+    reminder_note_id?: string | null;
   }[],
 ) {
   for (const e of rows) {
@@ -104,12 +105,18 @@ async function syncEventRows(
       userId: e.advocate_id,
       sourceType: 'diary_event',
       sourceId: e.id,
-      type: e.follow_up_lead_id ? 'lead.follow_up' : 'diary.reminder',
+      type: e.follow_up_lead_id
+        ? 'lead.follow_up'
+        : e.reminder_note_id
+          ? 'note.reminder'
+          : 'diary.reminder',
       reminders: eventReminderTimes(new Date(e.starts_at), e.remind_before_min).map((t) => ({
         fireAt: t.fireAt,
         data: e.follow_up_lead_id
           ? { leadId: e.follow_up_lead_id, eventId: e.id, offsetMin: t.offsetMin }
-          : { eventId: e.id, caseId: e.case_id, offsetMin: t.offsetMin },
+          : e.reminder_note_id
+            ? { noteId: e.reminder_note_id, eventId: e.id, offsetMin: t.offsetMin }
+            : { eventId: e.id, caseId: e.case_id, offsetMin: t.offsetMin },
       })),
     });
   }
@@ -136,6 +143,16 @@ const eventQuery = (trx: Executor) =>
         .where('ld.deleted_at', 'is', null)
         .limit(1)
         .as('follow_up_lead_id'),
+    )
+    // A note's reminder event pushes note.reminder (Module 13, same rule).
+    .select((eb) =>
+      eb
+        .selectFrom('notes as nt')
+        .select('nt.id')
+        .whereRef('nt.reminder_event_id', '=', 'e.id')
+        .where('nt.deleted_at', 'is', null)
+        .limit(1)
+        .as('reminder_note_id'),
     )
     .where('e.kind', 'in', ['appointment', 'reminder']);
 

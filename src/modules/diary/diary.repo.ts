@@ -78,6 +78,16 @@ const eventQuery = (db: Executor, advocateId: string) =>
         .limit(1)
         .as('lead_id'),
     )
+    // The note this reminder belongs to (Module 13), if any.
+    .select((eb) =>
+      eb
+        .selectFrom('notes as nt')
+        .select('nt.id')
+        .whereRef('nt.reminder_event_id', '=', 'e.id')
+        .where('nt.deleted_at', 'is', null)
+        .limit(1)
+        .as('note_id'),
+    )
     .where('e.advocate_id', '=', advocateId)
     .where('e.kind', 'in', ['appointment', 'reminder'])
     // An event linked to a deleted case is hidden with it.

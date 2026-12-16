@@ -277,12 +277,27 @@ export async function deleteFile(caller: Caller, fileId: string): Promise<void> 
         'This file is still in use. Remove it from where it is used first.',
       );
     }
-    await repo.softDelete(trx, file.id);
-    const rule = purposeRule(file.purpose as FilePurpose);
-    if (rule.countsTowardQuota && file.upload_status === 'uploaded') {
-      await repo.subtractUsage(trx, caller.userId, Number(file.size_bytes));
-    }
+    await softDeleteWithQuota(trx, file);
   });
+}
+
+/** Soft delete + quota back (the stored bytes are removed by the cleanup script). */
+async function softDeleteWithQuota(trx: authRepo.Executor, file: repo.FileRow): Promise<void> {
+  await repo.softDelete(trx, file.id);
+  const rule = purposeRule(file.purpose as FilePurpose);
+  if (rule.countsTowardQuota && file.upload_status === 'uploaded' && file.owner_id) {
+    await repo.subtractUsage(trx, file.owner_id, Number(file.size_bytes));
+  }
+}
+
+/**
+ * For features that drop a file they own (a replaced or removed note voice, a purged note): the
+ * same soft delete + quota back as DELETE /v1/files/:id, without the in-use check. Call it after
+ * the feature row no longer points at the file. A missing or already deleted file is a no-op.
+ */
+export async function releaseFile(trx: authRepo.Executor, fileId: string): Promise<void> {
+  const file = await repo.findLiveFile(trx, fileId, { forUpdate: true });
+  if (file) await softDeleteWithQuota(trx, file);
 }
 
 /**

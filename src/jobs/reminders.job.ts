@@ -114,6 +114,10 @@ async function build(r: DueReminder): Promise<Built | null> {
         kind: e.kind,
         date: istDateOf(startsAt),
         startsAt: startsAt.toISOString(),
+        // A note's reminder (Module 13) opens the note.
+        ...(r.type === 'note.reminder' && typeof r.data.noteId === 'string'
+          ? { noteId: r.data.noteId }
+          : {}),
       },
       context: { eventTitle: e.title, caseTitle: e.case_title, time: istTime(startsAt) },
     };

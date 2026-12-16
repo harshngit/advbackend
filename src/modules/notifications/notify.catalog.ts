@@ -339,7 +339,7 @@ export const NOTIFICATION_EVENTS = {
     pushText: same({ title: 'Follow up today', body: 'You have a lead to follow up.' }),
   },
 
-  // --- Later modules (defined now, emitted when built) -----------------------------------------
+  // --- Module 13: My notes (advocate only; generic text, never the note's title or body) --------
   'note.reminder': {
     recipients: 'note owner',
     channels: ['push'],
@@ -347,14 +347,16 @@ export const NOTIFICATION_EVENTS = {
     inApp: true,
     label: 'Note reminders',
     group: 'reminders',
-    roles: ['advocate', 'client'],
+    roles: ['advocate'],
     prefsEditable: true,
-    live: false,
+    live: true,
     deepLink: (d) => (d.noteId ? link(`notes/${str(d.noteId)}`) : null),
     // Never the note text.
     inAppText: same({ title: 'Note reminder', body: null }),
     pushText: same({ title: 'Note reminder', body: 'Open Advo360 to see your note.' }),
   },
+
+  // --- Later modules (defined now, emitted when built) -----------------------------------------
   'sos.incoming': {
     recipients: 'advocates in the band',
     channels: ['push'],

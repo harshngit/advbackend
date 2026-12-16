@@ -7,6 +7,8 @@ import { NEARBY } from '../config/nearby.js';
 import { deleteStaleLiveLocations } from '../modules/advocates/locations.repo.js';
 import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
 import { countLeadsToPurge, purgeLeads } from '../modules/leads/leads.repo.js';
+import { countNotesToPurge } from '../modules/my-notes/notes.repo.js';
+import { purgeExpiredNotes } from '../modules/my-notes/notes.service.js';
 import { runSosRetention } from '../modules/sos/sos.retention.js';
 import {
   runVerificationRetention,
@@ -82,6 +84,19 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     run: async (mode) => {
       if (mode === 'report') return { wouldDelete: await countLeadsToPurge(db) };
       return { deleted: await purgeLeads(db) };
+    },
+  },
+  {
+    name: 'purge.notes',
+    description:
+      `Erase notes deleted more than ${RETENTION.deletedNotesDays} days ago (their voice files ` +
+      'are released: soft delete + quota back; files.cleanup removes the bytes)',
+    schedule: { kind: 'daily', at: '03:25' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return { wouldDelete: await countNotesToPurge(db) };
+      return purgeExpiredNotes();
     },
   },
   {

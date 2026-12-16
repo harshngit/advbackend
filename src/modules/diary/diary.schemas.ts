@@ -126,6 +126,8 @@ export const diaryEventPart = z.object({
   limitationCalcId: z.string().uuid().nullable(),
   /** Set when the entry is a lead's consultation or follow-up (Module 12). */
   leadId: z.string().uuid().nullable(),
+  /** Set when the entry is a note's reminder (Module 13). */
+  noteId: z.string().uuid().nullable(),
 });
 
 export const diaryHoliday = z.object({
@@ -175,6 +177,7 @@ export const diaryEvent = z.object({
   remindBeforeMin: z.array(z.number().int()),
   limitationCalcId: z.string().uuid().nullable(),
   leadId: z.string().uuid().nullable(),
+  noteId: z.string().uuid().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
