@@ -102,6 +102,10 @@ describe('GET /v1/advocates/me', () => {
       advocateStatus: 'not_started',
       available: true,
       openToWork: false,
+      chamberLocation: null,
+      locationSharing: true,
+      sosRadiusKm: 10,
+      liveLocationFreshUntil: null,
       stats: { cases: 0, sosResponded: 0, connections: 0 },
     });
   });

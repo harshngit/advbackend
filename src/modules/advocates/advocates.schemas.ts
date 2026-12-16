@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { practiceAreasSchema } from '../../config/practice-areas.js';
 import { plainTextField } from '../../lib/plainText.js';
 import { bioField, languagesField } from '../me/me.schemas.js';
+import { chamberLocationField } from './nearby.schemas.js';
 
 export const CHAMBER_ADDRESS_MAX = 200;
 
@@ -14,6 +15,7 @@ const editable = {
   languages: languagesField,
   openToWork: z.boolean(),
   primaryCourtId: z.string().uuid(),
+  chamberLocation: chamberLocationField,
 };
 const EDITABLE_KEYS = new Set(Object.keys(editable));
 
@@ -49,6 +51,7 @@ export const patchAdvocateMeBody = z
     languages: value.languages,
     openToWork: value.openToWork,
     primaryCourtId: value.primaryCourtId,
+    chamberLocation: value.chamberLocation,
   }));
 
 export type PatchAdvocateMeBody = z.infer<typeof patchAdvocateMeBody>;

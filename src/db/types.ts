@@ -84,9 +84,13 @@ export interface AdvocateProfiles {
   bar_association_id: string | null;
   bio: string | null;
   chamber_address: string | null;
+  chamber_area: string | null;
+  chamber_location: string | null;
+  chamber_place_id: string | null;
   created_at: Generated<Timestamp>;
   enrolment_no: string | null;
   enrolment_year: number | null;
+  location_sharing: Generated<boolean>;
   open_to_work: Generated<boolean>;
   practice_areas: Generated<string[]>;
   primary_court_id: string | null;

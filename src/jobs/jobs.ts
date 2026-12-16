@@ -3,6 +3,8 @@ import { env } from '../config/env.js';
 import { RETENTION } from '../config/retention.js';
 import { db } from '../db/kysely.js';
 import { istDateOf, istDateTimeToUtc, addCalendarDays } from '../lib/istDate.js';
+import { NEARBY } from '../config/nearby.js';
+import { deleteStaleLiveLocations } from '../modules/advocates/locations.repo.js';
 import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
 import {
   runVerificationRetention,
@@ -163,6 +165,15 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
       }
       return { ...(await runFileCleanup()) };
     },
+  },
+  {
+    name: 'locations.cleanup',
+    description: `Delete advocate live locations not updated for ${NEARBY.liveKeepHours} h (privacy)`,
+    schedule: { kind: 'hourly', minute: 25 },
+    enabled: true,
+    // Live points are useless after 30 min and kept only for privacy reasons: runs in report mode too.
+    destructive: false,
+    run: async () => ({ deleted: await deleteStaleLiveLocations(db, NEARBY.liveKeepHours, false) }),
   },
   {
     name: 'verification.overdue',

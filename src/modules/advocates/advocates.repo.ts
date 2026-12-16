@@ -1,3 +1,5 @@
+import { sql } from 'kysely';
+import { pointSql, type LatLng } from '../../lib/geo.js';
 import type { Executor } from '../auth/auth.repo.js';
 
 /** The caller's advocate profile + account languages (the court item comes from the courts module). */
@@ -18,6 +20,12 @@ export async function loadOwnProfile(db: Executor, userId: string) {
       'a.bio',
       'a.available',
       'a.open_to_work',
+      'a.chamber_area',
+      'a.chamber_place_id',
+      'a.location_sharing',
+      'a.sos_radius_km',
+      sql<number | null>`ST_Y(a.chamber_location::geometry)`.as('chamber_lat'),
+      sql<number | null>`ST_X(a.chamber_location::geometry)`.as('chamber_lng'),
       'u.languages',
     ])
     .where('a.user_id', '=', userId)
@@ -43,12 +51,22 @@ export async function updateProfile(
     practice_areas?: string[];
     open_to_work?: boolean;
     primary_court_id?: string;
+    chamber?: (LatLng & { area: string; placeId: string | null }) | null;
   },
 ): Promise<void> {
   if (Object.keys(set).length === 0) return;
+  const { chamber, ...rest } = set;
   await db
     .updateTable('advocate_profiles')
-    .set({ ...set, updated_at: new Date() })
+    .set({
+      ...rest,
+      ...(chamber !== undefined && {
+        chamber_location: chamber ? pointSql(chamber) : null,
+        chamber_area: chamber?.area ?? null,
+        chamber_place_id: chamber?.placeId ?? null,
+      }),
+      updated_at: new Date(),
+    })
     .where('user_id', '=', userId)
     .execute();
 }

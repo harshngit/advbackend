@@ -9,6 +9,8 @@ import { ADV_STATUSES } from '../lib/jwt.js';
 import * as adminSchemas from '../modules/admin-auth/admin-auth.schemas.js';
 import * as adminReviewSchemas from '../modules/admin/admin.schemas.js';
 import * as advocatesSchemas from '../modules/advocates/advocates.schemas.js';
+import * as nearbySchemas from '../modules/advocates/nearby.schemas.js';
+import * as blocksSchemas from '../modules/blocks/blocks.schemas.js';
 import * as s from '../modules/auth/auth.schemas.js';
 import * as casesSchemas from '../modules/cases/cases.schemas.js';
 import * as courtsAdminSchemas from '../modules/courts/courts.admin.schemas.js';
@@ -900,8 +902,27 @@ const AdvocateProfile = registry.register(
       .nullable()
       .openapi({ description: 'Current year (IST) minus enrolmentYear; null without a year.' }),
     advocateStatus: z.enum(ADV_STATUSES),
-    available: z.boolean().openapi({ description: 'Read-only here.' }),
+    available: z
+      .boolean()
+      .openapi({ description: 'Read-only here; change with PUT /v1/advocates/me/availability.' }),
     openToWork: z.boolean(),
+    chamberLocation: z
+      .object({
+        lat: z.number(),
+        lng: z.number(),
+        area: z.string().nullable(),
+        placeId: z.string().nullable(),
+      })
+      .nullable()
+      .openapi({
+        description:
+          'Your chamber point (from Google Places). Only you see the coordinates; others see `area`.',
+      }),
+    locationSharing: z.boolean(),
+    sosRadiusKm: z.number().int(),
+    liveLocationFreshUntil: z.string().datetime().nullable().openapi({
+      description: 'Your live location counts until this time (30 min after the last update).',
+    }),
     stats: z
       .object({
         cases: z.number().int(),
@@ -910,8 +931,9 @@ const AdvocateProfile = registry.register(
       })
       .openapi({
         description:
-          'Read-only. cases = your cases that are not deleted and not disposed. sosResponded and ' +
-          'connections stay 0 until the SOS and network modules ship.',
+          'Read-only. cases = your cases that are not deleted and not disposed. sosResponded = SOS ' +
+          'incidents you accepted (accepted, on the way or reached). connections stays 0 until the ' +
+          'network module ships.',
       }),
   }),
 );
@@ -928,7 +950,8 @@ registry.registerPath({
   method: 'patch',
   path: '/v1/advocates/me',
   tags: ['Advocate profile'],
-  summary: 'Edit bio, chamberAddress, practiceAreas, languages, openToWork, primaryCourtId',
+  summary:
+    'Edit bio, chamberAddress, chamberLocation, practiceAreas, languages, openToWork, primaryCourtId',
   description:
     'Advocates only (client → 403). Send at least one field. Roll fields (rollName, stateBarCouncil, ' +
     'enrolmentNo, enrolmentYear) and unknown fields → 400 naming each. `bio` (max 500) and ' +
@@ -937,7 +960,10 @@ registry.registerPath({
     'replaces the account languages (same as PATCH /v1/me). `primaryCourtId`: an active court from ' +
     'GET /v1/courts (else 400 path primaryCourtId); changes are audited and do not reset verification. ' +
     'While the enrolment is under review (advocateStatus pending), practiceAreas / primaryCourtId → ' +
-    '409 VERIFICATION_PENDING; other fields are editable in any status. Returns the same body as GET.',
+    '409 VERIFICATION_PENDING; other fields are editable in any status. `chamberLocation` ' +
+    '{ lat, lng, area, placeId } comes from Google Places in the app (inside India; area 2–120 ' +
+    'chars); `null` clears it. It is the Nearby fallback when there is no fresh live location ' +
+    '(never used for SOS). Returns the same body as GET.',
   security: secured,
   request: {
     body: {
@@ -2795,6 +2821,165 @@ registry.registerPath({
     201: json(notifAdmin.testPushResponse, 'Sent'),
     ...adminErrors(400, 404),
   },
+});
+
+// ---------------------------------------------------------------------------
+// Nearby advocates, live location, availability (Module 14)
+// ---------------------------------------------------------------------------
+const NEARBY_TAGS = ['Nearby advocates'];
+const AdvocateCard = registry.register('AdvocateCard', nearbySchemas.advocateCard);
+const PublicAdvocateProfile = registry.register(
+  'PublicAdvocateProfile',
+  nearbySchemas.publicProfile,
+);
+const Availability = registry.register('Availability', nearbySchemas.availabilityResponse);
+const verifiedOnly =
+  ' Verified advocates only (client → 403 FORBIDDEN; not verified → 403 ADVOCATE_NOT_VERIFIED).';
+const listingNote =
+  ' Only verified, active advocates appear; never anyone blocked either way, never you. Distance ' +
+  'uses the advocate’s live location (snapped to ~1 km, if shared and under 30 min old), else ' +
+  'their chamber location; it is rounded UP to 0.5 km. Coordinates, phone and email are never ' +
+  'returned. Any signed-in user (client or advocate). 30 requests/min per user (429).';
+const directoryPage = page(AdvocateCard, {
+  total: z
+    .number()
+    .int()
+    .optional()
+    .openapi({ description: 'Matches (capped at 500); first page only.' }),
+});
+
+registry.registerPath({
+  method: 'put',
+  path: '/v1/advocates/me/location',
+  tags: NEARBY_TAGS,
+  summary: 'Send your live location',
+  description:
+    'Send on app foreground, every 5 min while available, and on significant moves in the ' +
+    'background. Inside India only. Freshness (30 min) counts from when the server receives the ' +
+    'point; `recordedAt` is optional and informational. While locationSharing is off nothing is stored: `{ stored: false, freshUntil: null }`. ' +
+    'Points with accuracyM > 1000 are stored but never used for SOS. 12/min per user.' +
+    verifiedOnly,
+  security: secured,
+  request: {
+    body: {
+      content: {
+        'application/json': {
+          schema: nearbySchemas.putLocationBody,
+          example: { lat: 18.5308, lng: 73.8475, accuracyM: 25 },
+        },
+      },
+    },
+  },
+  responses: {
+    200: json(nearbySchemas.locationResponse, 'Stored (or not, while sharing is off)'),
+    ...errors(400, 401, 403, 429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/advocates/me/availability',
+  tags: NEARBY_TAGS,
+  summary: 'Your availability toggles',
+  description: verifiedOnly.trim(),
+  security: secured,
+  responses: { 200: json(Availability, 'Availability'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/advocates/me/availability',
+  tags: NEARBY_TAGS,
+  summary: 'Set available / SOS radius / location sharing',
+  description:
+    'Any subset, at least one field. `available` is THE one toggle: it controls both Nearby and ' +
+    'SOS alerts. `sosRadiusKm` 1–10. `locationSharing: false` deletes your live location at once ' +
+    '(Nearby then uses your chamber location; you get no SOS alerts).' +
+    verifiedOnly,
+  security: secured,
+  request: body(nearbySchemas.putAvailabilityBody),
+  responses: { 200: json(Availability, 'Availability'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/advocates/nearby',
+  tags: NEARBY_TAGS,
+  summary: 'Available advocates near a point, nearest first',
+  description:
+    '`lat`,`lng` = the caller’s current position (not stored). radiusKm 1–25 (default 6). Only ' +
+    'advocates with available = true. Sorted by distance only (no ranking), ties by id.' +
+    listingNote,
+  security: secured,
+  request: { query: nearbySchemas.nearbyQuery },
+  responses: { 200: json(directoryPage, 'Advocates'), ...errors(400, 401, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/advocates/search',
+  tags: NEARBY_TAGS,
+  summary: 'Search verified advocates by name (available or not)',
+  description:
+    '`q` (2–80 chars) matches the name. Filters: practiceArea, courtId, available. Every verified ' +
+    'advocate is included with `available: true/false` (show a badge). Sorted A → Z by name. ' +
+    'Send `lat`,`lng` (together) to get distanceKm.' +
+    listingNote,
+  security: secured,
+  request: { query: nearbySchemas.searchQuery },
+  responses: { 200: json(directoryPage, 'Advocates'), ...errors(400, 401, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/advocates/{id}',
+  tags: NEARBY_TAGS,
+  summary: 'Public advocate profile',
+  description:
+    'Name, photo, bio, practice areas, court, years at Bar, area, languages, verified, available, ' +
+    'stats.sosResponded; distanceKm only when lat,lng are sent. Never phone, email or coordinates. ' +
+    '404 if the advocate is not verified, suspended, deleted, blocked either way, or is you. Any ' +
+    'signed-in user.',
+  security: secured,
+  request: { params: nearbySchemas.idParams, query: nearbySchemas.profileQuery },
+  responses: { 200: json(PublicAdvocateProfile, 'Profile'), ...errors(400, 401, 404) },
+});
+
+// ---------------------------------------------------------------------------
+// Blocks
+// ---------------------------------------------------------------------------
+const BLOCKS = ['Blocks'];
+const BlockItem = registry.register('BlockItem', blocksSchemas.blockItem);
+registry.registerPath({
+  method: 'get',
+  path: '/v1/me/blocks',
+  tags: BLOCKS,
+  summary: 'People you blocked, newest first',
+  security: secured,
+  request: { query: blocksSchemas.listBlocksQuery },
+  responses: { 200: json(page(BlockItem), 'Blocked users'), ...errors(400, 401) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/users/{id}/block',
+  tags: BLOCKS,
+  summary: 'Block a user',
+  description:
+    'Silent: they are not told. Each of you stops seeing the other in Nearby, search, profiles and ' +
+    'SOS alerts. 201 when new, 200 when already blocked. Yourself → 422 CANNOT_BLOCK_SELF; ' +
+    'unknown/deleted → 404. Accepts Idempotency-Key.',
+  security: secured,
+  request: { params: blocksSchemas.userIdParams, headers: idempotencyHeader.headers },
+  responses: {
+    201: json(BlockItem, 'Blocked'),
+    200: json(BlockItem, 'Already blocked'),
+    ...errors(400, 401, 404, 422),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/users/{id}/block',
+  tags: BLOCKS,
+  summary: 'Unblock a user',
+  description: 'Not blocked → 404.',
+  security: secured,
+  request: { params: blocksSchemas.userIdParams },
+  responses: { 204: { description: 'Unblocked' }, ...errors(400, 401, 404) },
 });
 
 export function buildOpenApiDocument() {

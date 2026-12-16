@@ -1,0 +1,259 @@
+import { sql, type RawBuilder } from 'kysely';
+import { NEARBY } from '../../config/nearby.js';
+import { notBlockedSql } from '../../lib/blocks.js';
+import { pointSql, type LatLng } from '../../lib/geo.js';
+import type { Executor } from '../auth/auth.repo.js';
+
+/**
+ * Advocate locations (plans/14-nearby.md). PostGIS only: live rows in `advocate_locations`,
+ * chamber points on `advocate_profiles`. No coordinates ever leave this file except through
+ * `findSosCandidates`, which Module 11 uses server-side only.
+ */
+
+const freshCutoff = (minutes: number = NEARBY.liveFreshMinutes) =>
+  sql<Date>`now() - make_interval(mins => ${minutes})`;
+
+export async function upsertLiveLocation(
+  db: Executor,
+  advocateId: string,
+  p: LatLng & { accuracyM: number | null; at: Date },
+): Promise<void> {
+  await db
+    .insertInto('advocate_locations')
+    .values({
+      advocate_id: advocateId,
+      location: pointSql(p),
+      accuracy_m: p.accuracyM,
+      updated_at: p.at,
+    })
+    .onConflict((oc) =>
+      oc.column('advocate_id').doUpdateSet({
+        location: pointSql(p),
+        accuracy_m: p.accuracyM,
+        updated_at: p.at,
+      }),
+    )
+    .execute();
+}
+
+export async function deleteLiveLocation(db: Executor, advocateId: string): Promise<void> {
+  await db.deleteFrom('advocate_locations').where('advocate_id', '=', advocateId).execute();
+}
+
+export async function liveLocationUpdatedAt(db: Executor, advocateId: string) {
+  const row = await db
+    .selectFrom('advocate_locations')
+    .select('updated_at')
+    .where('advocate_id', '=', advocateId)
+    .executeTakeFirst();
+  return row?.updated_at ?? null;
+}
+
+/** Deletes live rows not updated for `hours` (locations.cleanup job). */
+export async function deleteStaleLiveLocations(db: Executor, hours: number, dryRun: boolean) {
+  const cutoff = sql<Date>`now() - make_interval(hours => ${hours})`;
+  if (dryRun) {
+    const row = await db
+      .selectFrom('advocate_locations')
+      .select(sql<string>`count(*)`.as('n'))
+      .where('updated_at', '<', cutoff)
+      .executeTakeFirst();
+    return Number(row?.n ?? 0);
+  }
+  const res = await db
+    .deleteFrom('advocate_locations')
+    .where('updated_at', '<', cutoff)
+    .executeTakeFirst();
+  return Number(res.numDeletedRows);
+}
+
+/**
+ * The point used for an advocate in Nearby / search / profile: the live point snapped to a ~1 km
+ * grid when sharing is on and it is fresh, otherwise the chamber point (may be null).
+ */
+const effectiveLocation = sql<string | null>`case
+  when ap.location_sharing and al.updated_at > ${freshCutoff()}
+    then ST_SnapToGrid(al.location::geometry, ${NEARBY.gridDeg}::float8)::geography
+  else ap.chamber_location end`;
+
+/** Distance bucket: 1 = within 0.5 km, 2 = within 1 km, ... (distanceKm = bucket × 0.5). */
+const bucketOf = (from: RawBuilder<string>) =>
+  sql<number>`greatest(1, ceil(ST_Distance(${effectiveLocation}, ${from}) / ${NEARBY.roundStepKm * 1000}::float8))::int`;
+
+export interface DirectoryRow {
+  id: string;
+  full_name: string | null;
+  roll_name: string | null;
+  avatar_file_id: string | null;
+  languages: string[];
+  bio: string | null;
+  enrolment_year: number | null;
+  practice_areas: string[];
+  primary_court_id: string | null;
+  chamber_area: string | null;
+  bar_association: string | null;
+  available: boolean;
+  stats_sos_responded: number;
+  bucket: number | null;
+}
+
+/** Verified, active, not deleted, not blocked either way, not the caller. */
+function directory(db: Executor, me: string, from: LatLng | null) {
+  return db
+    .selectFrom('advocate_profiles as ap')
+    .innerJoin('users as u', 'u.id', 'ap.user_id')
+    .leftJoin('advocate_locations as al', 'al.advocate_id', 'ap.user_id')
+    .select([
+      'u.id',
+      'u.full_name',
+      'ap.roll_name',
+      'u.avatar_file_id',
+      'u.languages',
+      'ap.bio',
+      'ap.enrolment_year',
+      'ap.practice_areas',
+      'ap.primary_court_id',
+      'ap.chamber_area',
+      'ap.bar_association',
+      'ap.available',
+      'ap.stats_sos_responded',
+      (from ? bucketOf(pointSql(from)) : sql<number | null>`null::int`).as('bucket'),
+    ])
+    .where('ap.status', '=', 'verified')
+    .where('u.status', '=', 'active')
+    .where('u.deleted_at', 'is', null)
+    .where('u.deletion_requested_at', 'is', null)
+    .where('u.id', '!=', me)
+    .where(notBlockedSql(me, 'u.id'));
+}
+
+export interface NearbyFilter {
+  me: string;
+  from: LatLng;
+  radiusKm: number;
+  practiceArea?: string;
+  after?: { bucket: number; id: string };
+  limit: number;
+}
+
+/** GET /v1/advocates/nearby: available advocates within the radius, nearest first. */
+export async function findNearby(db: Executor, f: NearbyFilter) {
+  const base = directory(db, f.me, f.from)
+    .where('ap.available', '=', true)
+    .where(
+      sql<boolean>`ST_DWithin(${effectiveLocation}, ${pointSql(f.from)}, ${f.radiusKm * 1000}::float8)`,
+    )
+    .$if(f.practiceArea !== undefined, (q) =>
+      q.where(sql<boolean>`${f.practiceArea!} = any(ap.practice_areas)`),
+    );
+
+  const page = db
+    .selectFrom(base.as('d'))
+    .selectAll()
+    .$if(f.after !== undefined, (q) =>
+      q.where(sql<boolean>`(d.bucket, d.id) > (${f.after!.bucket}::int, ${f.after!.id}::uuid)`),
+    )
+    .orderBy('d.bucket')
+    .orderBy('d.id')
+    .limit(f.limit + 1);
+
+  const totalRow = f.after
+    ? undefined
+    : await db
+        .selectFrom(base.limit(NEARBY.totalCap).as('t'))
+        .select(sql<string>`count(*)`.as('n'))
+        .executeTakeFirst();
+  return {
+    rows: (await page.execute()) as DirectoryRow[],
+    total: totalRow ? Number(totalRow.n) : null,
+  };
+}
+
+export interface SearchFilter {
+  me: string;
+  from: LatLng | null;
+  q?: string;
+  practiceArea?: string;
+  courtId?: string;
+  available?: boolean;
+  after?: { name: string; id: string };
+  limit: number;
+}
+
+const nameKey = sql<string>`lower(coalesce(u.full_name, ap.roll_name, ''))`;
+
+/** GET /v1/advocates/search: every verified advocate (available or not), by name. */
+export async function search(db: Executor, f: SearchFilter) {
+  const base = directory(db, f.me, f.from)
+    .select(nameKey.as('name_key'))
+    .$if(f.q !== undefined, (q) =>
+      q.where((eb) => eb.or([eb('u.full_name', 'ilike', f.q!), eb('ap.roll_name', 'ilike', f.q!)])),
+    )
+    .$if(f.practiceArea !== undefined, (q) =>
+      q.where(sql<boolean>`${f.practiceArea!} = any(ap.practice_areas)`),
+    )
+    .$if(f.courtId !== undefined, (q) => q.where('ap.primary_court_id', '=', f.courtId!))
+    .$if(f.available !== undefined, (q) => q.where('ap.available', '=', f.available!));
+
+  const page = db
+    .selectFrom(base.as('d'))
+    .selectAll()
+    .$if(f.after !== undefined, (q) =>
+      q.where(sql<boolean>`(d.name_key, d.id) > (${f.after!.name}, ${f.after!.id}::uuid)`),
+    )
+    .orderBy('d.name_key')
+    .orderBy('d.id')
+    .limit(f.limit + 1);
+
+  const totalRow = f.after
+    ? undefined
+    : await db
+        .selectFrom(base.limit(NEARBY.totalCap).as('t'))
+        .select(sql<string>`count(*)`.as('n'))
+        .executeTakeFirst();
+  return {
+    rows: (await page.execute()) as (DirectoryRow & { name_key: string })[],
+    total: totalRow ? Number(totalRow.n) : null,
+  };
+}
+
+/** GET /v1/advocates/:id: one listed advocate, or undefined (→ 404). */
+export async function findListed(db: Executor, me: string, id: string, from: LatLng | null) {
+  return (await directory(db, me, from).where('u.id', '=', id).executeTakeFirst()) as
+    DirectoryRow | undefined;
+}
+
+/**
+ * SOS wave candidates (Module 11): verified, active, available advocates with a FRESH live
+ * location (never the chamber point), accurate enough, within `bandKm` AND their own SOS radius,
+ * not blocked either way with the requester. Exact distance, server-side only.
+ */
+export async function findSosCandidates(
+  db: Executor,
+  f: { requester: string; at: LatLng; bandKm: number; exclude: string[]; limit: number },
+) {
+  const at = pointSql(f.at);
+  return db
+    .selectFrom('advocate_profiles as ap')
+    .innerJoin('users as u', 'u.id', 'ap.user_id')
+    .innerJoin('advocate_locations as al', 'al.advocate_id', 'ap.user_id')
+    .select(['u.id', sql<number>`ST_Distance(al.location, ${at})`.as('distance_m')])
+    .where('ap.status', '=', 'verified')
+    .where('ap.available', '=', true)
+    .where('ap.location_sharing', '=', true)
+    .where('u.status', '=', 'active')
+    .where('u.deleted_at', 'is', null)
+    .where('u.deletion_requested_at', 'is', null)
+    .where('u.id', '!=', f.requester)
+    .$if(f.exclude.length > 0, (q) => q.where('u.id', 'not in', f.exclude))
+    .where('al.updated_at', '>', freshCutoff())
+    .where((eb) =>
+      eb.or([eb('al.accuracy_m', 'is', null), eb('al.accuracy_m', '<=', NEARBY.sosMaxAccuracyM)]),
+    )
+    .where(sql<boolean>`ST_DWithin(al.location, ${at}, ${f.bandKm * 1000}::float8)`)
+    .where(sql<boolean>`ST_DWithin(al.location, ${at}, ap.sos_radius_km * 1000.0)`)
+    .where(notBlockedSql(f.requester, 'u.id'))
+    .orderBy('distance_m')
+    .limit(f.limit)
+    .execute();
+}

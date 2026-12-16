@@ -6,7 +6,17 @@ import { insertAudit } from '../audit/audit.repo.js';
 import { countOpenCases } from '../cases/cases.service.js';
 import type { CourtItem } from '../courts/courts.schemas.js';
 import { findActiveCourt, getCourtItem } from '../courts/courts.service.js';
+import { NEARBY } from '../../config/nearby.js';
 import * as repo from './advocates.repo.js';
+import { liveLocationUpdatedAt } from './locations.repo.js';
+import { countSosResponded } from './sos-stats.js';
+
+async function liveFreshUntilFor(userId: string): Promise<string | null> {
+  const at = await liveLocationUpdatedAt(db, userId);
+  if (!at) return null;
+  const until = at.getTime() + NEARBY.liveFreshMinutes * 60_000;
+  return until > Date.now() ? new Date(until).toISOString() : null;
+}
 import type { PatchAdvocateMeBody } from './advocates.schemas.js';
 
 export interface AdvocateProfile {
@@ -24,6 +34,11 @@ export interface AdvocateProfile {
   advocateStatus: AdvStatus;
   available: boolean;
   openToWork: boolean;
+  /** Your own chamber point (only you see the coordinates; others see `area`). */
+  chamberLocation: { lat: number; lng: number; area: string | null; placeId: string | null } | null;
+  locationSharing: boolean;
+  sosRadiusKm: number;
+  liveLocationFreshUntil: string | null;
   stats: { cases: number; sosResponded: number; connections: number };
 }
 
@@ -57,9 +72,21 @@ export async function getMyProfile(userId: string): Promise<AdvocateProfile> {
     advocateStatus: row.status as AdvStatus,
     available: row.available,
     openToWork: row.open_to_work,
+    chamberLocation:
+      row.chamber_lat !== null && row.chamber_lng !== null
+        ? {
+            lat: row.chamber_lat,
+            lng: row.chamber_lng,
+            area: row.chamber_area,
+            placeId: row.chamber_place_id,
+          }
+        : null,
+    locationSharing: row.location_sharing,
+    sosRadiusKm: row.sos_radius_km,
+    liveLocationFreshUntil: row.location_sharing ? await liveFreshUntilFor(userId) : null,
     stats: {
       cases: await countOpenCases(userId), // live, not disposed
-      sosResponded: 0, // TODO(SOS module): count SOS incidents responded to
+      sosResponded: (await countSosResponded(db, [userId])).get(userId) ?? 0,
       connections: 0, // TODO(network module): count accepted connections
     },
   };
@@ -106,6 +133,14 @@ export async function updateMyProfile(
       ...(patch.practiceAreas !== undefined && { practice_areas: patch.practiceAreas }),
       ...(patch.openToWork !== undefined && { open_to_work: patch.openToWork }),
       ...(patch.primaryCourtId !== undefined && { primary_court_id: patch.primaryCourtId }),
+      ...(patch.chamberLocation !== undefined && {
+        chamber: patch.chamberLocation && {
+          lat: patch.chamberLocation.lat,
+          lng: patch.chamberLocation.lng,
+          area: patch.chamberLocation.area,
+          placeId: patch.chamberLocation.placeId ?? null,
+        },
+      }),
     });
     if (patch.languages !== undefined) await repo.updateLanguages(trx, userId, patch.languages);
 
