@@ -6,6 +6,7 @@ import { istDateOf, istDateTimeToUtc, addCalendarDays } from '../lib/istDate.js'
 import { NEARBY } from '../config/nearby.js';
 import { deleteStaleLiveLocations } from '../modules/advocates/locations.repo.js';
 import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
+import { runSosRetention } from '../modules/sos/sos.retention.js';
 import {
   runVerificationRetention,
   VERIFICATION_RETENTION_DAYS,
@@ -174,6 +175,15 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     // Live points are useless after 30 min and kept only for privacy reasons: runs in report mode too.
     destructive: false,
     run: async () => ({ deleted: await deleteStaleLiveLocations(db, NEARBY.liveKeepHours, false) }),
+  },
+  {
+    name: 'retention.sos',
+    description:
+      'SOS: create location partitions ahead; delete location points after 90 days and anonymous incident summaries after 7 years',
+    schedule: { kind: 'daily', at: '02:30' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => ({ ...(await runSosRetention(mode)) }),
   },
   {
     name: 'verification.overdue',

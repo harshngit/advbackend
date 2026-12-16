@@ -4,6 +4,7 @@ import { db } from '../db/kysely.js';
 import { logger } from '../lib/logger.js';
 import { insertAudit } from '../modules/audit/audit.repo.js';
 import type { Executor } from '../modules/auth/auth.repo.js';
+import { summarizeIncidentsOf } from '../modules/sos/sos.retention.js';
 
 /**
  * Account purge (spec-v1 §12, plans/09-notifications.md §2.1). A user is erased when their deletion
@@ -56,6 +57,8 @@ export async function purgeAccounts(): Promise<{ purged: number; failed: number 
           .where('owner_id', '=', id)
           .where('deleted_at', 'is', null)
           .execute();
+        // SOS incidents they raised: an anonymous summary is kept 7 years (the rows cascade).
+        const sosSummaries = await summarizeIncidentsOf(trx, id);
         await trx.deleteFrom('users').where('id', '=', id).execute();
         await insertAudit(trx, {
           actorType: 'system',
@@ -63,7 +66,7 @@ export async function purgeAccounts(): Promise<{ purged: number; failed: number 
           action: 'user.purged',
           targetType: 'user',
           targetId: id,
-          meta: { role: user.role, days },
+          meta: { role: user.role, days, sosSummaries },
         });
         return true;
       });

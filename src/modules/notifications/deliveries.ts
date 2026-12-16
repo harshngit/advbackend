@@ -175,3 +175,55 @@ export async function sendDeliveriesNow(ids: string[]): Promise<void> {
 export async function runDeliveriesTick(limit = 100): Promise<{ processed: number }> {
   return { processed: await sendClaimed(await claim({ limit })) };
 }
+
+/**
+ * Push the same notification again (SOS repeat alerts): new delivery rows for every signed-in device
+ * with a token, same text as the first push, no new in-app row. Returns the number of rows sent.
+ */
+export async function repushNotification(notificationId: string, userId: string): Promise<number> {
+  const first = await db
+    .selectFrom('notification_deliveries')
+    .select(['title', 'body'])
+    .where('notification_id', '=', notificationId)
+    .orderBy('created_at')
+    .executeTakeFirst();
+  const text =
+    first ??
+    (await db
+      .selectFrom('notifications')
+      .select(['title', 'body'])
+      .where('id', '=', notificationId)
+      .where('user_id', '=', userId)
+      .executeTakeFirst());
+  if (!text) return 0;
+  const devices = await db
+    .selectFrom('sessions')
+    .select(['id', 'push_token'])
+    .where('user_id', '=', userId)
+    .where('revoked_at', 'is', null)
+    .where('expires_at', '>', new Date())
+    .where('push_token', 'is not', null)
+    .execute();
+  if (devices.length === 0) return 0;
+  const provider = pushProvider().name;
+  const rows = await db
+    .insertInto('notification_deliveries')
+    .values(
+      devices.map((d) => ({
+        notification_id: notificationId,
+        user_id: userId,
+        channel: 'push',
+        session_id: d.id,
+        target_masked: `…${(d.push_token ?? '').slice(-6)}`,
+        provider,
+        title: text.title,
+        body: text.body,
+        status: 'queued',
+        next_attempt_at: new Date(),
+      })),
+    )
+    .returning('id')
+    .execute();
+  await sendDeliveriesNow(rows.map((r) => r.id));
+  return rows.length;
+}

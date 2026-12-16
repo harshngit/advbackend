@@ -42,8 +42,14 @@ export const ADMIN_NOTIFICATION_EVENTS = {
   },
   'sos.false_alert': {
     roles: ['super', 'moderator'],
-    enabled: false,
-    text: () => ({ title: 'SOS reported as a false alert', body: null }),
+    enabled: true,
+    // Only the incident code; details are opened from GET /v1/admin/sos/:id.
+    text: (c) => ({ title: 'SOS reported as a false alert', body: c.code ?? null }),
+  },
+  'sos.unanswered': {
+    roles: ['super', 'moderator'],
+    enabled: true,
+    text: (c) => ({ title: 'Category A SOS unanswered for 10 minutes', body: c.code ?? null }),
   },
   'content.reported': {
     roles: ['moderator'],

@@ -13,6 +13,7 @@ import { enrolmentRouter } from './modules/enrolment/enrolment.routes.js';
 import { filesRouter } from './modules/files/files.routes.js';
 import { meRouter } from './modules/me/me.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
+import { sosRouter } from './modules/sos/sos.routes.js';
 
 /** Mounted at /v1. Each module registers its router here as it is built. */
 export const apiRouter = Router();
@@ -34,6 +35,7 @@ apiRouter.use('/documents', documentsRouter);
 apiRouter.use('/diary', diaryRouter);
 apiRouter.use('/limitation', limitationRouter);
 apiRouter.use('/notifications', notificationsRouter);
+apiRouter.use('/sos', sosRouter);
 apiRouter.use('/public/verify', publicVerifyRouter);
 apiRouter.use('/admin', adminRouter);
 apiRouter.use('/public/jwks.json', jwksRouter);

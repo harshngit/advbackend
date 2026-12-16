@@ -25,6 +25,7 @@ import * as limitationSchemas from '../modules/limitation/limitation.schemas.js'
 import * as meSchemas from '../modules/me/me.schemas.js';
 import * as notifAdmin from '../modules/notifications/notifications.admin.js';
 import * as notifSchemas from '../modules/notifications/notifications.schemas.js';
+import * as sosSchemas from '../modules/sos/sos.schemas.js';
 
 extendZodWithOpenApi(z);
 
@@ -2982,6 +2983,695 @@ registry.registerPath({
   responses: { 204: { description: 'Unblocked' }, ...errors(400, 401, 404) },
 });
 
+// ---------------------------------------------------------------------------
+// Emergency SOS (Module 11)
+// ---------------------------------------------------------------------------
+const SOS_TAGS = ['SOS'];
+const SOS_CONTACT_TAGS = ['SOS trusted contacts'];
+const SOS_CALL_TAGS = ['SOS calls'];
+const sosId = { params: sosSchemas.idParams };
+const raiserNote =
+  ' Requester routes: roles in SOS_RAISE_ROLES (default client; others → 403 FORBIDDEN).';
+const responderNote =
+  ' Verified advocates who were alerted to this SOS (client → 403 FORBIDDEN; not verified → 403 ' +
+  'ADVOCATE_NOT_VERIFIED; not alerted → 404).';
+const EmergencyNumbers = z.object({ police: z.string(), women: z.string(), ambulance: z.string() });
+const SosCounts = z.object({
+  notified: z.number().int(),
+  seen: z.number().int(),
+  accepted: z.number().int(),
+  reached: z.number().int(),
+});
+const SosResponder = registry.register(
+  'SosResponder',
+  z.object({
+    id: z.string().uuid(),
+    name: z.string().nullable(),
+    photoUrl: z.string().nullable(),
+    status: z.enum(['accepted', 'on_the_way', 'reached']),
+    distanceKm: z.number().nullable(),
+    etaSec: z.number().int().nullable(),
+    reachConfirmed: z.boolean(),
+  }),
+);
+const SosIncident = registry.register(
+  'SosIncident',
+  z.object({
+    id: z.string().uuid(),
+    code: z.string().openapi({ example: 'SOS-2026-000001' }),
+    status: z.enum(['countdown', 'active', 'responding', 'resolved', 'cancelled', 'false_alert']),
+    category: z.enum(['A', 'B']),
+    band: z
+      .number()
+      .int()
+      .nullable()
+      .openapi({ description: 'Current search band: 2, 5 or 10 km.' }),
+    myRole: z.enum(['requester', 'responder', 'contact']),
+    countdownEndsAt: z.string().datetime(),
+    createdAt: z.string().datetime(),
+    activatedAt: z.string().datetime().nullable(),
+    endedAt: z.string().datetime().nullable(),
+    resolution: z.enum(['marked_safe', 'timed_out', 'admin_closed']).nullable(),
+    counts: SosCounts,
+    responders: z.array(SosResponder),
+    participants: z
+      .array(z.string().uuid())
+      .openapi({ description: 'Requester first, then accepted responders (video call parties).' }),
+    chatThreadId: z.string().uuid().nullable(),
+    lastLocation: z
+      .object({ lat: z.number(), lng: z.number(), at: z.string().datetime().nullable() })
+      .nullable(),
+    addressText: z.string().nullable(),
+    note: z.string().nullable().openapi({ description: 'Requester and accepted responders only.' }),
+    videoAvailable: z.boolean().openapi({ description: 'false → hide the video button.' }),
+    emergencyNumbers: EmergencyNumbers,
+  }),
+);
+const SosIncidentBody = z.object({ incident: SosIncident });
+const SosBrief = registry.register(
+  'SosBrief',
+  z.object({
+    incidentId: z.string().uuid(),
+    category: z.enum(['A', 'B']),
+    distanceKm: z.number().nullable().openapi({ description: 'Rounded up to 0.5 km.' }),
+    raisedAt: z.string().datetime(),
+    status: z.string(),
+    acceptedCount: z.number().int(),
+    myStatus: z.enum([
+      'notified',
+      'seen',
+      'accepted',
+      'declined',
+      'on_the_way',
+      'reached',
+      'withdrawn',
+    ]),
+  }),
+);
+const SosCall = registry.register(
+  'SosCall',
+  z.object({
+    callId: z.string().uuid(),
+    incidentId: z.string().uuid(),
+    callerId: z.string().uuid().nullable(),
+    calleeId: z.string().uuid().nullable(),
+    participants: z.array(z.string().uuid()),
+    status: z.enum(['ringing', 'active', 'declined', 'missed', 'ended']),
+    startedAt: z.string().datetime(),
+    answeredAt: z.string().datetime().nullable(),
+    endedAt: z.string().datetime().nullable(),
+    endReason: z.string().nullable(),
+    provider: z.string().openapi({ example: 'none' }),
+    videoAvailable: z.boolean(),
+    providerData: z
+      .record(z.unknown())
+      .nullable()
+      .openapi({
+        description: 'What YOUR app needs to join (e.g. room + token). null with provider none.',
+      }),
+  }),
+);
+const SosContact = registry.register(
+  'SosContact',
+  z.object({
+    id: z.string().uuid(),
+    name: z.string(),
+    relation: z.string().nullable(),
+    phone: z.string().nullable().openapi({ example: '+919822041187' }),
+    group: z.string().nullable(),
+    sort: z.number().int(),
+    appUser: z
+      .boolean()
+      .openapi({ description: 'true only after the link is confirmed (option A).' }),
+    link: z.object({
+      status: z.enum(['none', 'invited', 'accepted', 'confirmed', 'declined']),
+      account: z
+        .object({
+          id: z.string().uuid(),
+          name: z.string().nullable(),
+          photoUrl: z.string().nullable(),
+        })
+        .nullable()
+        .openapi({
+          description: 'Shown once the contact accepted, so you can confirm it is them.',
+        }),
+    }),
+    sms: z.literal('later'),
+    createdAt: z.string().datetime(),
+  }),
+);
+const SosInvite = registry.register(
+  'SosContactInvite',
+  z.object({
+    id: z.string().uuid(),
+    status: z.enum(['invited', 'accepted', 'confirmed']),
+    from: z.object({
+      id: z.string().uuid(),
+      name: z.string().nullable(),
+      photoUrl: z.string().nullable(),
+    }),
+    invitedAt: z.string().datetime().nullable(),
+  }),
+);
+const SosSettings = registry.register(
+  'SosSettings',
+  z.object({
+    countdownSec: z.number().int(),
+    defaultCategory: z.enum(['A', 'B']),
+    shareLiveLocation: z.boolean(),
+    smsFallback: z.boolean().openapi({ description: 'Stored; no effect until SMS exists.' }),
+    criticalAlerts: z.boolean().openapi({ description: 'Stored; iOS Critical Alerts come later.' }),
+    notifyBarAssociation: z.boolean().openapi({ description: 'Stored; no effect yet.' }),
+    suspended: z.boolean(),
+    cooldownUntil: z.string().datetime().nullable(),
+  }),
+);
+const Timeline = z.array(
+  z.object({ kind: z.string(), text: z.string(), at: z.string().datetime() }),
+);
+const SosReport = registry.register(
+  'SosReport',
+  z.object({
+    summary: z.object({
+      code: z.string(),
+      category: z.string(),
+      status: z.string(),
+      raisedAt: z.string(),
+      activatedAt: z.string().nullable(),
+      firstAcceptAt: z.string().nullable(),
+      firstReachAt: z.string().nullable(),
+      endedAt: z.string().nullable(),
+      resolution: z.string().nullable(),
+      maxBand: z.number().int().nullable(),
+    }),
+    timeline: Timeline,
+    responders: z.array(z.record(z.unknown())),
+    calls: z.array(z.record(z.unknown())),
+    location: z.object({ lat: z.number(), lng: z.number() }).nullable(),
+    pdf: z.null().openapi({ description: 'PDF comes later.' }),
+  }),
+);
+const AdminSosDetail = registry.register('AdminSosDetail', z.record(z.unknown()));
+const AdminSosUserState = z.object({
+  userId: z.string().uuid(),
+  sosSuspendedAt: z.string().nullable(),
+  cooldownUntil: z.string().nullable(),
+  limitLiftedUntil: z.string().nullable(),
+});
+const noContent = { 204: { description: 'Done' } };
+
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos',
+  tags: SOS_TAGS,
+  summary: 'Raise an SOS (starts the countdown)',
+  description:
+    'Starts a countdown (countdownSec, else your setting, default 5 s; 3–15). When it ends (or ' +
+    'send-now) verified + AVAILABLE advocates with a fresh live location within 2 km get a push ' +
+    '(sos_alarm channel, prefs ignored) and realtime sos:incoming; the band widens to 5 then 10 km ' +
+    '(90 s for A, 180 s for B; at once if fewer than 3 were reached). Confirmed trusted contacts ' +
+    'get a push. **X-Refresh-Token:** when the access token is missing/expired, send the refresh ' +
+    'token in this header and the SOS still goes through (not rotated). Errors: 409 ' +
+    'SOS_ALREADY_ACTIVE (details.incident), 429 SOS_LIMIT_REACHED (3 per 24 h; countdown cancels ' +
+    'do not count) or SOS_COOLDOWN (24 h after a confirmed false alert) with ' +
+    'details.emergencyNumbers (112), 403 SOS_SUSPENDED. Accepts Idempotency-Key.' +
+    raiserNote,
+  security: secured,
+  request: {
+    headers: z.object({
+      'Idempotency-Key': z.string().optional(),
+      'X-Refresh-Token': z
+        .string()
+        .optional()
+        .openapi({ description: 'Only when the access token has expired.' }),
+    }),
+    body: {
+      content: {
+        'application/json': {
+          schema: sosSchemas.createSosBody,
+          example: {
+            category: 'A',
+            location: { lat: 18.5308, lng: 73.8475, accuracyM: 20 },
+            addressText: 'Near FC Road',
+            note: 'Being threatened outside the court',
+          },
+        },
+      },
+    },
+  },
+  responses: {
+    201: json(
+      z.object({
+        incident: SosIncident,
+        preview: z.object({ advocatesInRange: z.number().int(), contacts: z.number().int() }),
+      }),
+      'Countdown started',
+    ),
+    ...errors(400, 401, 403, 409, 429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/active',
+  tags: SOS_TAGS,
+  summary: 'Your open SOS (restores the screen after a restart)',
+  description: '204 when none.' + raiserNote,
+  security: secured,
+  responses: {
+    200: json(SosIncidentBody, 'Open SOS'),
+    204: { description: 'None' },
+    ...errors(401, 403),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/incoming',
+  tags: SOS_TAGS,
+  summary: 'Open SOS alerts sent to me (not answered yet)',
+  description:
+    'Brief only: category, distance, time. No name, place or coordinates.' + responderNote,
+  security: secured,
+  responses: { 200: json(page(SosBrief), 'Alerts'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/history',
+  tags: SOS_TAGS,
+  summary: 'SOS you raised (role=raised) or accepted (role=responded), newest first',
+  security: secured,
+  request: { query: sosSchemas.historyQuery },
+  responses: {
+    200: json(
+      page(z.record(z.unknown()), {
+        stats: z.object({
+          raised: z.number().int(),
+          responded: z.number().int(),
+          avgArrivalMin: z.number().int().nullable(),
+        }),
+      }),
+      'History',
+    ),
+    ...errors(400, 401),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/emergency-numbers',
+  tags: SOS_TAGS,
+  summary: 'Emergency numbers (112 / 1091 / 108)',
+  description: 'nearestPoliceStation is null until a data source exists.',
+  security: secured,
+  responses: {
+    200: json(EmergencyNumbers.extend({ nearestPoliceStation: z.null() }), 'Numbers'),
+    ...errors(401),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/settings',
+  tags: SOS_TAGS,
+  summary: 'Your SOS settings',
+  description: raiserNote.trim(),
+  security: secured,
+  responses: { 200: json(SosSettings, 'Settings'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/sos/settings',
+  tags: SOS_TAGS,
+  summary: 'Change SOS settings (any subset)',
+  description:
+    'countdownSec 3–15. Advocates set availability on PUT /v1/advocates/me/availability.' +
+    raiserNote,
+  security: secured,
+  request: body(sosSchemas.settingsBody),
+  responses: { 200: json(SosSettings, 'Settings'), ...errors(400, 401, 403) },
+});
+
+// Trusted contacts
+const contactNote =
+  ' Max 10. The phone is stored encrypted. App link = option A: invite → the contact accepts → you ' +
+  'confirm the account (name + photo). Only confirmed contacts get SOS pushes and the live ' +
+  'location; others are kept for SMS (later).' +
+  raiserNote;
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/contacts',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Your trusted contacts (in order)',
+  description: contactNote.trim(),
+  security: secured,
+  responses: { 200: json(page(SosContact), 'Contacts'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/contacts',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Add a trusted contact',
+  description:
+    'Same number twice → 409 CONTACT_EXISTS; 11th → 422 CONTACTS_LIMIT; your own number → 400. ' +
+    'Accepts Idempotency-Key.' +
+    contactNote,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(sosSchemas.contactBody) },
+  responses: { 201: json(SosContact, 'Added'), ...errors(400, 401, 403, 409, 422) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/sos/contacts/order',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Reorder contacts (send every id once)',
+  security: secured,
+  request: body(sosSchemas.orderBody),
+  responses: { 200: json(page(SosContact), 'Contacts'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/sos/contacts/{id}',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Edit a contact',
+  description: 'A new phone number resets the app link.' + raiserNote,
+  security: secured,
+  request: { ...sosId, ...body(sosSchemas.patchContactBody) },
+  responses: { 200: json(SosContact, 'Contact'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/sos/contacts/{id}',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Remove a contact',
+  security: secured,
+  request: sosId,
+  responses: { ...noContent, ...errors(401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/contacts/{id}/invite',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Step 1: invite the app account with this number',
+  description:
+    'The account gets a push + in-app invite. No account → 422 CONTACT_NOT_ON_APP (they get SMS ' +
+    'later). Already confirmed → 409 CONTACT_LINK_CONFLICT.' +
+    raiserNote,
+  security: secured,
+  request: sosId,
+  responses: { 200: json(SosContact, 'Invited'), ...errors(401, 403, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/contacts/{id}/confirm-link',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Step 3: confirm (or reject) the account that accepted',
+  description: 'Only when link.status is accepted (else 409 CONTACT_LINK_CONFLICT).' + raiserNote,
+  security: secured,
+  request: { ...sosId, ...body(sosSchemas.confirmLinkBody) },
+  responses: { 200: json(SosContact, 'Contact'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/contact-invites',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'People who added you as a trusted contact',
+  description: 'Any role.',
+  security: secured,
+  responses: { 200: json(page(SosInvite), 'Invites'), ...errors(401) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/contact-invites/{id}/accept',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Step 2: accept an invite',
+  description: 'Then the requester confirms. Not yours → 404.',
+  security: secured,
+  request: sosId,
+  responses: { 200: json(SosInvite, 'Accepted'), ...errors(401, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/contact-invites/{id}/decline',
+  tags: SOS_CONTACT_TAGS,
+  summary: 'Decline an invite, or leave a confirmed link',
+  security: secured,
+  request: sosId,
+  responses: { ...noContent, ...errors(401, 404) },
+});
+
+// One incident
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/{id}',
+  tags: SOS_TAGS,
+  summary: 'The incident (requester, accepted responders, confirmed contacts)',
+  description:
+    'Anyone else → 404 (an alerted advocate uses /brief until they accept). lastLocation is the ' +
+    'requester’s exact point. Refetch after a socket reconnect (events are not replayed).',
+  security: secured,
+  request: sosId,
+  responses: { 200: json(SosIncidentBody, 'Incident'), ...errors(401, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/{id}/report',
+  tags: SOS_TAGS,
+  summary: 'Incident report: summary + timeline + responders + calls',
+  description: 'Requester; accepted responders get it without the location. PDF later.',
+  security: secured,
+  request: sosId,
+  responses: { 200: json(SosReport, 'Report'), ...errors(401, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/{id}/send-now',
+  tags: SOS_TAGS,
+  summary: 'Skip the rest of the countdown',
+  description: 'Ended → 409 SOS_STATE_CONFLICT.' + raiserNote,
+  security: secured,
+  request: sosId,
+  responses: { 200: json(SosIncidentBody, 'Active'), ...errors(401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/{id}/cancel',
+  tags: SOS_TAGS,
+  summary: 'Cancel during the countdown (nobody alerted yet)',
+  description: 'After activation → 409 SOS_STATE_CONFLICT (use resolve).' + raiserNote,
+  security: secured,
+  request: { ...sosId, ...body(sosSchemas.cancelBody) },
+  responses: { ...noContent, ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/{id}/resolve',
+  tags: SOS_TAGS,
+  summary: '"I am safe": end the SOS',
+  description:
+    'Ends active calls, tells responders and contacts (sos:ended + push). The app re-checks with ' +
+    'PIN / biometrics before calling.' +
+    raiserNote,
+  security: secured,
+  request: { ...sosId, ...body(sosSchemas.resolveBody) },
+  responses: { 200: json(SosIncidentBody, 'Resolved'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/{id}/location',
+  tags: SOS_TAGS,
+  summary: 'Location points (REST fallback; normally socket sos:location)',
+  description:
+    '1–20 points. Requester → room `sos:<id>` (accepted responders + contacts). Accepted ' +
+    'responder → the requester only. Points kept 90 days. 60/min.',
+  security: secured,
+  request: { ...sosId, ...body(sosSchemas.locationBody) },
+  responses: { ...noContent, ...errors(400, 401, 404, 409, 429) },
+});
+
+// Responder
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/{id}/brief',
+  tags: SOS_TAGS,
+  summary: 'Before accepting: category, distance, time only',
+  description: responderNote.trim(),
+  security: secured,
+  request: sosId,
+  responses: { 200: json(SosBrief, 'Brief'), ...errors(401, 403, 404) },
+});
+const responderRoute = (
+  path: string,
+  summary: string,
+  description: string,
+  reqBody: z.ZodTypeAny | null,
+  ok: RouteConfig['responses'],
+) =>
+  registry.registerPath({
+    method: 'post',
+    path: `/v1/sos/{id}/${path}`,
+    tags: SOS_TAGS,
+    summary,
+    description: description + responderNote,
+    security: secured,
+    request: reqBody ? { ...sosId, ...body(reqBody) } : sosId,
+    responses: { ...ok, ...errors(400, 401, 403, 404, 409) },
+  });
+responderRoute('seen', 'Mark the alert seen (stops repeat pushes)', '', null, noContent);
+responderRoute(
+  'accept',
+  'Accept: get the exact location, note, chat',
+  'Max 5 responders (6th → 409 SOS_ALREADY_ACCEPTED). Ended → 409 SOS_STATE_CONFLICT. Joins the SOS ' +
+    'chat and room; the requester gets sos:responder.',
+  null,
+  {
+    200: json(
+      z.object({
+        responder: SosResponder,
+        requester: z.object({
+          id: z.string().uuid(),
+          name: z.string().nullable(),
+          photoUrl: z.string().nullable(),
+        }),
+        exactLocation: z.object({ lat: z.number(), lng: z.number(), at: z.string().datetime() }),
+        addressText: z.string().nullable(),
+        note: z.string().nullable(),
+        chatThreadId: z.string().uuid().nullable(),
+        participants: z.array(z.string().uuid()),
+      }),
+      'Accepted',
+    ),
+  },
+);
+responderRoute('decline', 'Decline the alert', '', sosSchemas.reasonBody, noContent);
+responderRoute(
+  'status',
+  'on_the_way / reached',
+  'reached with a location within 150 m of the requester → reachConfirmed true. The requester gets ' +
+    'sos:responder and your sos:location.',
+  sosSchemas.statusBody,
+  { 200: json(z.object({ responder: SosResponder }), 'Updated') },
+);
+responderRoute(
+  'withdraw',
+  'Withdraw after accepting',
+  'Ends your calls; if nobody accepted is left the SOS goes back to active and widening resumes.',
+  sosSchemas.reasonBody,
+  noContent,
+);
+responderRoute(
+  'false-alert',
+  'Report a false alert',
+  'Opens a moderation report and admin notification sos.false_alert; takes you off this SOS. ' +
+    'Nothing happens to the requester until an admin confirms.',
+  sosSchemas.falseAlertBody,
+  noContent,
+);
+
+// Calls
+const callNote =
+  ' Call CONTROL only (no audio/video here). Between the requester and ONE accepted responder; ' +
+  'anyone else → 404. videoAvailable false (VIDEO_PROVIDER=none) → hide the video button.';
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/{id}/calls',
+  tags: SOS_CALL_TAGS,
+  summary: 'Start a call (either side)',
+  description:
+    'Requester: calleeId = an accepted responder (optional when only one accepted). Responder: ' +
+    'always calls the requester. The callee gets sos:call:ringing (push sos.call if offline). ' +
+    'Rings 45 s, then missed. Same pair already in a call → 409 SOS_CALL_IN_PROGRESS. Ended SOS → ' +
+    '409 SOS_STATE_CONFLICT. Accepts Idempotency-Key.' +
+    callNote,
+  security: secured,
+  request: { ...sosId, ...idempotencyHeader, ...body(sosSchemas.startCallBody) },
+  responses: { 201: json(SosCall, 'Ringing'), ...errors(400, 401, 404, 409) },
+});
+for (const [action, summary, who] of [
+  ['answer', 'Answer (callee)', 'Caller gets sos:call:answered.'],
+  ['decline', 'Decline (callee)', 'Caller gets sos:call:declined.'],
+  ['end', 'End / cancel (either side)', 'Both get sos:call:ended. Ending a ringing call = missed.'],
+] as const) {
+  registry.registerPath({
+    method: 'post',
+    path: `/v1/sos/{id}/calls/{callId}/${action}`,
+    tags: SOS_CALL_TAGS,
+    summary,
+    description: who + ' Wrong state → 409 SOS_CALL_STATE_CONFLICT.' + callNote,
+    security: secured,
+    request: { params: sosSchemas.callParams },
+    responses: { 200: json(SosCall, 'Call'), ...errors(400, 401, 404, 409) },
+  });
+}
+
+// Admin
+const modNote = ' Roles: moderator, super (verifier → 403).' + adminNote;
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/sos',
+  tags: ADMIN,
+  summary: 'SOS incidents, newest first',
+  description: 'status (or open), category, from/to (createdAt), falseAlertReported.' + modNote,
+  security: adminSecured,
+  request: { query: sosSchemas.adminListQuery },
+  responses: { 200: json(page(z.record(z.unknown())), 'Incidents'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/sos/{id}',
+  tags: ADMIN,
+  summary: 'Full incident: requester, location, note, responders, calls, reports, timeline',
+  description: 'Audited (sos.view).' + modNote,
+  security: adminSecured,
+  request: sosId,
+  responses: { 200: json(AdminSosDetail, 'Incident'), ...adminErrors(404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/sos/{id}/close',
+  tags: ADMIN,
+  summary: 'Close an open SOS (resolved / admin_closed)',
+  description: 'Already ended → 409. Audited.' + modNote,
+  security: adminSecured,
+  request: { ...sosId, ...body(sosSchemas.adminReasonBody) },
+  responses: { 200: json(AdminSosDetail, 'Closed'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/sos/{id}/false-alert/review',
+  tags: ADMIN,
+  summary: 'Confirm or dismiss a false alert',
+  description:
+    'confirm → status false_alert (ended if open), 24 h SOS cooldown for the requester, and 2 ' +
+    'confirmed in 90 days suspend their SOS (requesterSuspended). dismiss → reports closed only. ' +
+    'Audited.' +
+    modNote,
+  security: adminSecured,
+  request: { ...sosId, ...body(sosSchemas.reviewBody) },
+  responses: { 200: json(AdminSosDetail, 'Reviewed'), ...adminErrors(400, 404, 409) },
+});
+for (const [path, summary] of [
+  ['sos-suspend', 'Suspend SOS for a user (they get 403 SOS_SUSPENDED)'],
+  ['sos-unsuspend', 'Lift an SOS suspension (and any cooldown)'],
+] as const) {
+  registry.registerPath({
+    method: 'post',
+    path: `/v1/admin/users/{id}/${path}`,
+    tags: ADMIN,
+    summary,
+    description: 'Audited.' + modNote,
+    security: adminSecured,
+    request: { params: sosSchemas.userIdParams, ...body(sosSchemas.adminReasonBody) },
+    responses: { 200: json(AdminSosUserState, 'User SOS state'), ...adminErrors(400, 404) },
+  });
+}
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/users/{id}/sos-limit-lift',
+  tags: ADMIN,
+  summary: 'Lift the 3-per-24 h SOS limit for 24 h',
+  description: 'Audited.' + modNote,
+  security: adminSecured,
+  request: { params: sosSchemas.userIdParams },
+  responses: { 200: json(AdminSosUserState, 'User SOS state'), ...adminErrors(404) },
+});
+
 export function buildOpenApiDocument() {
   return addSuspendedResponses(
     new OpenApiGeneratorV3(registry.definitions).generateDocument({
@@ -2996,8 +3686,11 @@ export function buildOpenApiDocument() {
           'transport websocket, handshake `auth: { token: <accessToken> }` (app or admin token). ' +
           'Refused: connect_error `data.code` TOKEN_EXPIRED | UNAUTHENTICATED | ACCOUNT_SUSPENDED. ' +
           'Server events: `notification:new`, `me:changed`, `session:expired`, `session:ended` (app); ' +
+          'SOS: `sos:incoming`, `sos:closed` (alerted advocates), `sos:status`, `sos:responder`, ' +
+          '`sos:location`, `sos:ended`, `sos:call:ringing|answered|declined|ended`; ' +
           '`admin:notification:new` (admin). Client: `chat:join { threadId }`, `sos:join { incidentId }` ' +
-          '(ack `{ ok }` or `{ ok: false, code: "NOT_FOUND" }`).',
+          '(ack `{ ok }` or `{ ok: false, code: "NOT_FOUND" }`), `sos:location { incidentId, lat, lng, accuracyM, at }` ' +
+          '(requester or accepted responder; max 1 per 2 s; ack `{ ok }`).',
       },
       servers: [
         { url: 'https://api.advsos360.com', description: 'Production server' },

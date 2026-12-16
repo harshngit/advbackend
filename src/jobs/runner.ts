@@ -3,6 +3,7 @@ import { env } from '../config/env.js';
 import { db } from '../db/kysely.js';
 import { logger } from '../lib/logger.js';
 import { runDeliveriesTick } from '../modules/notifications/deliveries.js';
+import { runSosStaleCheck, runSosTick } from '../modules/sos/sos.alerting.js';
 import { isDue, PERIODIC_JOBS, purgeMode, type PeriodicJob } from './jobs.js';
 import { withLock } from './lock.js';
 import { runRemindersTick } from './reminders.job.js';
@@ -18,6 +19,8 @@ import { runRemindersTick } from './reminders.job.js';
 const REMINDERS_EVERY_MS = 30_000;
 const DELIVERIES_EVERY_MS = 5_000;
 const PERIODIC_CHECK_MS = 60_000;
+const SOS_TICK_MS = 2_000;
+const SOS_STALE_MS = 60_000;
 
 export async function recordStart(name: string): Promise<void> {
   await db
@@ -73,6 +76,17 @@ async function recorded(
 export async function remindersTick() {
   return withLock('reminders', 25_000, () =>
     recorded('reminders', async () => ({ ...(await runRemindersTick()) })),
+  );
+}
+
+/** SOS: activation safety net, widening, repeat pushes, ringing timeouts (every 2 s). */
+export async function sosTick() {
+  return withLock('sos', 10_000, () => runSosTick());
+}
+
+export async function sosStaleTick() {
+  return withLock('sos-stale', 50_000, () =>
+    recorded('sos.staleCheck', async () => ({ ...(await runSosStaleCheck()) })),
   );
 }
 
@@ -135,6 +149,8 @@ export function startRunner(): void {
   every(REMINDERS_EVERY_MS, 'reminders', remindersTick);
   every(DELIVERIES_EVERY_MS, 'deliveries', deliveriesTick);
   every(PERIODIC_CHECK_MS, 'periodic', () => periodicTick());
+  every(SOS_TICK_MS, 'sos', sosTick);
+  every(SOS_STALE_MS, 'sos-stale', sosStaleTick);
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {
     running = remindersTick().catch((err: unknown) =>

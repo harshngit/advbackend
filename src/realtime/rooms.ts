@@ -13,7 +13,7 @@ type Authorizer = (userId: string, id: string) => Promise<boolean>;
 const ENDED_SOS = ['resolved', 'cancelled', 'false_alert'];
 
 export const ROOM_AUTHORIZERS: Record<'sos' | 'chat', Authorizer> = {
-  /** Requester, a responder who accepted, or a trusted contact with the app; incident not ended. */
+  /** Requester, a responder who accepted, or a CONFIRMED trusted contact; incident not ended. */
   sos: async (userId, incidentId) => {
     const incident = await db
       .selectFrom('sos_incidents')
@@ -35,6 +35,7 @@ export const ROOM_AUTHORIZERS: Record<'sos' | 'chat', Authorizer> = {
       .select('id')
       .where('user_id', '=', incident.raised_by)
       .where('linked_user_id', '=', userId)
+      .where('link_status', '=', 'confirmed') // option A: invite → accept → confirm
       .executeTakeFirst();
     return contact !== undefined;
   },

@@ -62,6 +62,18 @@ function plural(n: unknown, word: string) {
   return Number(n) === 1 ? `1 ${word}` : `${str(n)} ${word}s`;
 }
 
+function sosUpdateText(d: NotifyData): Rendered {
+  if (d.kind === 'on_the_way') return { title: 'Advocate on the way', body: 'Help is on the way.' };
+  if (d.kind === 'reached')
+    return { title: 'Advocate has reached', body: 'Your advocate is here.' };
+  return { title: 'An advocate accepted', body: 'Help is on the way.' };
+}
+
+function sosEndedText(d: NotifyData): Rendered {
+  if (d.resolution === 'marked_safe') return { title: 'SOS ended', body: 'Marked safe.' };
+  return { title: 'SOS ended', body: 'This SOS is closed.' };
+}
+
 const hearingTitle = (data: NotifyData) =>
   data.slot === 'morning_of' ? 'Hearing today' : 'Hearing tomorrow';
 
@@ -350,17 +362,26 @@ export const NOTIFICATION_EVENTS = {
     group: 'sos',
     roles: ['advocate'],
     prefsEditable: false,
-    live: false,
-    deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
-    // No name, no place: the app loads the detail after the responder opens it.
-    inAppText: (d) => ({ title: 'SOS nearby', body: join(`Category ${str(d.category)}`) }),
+    live: true,
+    deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}/incoming`) : null),
+    // No name, no place: the app loads the brief after the responder opens it.
+    inAppText: (d) => ({
+      title: 'SOS nearby',
+      body: join(
+        `Category ${str(d.category)}`,
+        d.distanceKm ? `${str(d.distanceKm)} km away` : null,
+      ),
+    }),
     pushText: (d) => ({
       title: 'SOS nearby',
-      body: d.distanceKm !== undefined ? `${str(d.distanceKm)} km away` : 'Open Advo360 now.',
+      body: join(
+        `Category ${str(d.category)}`,
+        d.distanceKm ? `${str(d.distanceKm)} km away` : null,
+      ),
     }),
   },
   'sos.contact_alert': {
-    recipients: 'trusted contacts',
+    recipients: 'trusted contacts (confirmed app link)',
     channels: ['push', 'sms'],
     priority: 'critical',
     inApp: true,
@@ -368,10 +389,30 @@ export const NOTIFICATION_EVENTS = {
     group: 'sos',
     roles: ['advocate', 'client'],
     prefsEditable: false,
-    live: false,
+    live: true,
     deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
     inAppText: same({ title: 'Someone you know needs help', body: 'Open to see live location.' }),
     pushText: same({ title: 'Someone you know needs help', body: 'Open Advo360 now.' }),
+  },
+  'sos.contact_invite': {
+    recipients: 'the app account matched to a trusted contact',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'Trusted contact requests',
+    group: 'sos',
+    roles: ['advocate', 'client'],
+    prefsEditable: false,
+    live: true,
+    deepLink: () => link('sos/contact-invites'),
+    inAppText: (_d, c) => ({
+      title: 'Trusted contact request',
+      body: c.requesterName ? `${str(c.requesterName)} added you as a trusted contact.` : null,
+    }),
+    pushText: same({
+      title: 'Trusted contact request',
+      body: 'Someone added you as a trusted contact for SOS.',
+    }),
   },
   'sos.bar_alert': {
     recipients: 'bar association secretary / SOS number',
@@ -396,10 +437,25 @@ export const NOTIFICATION_EVENTS = {
     group: 'sos',
     roles: ['advocate', 'client'],
     prefsEditable: false,
-    live: false,
+    live: true,
     deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
-    inAppText: same({ title: 'An advocate accepted', body: null }),
-    pushText: same({ title: 'An advocate accepted', body: 'Help is on the way.' }),
+    inAppText: (d) => sosUpdateText(d),
+    pushText: (d) => sosUpdateText(d),
+  },
+  'sos.call': {
+    recipients: 'the other party of an SOS call (when not connected)',
+    channels: ['push'],
+    priority: 'critical',
+    inApp: true,
+    label: 'SOS calls',
+    group: 'sos',
+    roles: ['advocate', 'client'],
+    prefsEditable: false,
+    live: true,
+    deepLink: (d) =>
+      d.incidentId ? link(`sos/${str(d.incidentId)}/calls/${str(d.callId)}`) : null,
+    inAppText: same({ title: 'Incoming SOS call', body: 'Open Advo360 to answer.' }),
+    pushText: same({ title: 'Incoming SOS call', body: 'Open Advo360 to answer.' }),
   },
   'sos.ended': {
     recipients: 'responders and contacts',
@@ -410,10 +466,10 @@ export const NOTIFICATION_EVENTS = {
     group: 'sos',
     roles: ['advocate', 'client'],
     prefsEditable: false,
-    live: false,
+    live: true,
     deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
-    inAppText: same({ title: 'SOS ended', body: null }),
-    pushText: same({ title: 'SOS ended', body: 'Marked safe.' }),
+    inAppText: (d) => sosEndedText(d),
+    pushText: (d) => sosEndedText(d),
   },
   'consultation.new': {
     recipients: 'advocate',

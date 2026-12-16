@@ -480,6 +480,17 @@ export interface IdempotencyKeys {
   user_id: string;
 }
 
+export interface JobApplications {
+  applicant_id: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  job_id: string;
+  note: string | null;
+  resume_file_id: string | null;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface JobRuns {
   created_at: Generated<Timestamp>;
   last_error: string | null;
@@ -489,17 +500,6 @@ export interface JobRuns {
   last_status: string | null;
   name: string;
   runs: Generated<number>;
-  updated_at: Generated<Timestamp>;
-}
-
-export interface JobApplications {
-  applicant_id: string;
-  created_at: Generated<Timestamp>;
-  id: Generated<string>;
-  job_id: string;
-  note: string | null;
-  resume_file_id: string | null;
-  status: Generated<string>;
   updated_at: Generated<Timestamp>;
 }
 
@@ -599,17 +599,6 @@ export interface Messages {
   updated_at: Generated<Timestamp>;
 }
 
-export interface NotificationPrefs {
-  created_at: Generated<Timestamp>;
-  email: Generated<boolean>;
-  id: Generated<string>;
-  push: Generated<boolean>;
-  sms: Generated<boolean>;
-  type: string;
-  updated_at: Generated<Timestamp>;
-  user_id: string;
-}
-
 export interface NotificationDeliveries {
   attempts: Generated<number>;
   body: string | null;
@@ -630,9 +619,13 @@ export interface NotificationDeliveries {
   user_id: string;
 }
 
-export interface NotificationSettings {
+export interface NotificationPrefs {
   created_at: Generated<Timestamp>;
-  show_details_on_lock_screen: Generated<boolean>;
+  email: Generated<boolean>;
+  id: Generated<string>;
+  push: Generated<boolean>;
+  sms: Generated<boolean>;
+  type: string;
   updated_at: Generated<Timestamp>;
   user_id: string;
 }
@@ -648,6 +641,13 @@ export interface Notifications {
   read_at: Timestamp | null;
   title: string;
   type: string;
+  updated_at: Generated<Timestamp>;
+  user_id: string;
+}
+
+export interface NotificationSettings {
+  created_at: Generated<Timestamp>;
+  show_details_on_lock_screen: Generated<boolean>;
   updated_at: Generated<Timestamp>;
   user_id: string;
 }
@@ -790,6 +790,22 @@ export interface Sessions {
   user_id: string;
 }
 
+export interface SosCalls {
+  answered_at: Timestamp | null;
+  callee_id: string | null;
+  caller_id: string | null;
+  created_at: Generated<Timestamp>;
+  end_reason: string | null;
+  ended_at: Timestamp | null;
+  id: Generated<string>;
+  incident_id: string;
+  provider: Generated<string>;
+  ring_expires_at: Timestamp;
+  started_at: Generated<Timestamp>;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface SosEvents {
   actor_id: string | null;
   at: Generated<Timestamp>;
@@ -803,6 +819,7 @@ export interface SosIncidents {
   accuracy_m: number | null;
   activated_at: Timestamp | null;
   address_text: string | null;
+  band_started_at: Timestamp | null;
   cancel_reason: string | null;
   cancelled_at: Timestamp | null;
   category: string;
@@ -817,14 +834,48 @@ export interface SosIncidents {
   first_reach_at: Timestamp | null;
   id: Generated<string>;
   last_activity_at: Generated<Timestamp>;
+  last_location: string | null;
+  last_location_at: Timestamp | null;
+  last_wave_at: Timestamp | null;
   location: string;
+  next_check_at: Timestamp | null;
+  note_enc: string | null;
   raised_by: string;
+  raised_role: string | null;
   report_file_id: string | null;
   resolution: string | null;
   resolved_at: Timestamp | null;
   sent_via_sms: Generated<boolean>;
   share_live_location: Generated<boolean>;
   status: Generated<string>;
+  unanswered_alerted_at: Timestamp | null;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface SosIncidentSummaries {
+  activated_at: Timestamp | null;
+  area: string | null;
+  calls_answered: Generated<number>;
+  calls_count: Generated<number>;
+  calls_total_sec: Generated<number>;
+  category: string;
+  created_at: Generated<Timestamp>;
+  ended_at: Timestamp | null;
+  false_alert: Generated<boolean>;
+  final_status: string;
+  first_accept_at: Timestamp | null;
+  first_reach_at: Timestamp | null;
+  id: Generated<string>;
+  incident_code: string;
+  keep_until: Timestamp;
+  max_band_km: number | null;
+  raised_at: Timestamp;
+  raised_role: string | null;
+  resolution: string | null;
+  responders_accepted: Generated<number>;
+  responders_notified: Generated<number>;
+  responders_reached: Generated<number>;
+  summarized_at: Generated<Timestamp>;
   updated_at: Generated<Timestamp>;
 }
 
@@ -848,8 +899,13 @@ export interface SosResponders {
   eta_sec: number | null;
   id: Generated<string>;
   incident_id: string;
+  last_location: string | null;
+  last_location_at: Timestamp | null;
+  last_push_at: Timestamp | null;
+  notification_id: string | null;
   notified_at: Generated<Timestamp>;
   on_the_way_at: Timestamp | null;
+  push_count: Generated<number>;
   reach_confirmed: Generated<boolean>;
   reached_at: Timestamp | null;
   seen_at: Timestamp | null;
@@ -860,10 +916,12 @@ export interface SosResponders {
 }
 
 export interface SosSettings {
+  cooldown_until: Timestamp | null;
   countdown_sec: Generated<number>;
   created_at: Generated<Timestamp>;
   critical_alerts: Generated<boolean>;
   default_category: Generated<string>;
+  limit_lifted_until: Timestamp | null;
   notify_bar_association: Generated<boolean>;
   share_live_location: Generated<boolean>;
   sms_fallback: Generated<boolean>;
@@ -912,6 +970,11 @@ export interface TrustedContacts {
   contact_group: string | null;
   created_at: Generated<Timestamp>;
   id: Generated<string>;
+  invited_user_id: string | null;
+  link_accepted_at: Timestamp | null;
+  link_confirmed_at: Timestamp | null;
+  link_invited_at: Timestamp | null;
+  link_status: Generated<string>;
   linked_user_id: string | null;
   name: string;
   opted_out_at: Timestamp | null;
@@ -1021,7 +1084,9 @@ export interface DB {
   reports: Reports;
   resumes: Resumes;
   sessions: Sessions;
+  sos_calls: SosCalls;
   sos_events: SosEvents;
+  sos_incident_summaries: SosIncidentSummaries;
   sos_incidents: SosIncidents;
   sos_location_points: SosLocationPoints;
   sos_responders: SosResponders;

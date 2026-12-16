@@ -11,6 +11,7 @@ import * as ac from '../admin-auth/admin-auth.controller.js';
 import * as as from '../admin-auth/admin-auth.schemas.js';
 import * as nc from '../notifications/notifications.admin.js';
 import * as ns from '../notifications/notifications.schemas.js';
+import { adminSosRouter } from '../sos/sos.routes.js';
 import * as c from './admin.controller.js';
 import * as s from './admin.schemas.js';
 
@@ -75,6 +76,8 @@ adminRouter.post(
   asyncHandler(ac.resetPassword),
 );
 adminRouter.post('/auth/logout', validate({ body: as.adminRefreshBody }), asyncHandler(ac.logout));
+
+adminRouter.use(adminSosRouter);
 
 const anyAdmin = [authenticateAdmin(), allowAdmin(['verifier', 'moderator', 'super'])];
 const reviewer = [authenticateAdmin(), allowAdmin(['verifier', 'super'])];

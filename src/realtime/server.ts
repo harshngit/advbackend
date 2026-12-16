@@ -10,6 +10,7 @@ import { adminIpAllowed, resolveAdminToken } from '../middleware/adminAuth.js';
 import { resolveAccessToken } from '../middleware/auth.js';
 import { onAdminNotificationCreated } from '../modules/notifications/admin-notify.js';
 import { onNotificationCreated } from '../modules/notifications/notify.js';
+import { registerSosSocket } from '../modules/sos/sos.socket.js';
 import { publish, setRealtimeServer } from './publish.js';
 import { canJoin } from './rooms.js';
 
@@ -201,6 +202,7 @@ export function attachRealtime(httpServer: http.Server): RealtimeHandle {
     socket.on('sos:leave', leave('sos', 'incidentId'));
     socket.on('chat:join', join('chat', 'threadId'));
     socket.on('chat:leave', leave('chat', 'threadId'));
+    registerSosSocket(socket, data.id);
   });
 
   setRealtimeServer(io);

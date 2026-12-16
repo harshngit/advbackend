@@ -92,6 +92,12 @@ const schema = z
     PUSH_PROVIDER: optionalString,
     FCM_PROJECT_ID: optionalString,
     FCM_SERVICE_ACCOUNT_PATH: optionalString, // service-account JSON on the server (chmod 600)
+    // Emergency SOS (Module 11). Roles allowed to raise an SOS, comma list (client, advocate).
+    // Unknown values are ignored; empty → client.
+    SOS_RAISE_ROLES: optionalString,
+    // Video call provider for SOS calls: `none` (default: call control only, videoAvailable false).
+    // A real provider (Agora / LiveKit / Jitsi) is one file in src/lib/providers/video-*.ts.
+    VIDEO_PROVIDER: optionalString,
     // SMS and email are not built yet. Any value set here is ignored with a startup warning.
     SMS_PROVIDER: optionalString,
     SMS_PRIMARY_PROVIDER: optionalString,
