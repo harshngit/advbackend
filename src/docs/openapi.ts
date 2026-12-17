@@ -21,6 +21,7 @@ import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.co
 import * as documentsSchemas from '../modules/documents/documents.schemas.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
+import * as consultationsSchemas from '../modules/consultations/consultations.schemas.js';
 import * as leadsSchemas from '../modules/leads/leads.schemas.js';
 import * as notesSchemas from '../modules/my-notes/notes.schemas.js';
 import * as limitationSchemas from '../modules/limitation/limitation.schemas.js';
@@ -2844,6 +2845,147 @@ registry.registerPath({
 });
 
 // ---------------------------------------------------------------------------
+// Module 15a: Consultation requests (/v1/consultations) — plans/15-consultations.md
+// ---------------------------------------------------------------------------
+const CONSULTATIONS = ['Consultations'];
+const ConsultationSchema = registry.register(
+  'Consultation',
+  consultationsSchemas.consultationSchema,
+);
+const consultationNote =
+  ' Not yours, or blocked either way with the other side → 404. chatThreadId is null until ' +
+  'Module 16 (chat); videoAvailable is false (no video yet). leadId: the advocate only.';
+const stateNote =
+  ' From any other status → 409 CONSULTATION_STATE_CONFLICT with details { status, allowed[] } ' +
+  '(allowed = the actions this side may take now). An open request past expiresAt is expired first.';
+const consultationId = { params: consultationsSchemas.consultationParams };
+const consultationOk = (description: string) => json(ConsultationSchema, description);
+const advocateOnly =
+  ' Verified advocate who received the request (client → 403 FORBIDDEN, unverified → 403 ' +
+  'ADVOCATE_NOT_VERIFIED, another advocate → 404).';
+const clientOnly = ' The client who sent the request (advocate → 403 FORBIDDEN).';
+
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations',
+  tags: CONSULTATIONS,
+  summary: 'Request a consultation (client)',
+  description:
+    'Clients only. advocateId: an advocate Nearby / search would show (verified, active, not ' +
+    'blocked either way; availability not needed), else 404. description: 10–2000 characters. ' +
+    "preferredAt: one optional time the client proposes. lat/lng (together, optional): the client's " +
+    'position, used only for distanceKm (rounded), not stored. Starts pending; expires after 72 h ' +
+    "with no reply. Creates the advocate's lead (source client_app, no phone/email) in the same " +
+    'transaction and pushes consultation.new { consultationId, leadId } to the advocate. Limits: ' +
+    'one open request per advocate (409 CONSULTATION_ALREADY_OPEN, details.consultation { id, ' +
+    'status }); at most 5 open requests (429 CONSULTATION_LIMIT_REACHED, details { scope: "open", ' +
+    'limit }); at most 10 new requests in 24 h (429 CONSULTATION_LIMIT_REACHED, details { scope: ' +
+    '"day", limit, retryAt }); 7 days after this advocate declined you (429 CONSULTATION_COOLDOWN, ' +
+    'details { days, retryAt }). 429s send Retry-After when a time is known. Accepts Idempotency-Key.',
+  security: secured,
+  request: { ...idempotencyHeader, ...body(consultationsSchemas.createConsultationBody) },
+  responses: { 201: consultationOk('Created (pending)'), ...errors(400, 401, 403, 404, 409, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/consultations',
+  tags: CONSULTATIONS,
+  summary: 'My requests (client) / Client requests (advocate)',
+  description:
+    'A client sees the requests they sent; an advocate the requests they received. status: open ' +
+    '(default: pending + proposed) | pending | proposed | accepted | ended (declined, withdrawn, ' +
+    'expired) | all. Newest first; page with nextCursor.' +
+    consultationNote,
+  security: secured,
+  request: { query: consultationsSchemas.listConsultationsQuery },
+  responses: { 200: json(page(ConsultationSchema), 'Requests'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/consultations/{id}',
+  tags: CONSULTATIONS,
+  summary: 'One request',
+  description: 'The client who sent it or the advocate who received it.' + consultationNote,
+  security: secured,
+  request: consultationId,
+  responses: { 200: consultationOk('Request'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/accept',
+  tags: CONSULTATIONS,
+  summary: 'Accept (advocate), with or without a time',
+  description:
+    'pending → accepted. With startsAt (+ durationMin 5–480, mode in_person | call | video, place ' +
+    'optional): booked at once; the lead moves to consultation with a diary appointment. With no ' +
+    'time: talk first; the lead moves new → contacted. Pushes consultation.accepted to the client.' +
+    advocateOnly +
+    stateNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.acceptBody) },
+  responses: { 200: consultationOk('Accepted'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/propose',
+  tags: CONSULTATIONS,
+  summary: 'Propose one time (advocate)',
+  description:
+    'pending | proposed → proposed (proposing again replaces the time). The client confirms it. ' +
+    'expiresAt = 72 h from now or startsAt, whichever is first. Lead new → contacted. Pushes ' +
+    'consultation.proposed to the client.' +
+    advocateOnly +
+    stateNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.proposeBody) },
+  responses: { 200: consultationOk('Proposed'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/decline',
+  tags: CONSULTATIONS,
+  summary: 'Decline (advocate)',
+  description:
+    'pending → declined (reason optional, ≤ 300; shown to the client in the app, never in the ' +
+    'push). The lead is closed (not_a_fit). The client can ask this advocate again after 7 days. ' +
+    'Pushes consultation.declined to the client.' +
+    advocateOnly +
+    stateNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.declineBody) },
+  responses: { 200: consultationOk('Declined'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/confirm',
+  tags: CONSULTATIONS,
+  summary: 'Confirm the proposed time (client)',
+  description:
+    'proposed → accepted at the proposed time; the lead moves to consultation with a diary ' +
+    'appointment. Confirming an already accepted request returns it unchanged (200). Pushes ' +
+    'consultation.confirmed { consultationId, leadId } to the advocate.' +
+    clientOnly +
+    stateNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.confirmBody) },
+  responses: { 200: consultationOk('Accepted'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/withdraw',
+  tags: CONSULTATIONS,
+  summary: 'Withdraw (client)',
+  description:
+    'pending | proposed → withdrawn (reason optional, ≤ 300). The lead is closed (lost). No push ' +
+    '(realtime consultation:updated only).' +
+    clientOnly +
+    stateNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.withdrawBody) },
+  responses: { 200: consultationOk('Withdrawn'), ...errors(400, 401, 403, 404, 409) },
+});
+
+// ---------------------------------------------------------------------------
 // Module 13: My notes (/v1/notes) — spec-v2 §6
 // ---------------------------------------------------------------------------
 const NOTES = ['My notes'];
@@ -4063,6 +4205,7 @@ export function buildOpenApiDocument() {
           'Server events: `notification:new`, `me:changed`, `session:expired`, `session:ended` (app); ' +
           'SOS: `sos:incoming`, `sos:closed` (alerted advocates), `sos:status`, `sos:responder`, ' +
           '`sos:location`, `sos:ended`, `sos:call:ringing|answered|declined|ended`; ' +
+          'consultations: `consultation:updated { consultationId, status }` (client + advocate; refetch the request); ' +
           '`admin:notification:new` (admin). Client: `chat:join { threadId }`, `sos:join { incidentId }` ' +
           '(ack `{ ok }` or `{ ok: false, code: "NOT_FOUND" }`), `sos:location { incidentId, lat, lng, accuracyM, at }` ' +
           '(requester or accepted responder; max 1 per 2 s; ack `{ ok }`).',

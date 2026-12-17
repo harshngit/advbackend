@@ -23,6 +23,11 @@ export const RETENTION = {
   closedLeadsMonths: 24,
   /** Module 13 (spec-v2 §6.2): a deleted note can be restored for 30 days, then it is purged. */
   deletedNotesDays: 30,
+  /**
+   * Module 15a (decided 17 Dec): ended consultation requests (declined, withdrawn, expired…) are
+   * purged 24 months after they ended. Their lead follows the lead rules.
+   */
+  endedConsultationsMonths: 24,
   /** Module 9: push delivery records (who was sent what, when). */
   notificationDeliveriesDays: 90,
   /** Module 9: in-app notifications already read. Unread ones are kept. */

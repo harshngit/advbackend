@@ -17,6 +17,10 @@ import {
 import { PENDING_MAX_AGE_HOURS, runFileCleanup } from '../modules/files/files.cleanup.js';
 import { runVerificationOverdue } from '../modules/notifications/admin-notify.js';
 import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
+import {
+  countConsultationsToPurge,
+  purgeEndedConsultations,
+} from '../modules/consultations/consultations.service.js';
 
 /**
  * Periodic jobs (plans/09-notifications.md §2.1). Times are India time. Destructive jobs obey
@@ -97,6 +101,19 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     run: async (mode) => {
       if (mode === 'report') return { wouldDelete: await countNotesToPurge(db) };
       return purgeExpiredNotes();
+    },
+  },
+  {
+    name: 'purge.consultations',
+    description:
+      `Erase consultation requests ${RETENTION.endedConsultationsMonths} months after they ended ` +
+      '(declined, withdrawn, expired); their lead follows the lead rules',
+    schedule: { kind: 'daily', at: '03:30' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return { wouldDelete: await countConsultationsToPurge() };
+      return { deleted: await purgeEndedConsultations() };
     },
   },
   {

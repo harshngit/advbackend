@@ -8,6 +8,7 @@ import { courtsRouter, holidaysRouter } from './modules/courts/courts.routes.js'
 import { myDigitalIdRouter, publicVerifyRouter } from './modules/digital-id/digital-id.routes.js';
 import { diaryRouter } from './modules/diary/diary.routes.js';
 import { documentsRouter } from './modules/documents/documents.routes.js';
+import { consultationsRouter } from './modules/consultations/consultations.routes.js';
 import { leadsRouter } from './modules/leads/leads.routes.js';
 import { notesRouter } from './modules/my-notes/notes.routes.js';
 import { limitationRouter } from './modules/limitation/limitation.routes.js';
@@ -37,6 +38,7 @@ apiRouter.use('/documents', documentsRouter);
 apiRouter.use('/diary', diaryRouter);
 apiRouter.use('/limitation', limitationRouter);
 apiRouter.use('/leads', leadsRouter);
+apiRouter.use('/consultations', consultationsRouter);
 apiRouter.use('/notes', notesRouter);
 apiRouter.use('/notifications', notificationsRouter);
 apiRouter.use('/sos', sosRouter);

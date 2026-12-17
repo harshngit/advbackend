@@ -241,6 +241,8 @@ export interface Cases {
   case_no: string | null;
   case_type: string | null;
   client_invited_at: Timestamp | null;
+  client_link_consultation_id: string | null;
+  client_linked_at: Timestamp | null;
   client_name: string | null;
   client_phone: string | null;
   client_user_id: string | null;
@@ -310,16 +312,25 @@ export interface Connections {
 
 export interface ConsultationRequests {
   advocate_id: string;
+  booked_mode: string | null;
   chat_thread_id: string | null;
   client_id: string;
   created_at: Generated<Timestamp>;
   decline_reason: string | null;
   description: string | null;
   distance_km: Numeric | null;
+  duration_min: number | null;
+  end_reason: string | null;
+  ended_at: Timestamp | null;
+  ended_by: string | null;
+  expires_at: Timestamp | null;
   id: Generated<string>;
   matter_type: string;
+  place: string | null;
+  preferred_at: Timestamp | null;
   preferred_mode: string;
   responded_at: Timestamp | null;
+  starts_at: Timestamp | null;
   status: Generated<string>;
   updated_at: Generated<Timestamp>;
 }

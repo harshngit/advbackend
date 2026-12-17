@@ -321,6 +321,155 @@ export async function logActivity(
   });
 }
 
+/** Books (or moves) the lead's diary appointment and sets stage consultation (no stage check). */
+async function bookTx(
+  trx: Executor,
+  advocateId: string,
+  row: repo.LeadRow,
+  body: { startsAt: Date; durationMin: number; mode: string; place?: string | null },
+  actorId: string,
+  extra: Record<string, unknown> = {},
+) {
+  const title = `Consultation: ${row.name}`.slice(0, 200);
+  let eventId = row.diary_event_id;
+  if (eventId) {
+    await diaryRepo.updateEvent(trx, eventId, {
+      title,
+      starts_at: body.startsAt,
+      duration_min: body.durationMin,
+      place: body.place ?? null,
+    });
+  } else {
+    eventId = await diaryRepo.insertEvent(trx, {
+      advocate_id: advocateId,
+      kind: 'appointment',
+      title,
+      starts_at: body.startsAt,
+      duration_min: body.durationMin,
+      place: body.place ?? null,
+      note: null,
+      case_id: null,
+      remind_before_min: [...DIARY_DEFAULT_OFFSETS.appointment],
+    });
+  }
+  await syncEventReminders(trx, eventId);
+  await repo.updateLead(trx, row.id, {
+    ...stageSet(row, 'consultation'),
+    consultation_at: body.startsAt,
+    consultation_mode: body.mode,
+    diary_event_id: eventId,
+  });
+  await repo.insertActivity(trx, {
+    lead_id: row.id,
+    actor_id: actorId,
+    kind: 'consultation_booked',
+    data: { startsAt: body.startsAt.toISOString(), mode: body.mode, eventId, ...extra },
+  });
+}
+
+// --- Module 15a: the lead behind a client's consultation request (plans/15-consultations.md) ---
+
+/** The client_app lead for a new consultation request (same transaction). No phone, no email. */
+export async function insertClientAppLead(
+  trx: Executor,
+  v: {
+    advocateId: string;
+    clientId: string;
+    clientName: string;
+    matterType: string;
+    enquiry: string | null;
+    consultationId: string;
+  },
+): Promise<string> {
+  const leadId = await repo.insertLead(trx, {
+    advocate_id: v.advocateId,
+    name: v.clientName.slice(0, 120) || 'Advo360 client',
+    phone_e164: null,
+    email: null,
+    matter_type: v.matterType,
+    area: null,
+    source: 'client_app',
+    source_detail: null,
+    enquiry: v.enquiry,
+    client_user_id: v.clientId,
+    consultation_request_id: v.consultationId,
+  });
+  await repo.insertActivity(trx, {
+    lead_id: leadId,
+    actor_id: v.clientId,
+    kind: 'created',
+    data: { source: 'client_app', consultationId: v.consultationId },
+  });
+  return leadId;
+}
+
+export type ConsultationLeadOutcome =
+  | { kind: 'accepted' }
+  | { kind: 'booked'; startsAt: Date; durationMin: number; mode: string; place: string | null }
+  | {
+      kind: 'closed';
+      reason: 'not_a_fit' | 'lost';
+      by: 'consultation_declined' | 'consultation_withdrawn' | 'consultation_expired';
+      text: string;
+    };
+
+/**
+ * One-way sync from a consultation request to its lead (same transaction). Only pipeline moves
+ * that canMove() allows are made (a lead the advocate already moved on is left alone, with an
+ * activity line for a booking). A deleted lead or no lead: nothing.
+ */
+export async function syncConsultationLead(
+  trx: Executor,
+  consultationId: string,
+  outcome: ConsultationLeadOutcome,
+  actorId: string | null,
+): Promise<string | null> {
+  const row = await repo.findLeadByConsultation(trx, consultationId);
+  if (!row) return null;
+  const from = row.stage as LeadStage;
+  const data = { consultationId };
+  if (outcome.kind === 'accepted') {
+    if (from !== 'new') return row.id;
+    await repo.updateLead(trx, row.id, stageSet(row, 'contacted'));
+    await repo.insertActivity(trx, {
+      lead_id: row.id,
+      actor_id: actorId,
+      kind: 'stage_changed',
+      data: { from, to: 'contacted', by: 'consultation_accepted', ...data },
+    });
+    return row.id;
+  }
+  if (outcome.kind === 'booked') {
+    if (from === 'consultation' || canMove(from, 'consultation')) {
+      await bookTx(trx, row.advocate_id, row, outcome, actorId ?? row.advocate_id, data);
+    } else {
+      await repo.insertActivity(trx, {
+        lead_id: row.id,
+        actor_id: actorId,
+        kind: 'note',
+        text: 'Consultation time confirmed in the app.',
+        data: { startsAt: outcome.startsAt.toISOString(), mode: outcome.mode, ...data },
+      });
+    }
+    return row.id;
+  }
+  if (!canMove(from, 'closed')) return row.id;
+  const cleared = await dropOpenEvents(trx, row);
+  await repo.updateLead(trx, row.id, {
+    ...stageSet(row, 'closed'),
+    closed_reason: outcome.reason,
+    ...cleared,
+  });
+  await repo.insertActivity(trx, {
+    lead_id: row.id,
+    actor_id: actorId,
+    kind: 'closed',
+    text: outcome.text,
+    data: { from, reason: outcome.reason, by: outcome.by, ...data },
+  });
+  return row.id;
+}
+
 /** POST /v1/leads/:id/consultation: books (or moves) the diary appointment; stage consultation. */
 export async function bookConsultation(
   advocateId: string,
@@ -333,41 +482,7 @@ export async function bookConsultation(
     if (from !== 'consultation' && !canMove(from, 'consultation')) {
       throw stageInvalid(from, 'consultation');
     }
-    const title = `Consultation: ${row.name}`.slice(0, 200);
-    let eventId = row.diary_event_id;
-    if (eventId) {
-      await diaryRepo.updateEvent(trx, eventId, {
-        title,
-        starts_at: body.startsAt,
-        duration_min: body.durationMin,
-        place: body.place ?? null,
-      });
-    } else {
-      eventId = await diaryRepo.insertEvent(trx, {
-        advocate_id: advocateId,
-        kind: 'appointment',
-        title,
-        starts_at: body.startsAt,
-        duration_min: body.durationMin,
-        place: body.place ?? null,
-        note: null,
-        case_id: null,
-        remind_before_min: [...DIARY_DEFAULT_OFFSETS.appointment],
-      });
-    }
-    await syncEventReminders(trx, eventId);
-    await repo.updateLead(trx, id, {
-      ...stageSet(row, 'consultation'),
-      consultation_at: body.startsAt,
-      consultation_mode: body.mode,
-      diary_event_id: eventId,
-    });
-    await repo.insertActivity(trx, {
-      lead_id: id,
-      actor_id: advocateId,
-      kind: 'consultation_booked',
-      data: { startsAt: body.startsAt.toISOString(), mode: body.mode, eventId },
-    });
+    await bookTx(trx, advocateId, row, body, advocateId);
   });
   return loadLead(advocateId, id);
 }

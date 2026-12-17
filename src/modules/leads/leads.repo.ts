@@ -23,6 +23,8 @@ export async function insertLead(
     source_detail: string | null;
     enquiry: string | null;
     referred_from_lead_id?: string | null;
+    client_user_id?: string | null;
+    consultation_request_id?: string | null;
   },
 ): Promise<string> {
   const row = await db.insertInto('leads').values(values).returning('id').executeTakeFirstOrThrow();
@@ -50,6 +52,20 @@ export async function findOwnLead(
       : q.where('deleted_at', 'is', null);
   if (options.forUpdate) q = q.forUpdate();
   return q.executeTakeFirst();
+}
+
+/** Module 15a: the live (not deleted) lead behind a consultation request, locked. */
+export async function findLeadByConsultation(
+  db: Executor,
+  consultationId: string,
+): Promise<LeadRow | undefined> {
+  return db
+    .selectFrom('leads')
+    .selectAll()
+    .where('consultation_request_id', '=', consultationId)
+    .where('deleted_at', 'is', null)
+    .forUpdate()
+    .executeTakeFirst();
 }
 
 export type LeadUpdate = Partial<{
@@ -95,10 +111,7 @@ export interface LeadListFilters {
 
 /** GET /v1/leads: newest received first (deleted list: newest delete first), ties by id. */
 export async function listLeads(db: Executor, f: LeadListFilters): Promise<LeadRow[]> {
-  let q = db
-    .selectFrom('leads')
-    .selectAll()
-    .where('advocate_id', '=', f.advocateId);
+  let q = db.selectFrom('leads').selectAll().where('advocate_id', '=', f.advocateId);
   q = f.deleted
     ? q.where('deleted_at', 'is not', null).where('deleted_at', '>', restorableSince)
     : q.where('deleted_at', 'is', null);

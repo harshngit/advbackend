@@ -574,8 +574,12 @@ describe('responder', () => {
       myRole: 'responder',
       lastLocation: { lat: LOC.lat },
     });
-    // requester push sos.update
-    expect(pushes.some((p) => p.data.type === 'sos.update' && p.data.incidentId === id)).toBe(true);
+    // requester push sos.update (sent without await by the accept route: wait for it)
+    await vi.waitFor(() =>
+      expect(pushes.some((p) => p.data.type === 'sos.update' && p.data.incidentId === id)).toBe(
+        true,
+      ),
+    );
   });
 
   it('max 5 accepted: 6th → 409 SOS_ALREADY_ACCEPTED; accept after end → 409', async () => {
