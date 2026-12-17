@@ -12,6 +12,12 @@ import type { Executor } from '../auth/auth.repo.js';
 import * as casesRepo from '../cases/cases.repo.js';
 import type { CreateCaseBody } from '../cases/cases.schemas.js';
 import { createCase, notifyCaseShared, type Caller } from '../cases/cases.service.js';
+import {
+  announceEnded,
+  endForLead,
+  type EndedRequest,
+} from '../consultations/consultations.lead.js';
+import { lockRequest, type RequestRow } from '../consultations/consultations.repo.js';
 import * as diaryRepo from '../diary/diary.repo.js';
 import { notify } from '../notifications/notify.js';
 import { cancelReminders } from '../reminders/reminders.service.js';
@@ -108,6 +114,53 @@ async function ownLead(
   const row = await repo.findOwnLead(executor, advocateId, id, options);
   if (!row) throw leadNotFound();
   return row;
+}
+
+/**
+ * Locks the lead and, first, its consultation request (if any): the same order as the consultation
+ * routes, so the two can't deadlock.
+ */
+async function lockLeadAndRequest(trx: Executor, advocateId: string, id: string) {
+  const { consultation_request_id: requestId } = await ownLead(trx, advocateId, id);
+  const request = requestId ? await lockRequest(trx, requestId) : undefined;
+  return { row: await ownLead(trx, advocateId, id, { forUpdate: true }), request };
+}
+
+/**
+ * Closing or deleting a lead ends the client's live request too; a booked one is taken out of the
+ * diary exactly like a normal cancel. Returns the lead as it is now + what to announce on commit.
+ */
+async function endLiveRequest(
+  trx: Executor,
+  advocateId: string,
+  row: repo.LeadRow,
+  request: RequestRow | undefined,
+): Promise<{ row: repo.LeadRow; ended: EndedRequest | null }> {
+  const ended = await endForLead(trx, request);
+  if (ended?.status !== 'cancelled') return { row, ended };
+  await syncConsultationLead(
+    trx,
+    ended.id,
+    { kind: 'cancelled', text: 'Consultation cancelled' },
+    advocateId,
+  );
+  return { row: await ownLead(trx, advocateId, row.id, { forUpdate: true }), ended };
+}
+
+/** 409 while the client's request is live (booking the time, or referring the lead). */
+async function assertNoLiveConsultation(
+  trx: Executor,
+  row: repo.LeadRow,
+  message: string,
+  route?: string,
+) {
+  const live = await repo.findLiveConsultation(trx, row.consultation_request_id);
+  if (!live) return;
+  throw AppError.conflict('LEAD_HAS_CONSULTATION', message, {
+    consultationId: live.id,
+    status: live.status,
+    ...(route && { route }),
+  });
 }
 
 async function loadLead(advocateId: string, id: string): Promise<Lead> {
@@ -259,14 +312,20 @@ export async function patchLead(advocateId: string, id: string, patch: PatchLead
   return loadLead(advocateId, id);
 }
 
-/** POST /v1/leads/:id/stage: Mark contacted, Close (Not a fit / lost / ...), Reopen. */
+/**
+ * POST /v1/leads/:id/stage: Mark contacted, Close (Not a fit / lost / ...), Reopen. Closing also
+ * ends the client's live consultation request (the client is told, never the close reason).
+ */
 export async function setStage(advocateId: string, id: string, body: StageBody): Promise<Lead> {
-  await db.transaction().execute(async (trx) => {
-    const row = await ownLead(trx, advocateId, id, { forUpdate: true });
+  const ended = await db.transaction().execute(async (trx) => {
+    const locked = await lockLeadAndRequest(trx, advocateId, id);
+    let row = locked.row;
     const from = row.stage as LeadStage;
     if (!canMove(from, body.stage)) throw stageInvalid(from, body.stage);
 
     if (body.stage === 'closed') {
+      const end = await endLiveRequest(trx, advocateId, row, locked.request);
+      row = end.row;
       const cleared = await dropOpenEvents(trx, row);
       await repo.updateLead(trx, id, {
         ...stageSet(row, 'closed'),
@@ -279,7 +338,7 @@ export async function setStage(advocateId: string, id: string, body: StageBody):
         kind: 'closed',
         data: { from, reason: body.reason },
       });
-      return;
+      return end.ended;
     }
     // contacted: a first contact, or a reopen of a closed lead.
     await repo.updateLead(trx, id, { ...stageSet(row, 'contacted'), closed_reason: null });
@@ -289,7 +348,9 @@ export async function setStage(advocateId: string, id: string, body: StageBody):
       kind: from === 'closed' ? 'reopened' : 'stage_changed',
       data: { from, to: 'contacted' },
     });
+    return null;
   });
+  await announceEnded(ended);
   return loadLead(advocateId, id);
 }
 
@@ -510,18 +571,12 @@ export async function bookConsultation(
       throw stageInvalid(from, 'consultation');
     }
     // Module 15b: a client's live consultation owns the time (one source of truth).
-    const live = await repo.findLiveConsultation(trx, row.consultation_request_id);
-    if (live) {
-      throw AppError.conflict(
-        'LEAD_HAS_CONSULTATION',
-        "This lead's time is set through the client's consultation request.",
-        {
-          consultationId: live.id,
-          status: live.status,
-          route: 'POST /v1/consultations/{id}/reschedule',
-        },
-      );
-    }
+    await assertNoLiveConsultation(
+      trx,
+      row,
+      "This lead's time is set through the client's consultation request.",
+      'POST /v1/consultations/{id}/reschedule',
+    );
     await bookTx(trx, advocateId, row, body, advocateId);
   });
   return loadLead(advocateId, id);
@@ -713,15 +768,21 @@ export async function setReminder(advocateId: string, id: string, body: Reminder
  * POST /v1/leads/:id/refer: a copy of the lead for another advocate (source referral); this one
  * is closed with `referred`. The target must be a verified advocate, active, not deleted, not
  * blocked either way (else 422 LEAD_REFER_TARGET_INVALID); not yourself (422 LEAD_REFER_SELF).
+ * A live consultation request must end first (409 LEAD_HAS_CONSULTATION).
  */
 export async function refer(caller: Caller, id: string, body: ReferBody): Promise<Lead> {
   if (body.advocateId === caller.userId) {
     throw AppError.businessRule('LEAD_REFER_SELF', "You can't refer a lead to yourself.");
   }
   const newLeadId = await db.transaction().execute(async (trx) => {
-    const row = await ownLead(trx, caller.userId, id, { forUpdate: true });
+    const { row } = await lockLeadAndRequest(trx, caller.userId, id);
     const from = row.stage as LeadStage;
     if (!canMove(from, 'closed')) throw stageInvalid(from, 'closed');
+    await assertNoLiveConsultation(
+      trx,
+      row,
+      'This client has an open consultation request with you. End it before you refer the lead.',
+    );
 
     const target = await repo.findReferTarget(trx, body.advocateId);
     const valid =
@@ -802,13 +863,19 @@ export async function refer(caller: Caller, id: string, body: ReferBody): Promis
   return loadLead(caller.userId, id);
 }
 
-/** DELETE /v1/leads/:id: soft delete, restorable for 30 days. */
+/**
+ * DELETE /v1/leads/:id: soft delete, restorable for 30 days. Ends the client's live consultation
+ * request, like closing (a restore does not bring it back).
+ */
 export async function deleteLead(advocateId: string, id: string): Promise<void> {
-  await db.transaction().execute(async (trx) => {
-    const row = await ownLead(trx, advocateId, id, { forUpdate: true });
-    const cleared = await dropOpenEvents(trx, row);
+  const ended = await db.transaction().execute(async (trx) => {
+    const locked = await lockLeadAndRequest(trx, advocateId, id);
+    const end = await endLiveRequest(trx, advocateId, locked.row, locked.request);
+    const cleared = await dropOpenEvents(trx, end.row);
     await repo.updateLead(trx, id, { ...cleared, deleted_at: new Date() });
+    return end.ended;
   });
+  await announceEnded(ended);
 }
 
 /** POST /v1/leads/:id/restore: within 30 days of the delete; later → 404. */

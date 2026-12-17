@@ -7,7 +7,6 @@ import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { addCalendarDays, istDateOf, istDateTimeToUtc } from '../../lib/istDate.js';
 import { logger } from '../../lib/logger.js';
-import { publish } from '../../realtime/publish.js';
 import { findListed } from '../advocates/locations.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { avatarUrlFor } from '../files/files.service.js';
@@ -19,6 +18,7 @@ import {
 import { notify } from '../notifications/notify.js';
 import { cancelReminders, setReminders } from '../reminders/reminders.service.js';
 import type { NotificationEvent } from '../notifications/notify.catalog.js';
+import { changed, clearReschedule } from './consultations.lead.js';
 import * as repo from './consultations.repo.js';
 import {
   ENDED_STATUSES,
@@ -333,14 +333,6 @@ export async function createConsultation(
 // State changes
 // ---------------------------------------------------------------------------------------------
 
-/** Realtime: both sides refetch; the advocate's badges change. Ids only. */
-function changed(id: string, clientId: string, advocateId: string, status: ConsultationStatus) {
-  const data = { consultationId: id, status };
-  publish(`user:${clientId}`, 'consultation:updated', data);
-  publish(`user:${advocateId}`, 'consultation:updated', data);
-  publish(`user:${advocateId}`, 'me:changed', { fields: ['counts'] });
-}
-
 interface Change {
   row: repo.RequestRow;
   status: ConsultationStatus;
@@ -602,19 +594,19 @@ export async function purgeEndedConsultations(): Promise<number> {
 
 /**
  * The client's reminders for a booked consultation: 19:00 IST the evening before + 1 h before
- * (booked inside the last hour: 1 min after booking). Anything else (no time, not accepted) → none.
+ * (only when the start is at least 65 min away: its text says "in 1 hour"). Times already past are
+ * skipped. Anything else (no time, not accepted) → none.
  */
 export function clientReminderTimes(startsAt: Date, now = new Date()) {
   const r = CONSULTATION_CLIENT_REMINDERS;
   const out: { fireAt: Date; slot: 'evening_before' | 'hour_before' }[] = [];
   const evening = istDateTimeToUtc(addCalendarDays(istDateOf(startsAt), -1), r.eveningBeforeIst);
   if (evening.getTime() > now.getTime()) out.push({ fireAt: evening, slot: 'evening_before' });
-  const hourBefore = new Date(startsAt.getTime() - r.hourBeforeMin * 60_000);
-  if (hourBefore.getTime() > now.getTime()) {
-    out.push({ fireAt: hourBefore, slot: 'hour_before' });
-  } else if (startsAt.getTime() - now.getTime() > r.minLeadMin * 60_000) {
-    const soon = new Date(Math.floor(now.getTime() / 1000) * 1000 + r.soonAfterBookingMin * 60_000);
-    out.push({ fireAt: soon, slot: 'hour_before' });
+  if (startsAt.getTime() - now.getTime() >= r.hourBeforeMinLeadMin * 60_000) {
+    out.push({
+      fireAt: new Date(startsAt.getTime() - r.hourBeforeMin * 60_000),
+      slot: 'hour_before',
+    });
   }
   return out;
 }
@@ -649,14 +641,6 @@ const started = (row: repo.RequestRow) =>
   row.starts_at !== null && new Date(row.starts_at).getTime() <= Date.now();
 const other = (row: repo.RequestRow, actor: Actor) =>
   actor.role === 'client' ? row.advocate_id : row.client_id;
-const clearReschedule = {
-  reschedule_starts_at: null,
-  reschedule_duration_min: null,
-  reschedule_mode: null,
-  reschedule_place: null,
-  reschedule_by: null,
-  reschedule_at: null,
-} as const;
 
 /**
  * POST /:id/reschedule (client or advocate): proposes a new time for an accepted consultation.

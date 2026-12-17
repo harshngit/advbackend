@@ -24,12 +24,12 @@ export const LIMITATION_DIARY_TIME_IST = '10:00';
 
 /**
  * Module 15b: the client's reminders for a booked consultation (decided 17 Dec): 19:00 IST the
- * evening before, and 1 h before the start. A booking made inside the last hour gets the
- * "1 h before" reminder 1 minute after booking instead (when the start is still > 2 min away).
+ * evening before, and 1 h before the start. The "1 h before" one is
+ * not created when the start is less than 65 min away; an evening time already past is skipped.
  */
 export const CONSULTATION_CLIENT_REMINDERS = {
   eveningBeforeIst: '19:00',
   hourBeforeMin: 60,
-  soonAfterBookingMin: 1,
-  minLeadMin: 2,
+  /** Booked closer than this to the start → no "1 h before" reminder. */
+  hourBeforeMinLeadMin: 65,
 } as const;

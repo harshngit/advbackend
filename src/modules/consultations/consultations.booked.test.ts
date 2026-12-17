@@ -122,11 +122,13 @@ describe('client reminder times', () => {
     ]);
   });
 
-  it('past times are dropped; booked inside the last hour → 1 min after booking', () => {
+  it('past times are dropped; a start less than 65 min away gets no 1 h reminder', () => {
     const now = new Date('2026-12-17T06:00:00.000Z');
     const soon = new Date(now.getTime() + 20 * 60_000);
-    expect(clientReminderTimes(soon, now)).toEqual([
-      { fireAt: new Date(now.getTime() + 60_000), slot: 'hour_before' },
+    expect(clientReminderTimes(soon, now)).toEqual([]);
+    expect(clientReminderTimes(new Date(now.getTime() + 64 * 60_000), now)).toEqual([]);
+    expect(clientReminderTimes(new Date(now.getTime() + 65 * 60_000), now)).toEqual([
+      { fireAt: new Date(now.getTime() + 5 * 60_000), slot: 'hour_before' },
     ]);
     expect(clientReminderTimes(new Date(now.getTime() + 60_000), now)).toEqual([]);
   });

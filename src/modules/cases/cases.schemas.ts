@@ -242,7 +242,17 @@ export const feeTotals = z.object({
 });
 export type FeeTotals = z.infer<typeof feeTotals>;
 
+/** Module 15: the linked client's account. Name + photo only: never their phone or email. */
+export const caseClientAccount = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  photoUrl: z.string().nullable(),
+});
+
+export const caseDetailClient = caseClient.extend({ account: caseClientAccount.nullable() });
+
 export const caseDetail = caseItem.extend({
+  client: caseDetailClient.nullable(),
   hearings: z.array(hearingItem),
   notes: z.array(caseNoteItem),
   fees: feeTotals,

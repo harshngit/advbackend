@@ -1659,6 +1659,12 @@ const FeeTotalsSchema = registry.register('FeeTotals', casesSchemas.feeTotals);
 const CaseDetailSchema = registry.register(
   'CaseDetail',
   CaseItemSchema.extend({
+    client: casesSchemas.caseDetailClient.nullable().openapi({
+      description:
+        'account: the linked Advo360 client (id, name, photo), null when no account is linked. ' +
+        'phone is what the advocate typed, never taken from the account. Whether the client can ' +
+        'see the case: sharedWithClient.',
+    }),
     hearings: z.array(HearingSchema).openapi({
       description: 'Upcoming hearings (earliest first, up to 50), then the 10 latest past ones.',
     }),
@@ -2734,7 +2740,8 @@ registry.registerPath({
   summary: 'Delete a lead (restorable for 30 days)',
   description:
     'Soft delete. Its follow-up reminder and any future consultation appointment are removed from ' +
-    'the diary. Purged 30 days later.' +
+    'the diary. Purged 30 days later. A live consultation request of the client is ended like ' +
+    'closing the lead (see /stage); restoring the lead does not bring it back.' +
     leadNote,
   security: secured,
   request: leadId,
@@ -2761,7 +2768,10 @@ registry.registerPath({
   description:
     'stage: contacted | closed. closed needs reason (not_a_fit | lost | duplicate | other; use ' +
     '/refer for referred) and removes the follow-up and any future consultation from the diary. ' +
-    'contacted on a closed lead reopens it. consultation / quoted / retained have their own routes.' +
+    'Closing also ends the client’s live consultation request: pending / proposed → declined, ' +
+    'booked → cancelled (push to the client without the reason; diary and reminders removed). A ' +
+    'booked time that has already started is left for complete / no-show. ' +
+    'contacted on a closed lead reopens it (not the request). consultation / quoted / retained have their own routes.' +
     stageNote +
     leadNote,
   security: secured,
@@ -2858,12 +2868,13 @@ registry.registerPath({
     'advocateId: a verified advocate, active, not deleted, not blocked either way (else 422 ' +
     'LEAD_REFER_TARGET_INVALID); yourself → 422 LEAD_REFER_SELF. They get a copy (source ' +
     'referral, sourceDetail "Adv. <your name>", stage new) and a lead.new push (generic text). ' +
-    'This lead is closed with reason referred. Open leads only. Audited (lead.refer). Accepts ' +
+    'This lead is closed with reason referred. Open leads only. A live consultation request from ' +
+    'the client → 409 LEAD_HAS_CONSULTATION { consultationId, status }: end it first. Audited (lead.refer). Accepts ' +
     'Idempotency-Key.' +
     leadNote,
   security: secured,
   request: { ...leadId, ...idempotencyHeader, ...body(leadsSchemas.referBody) },
-  responses: { 200: leadOk('This lead, now closed'), ...errors(400, 401, 403, 404, 422) },
+  responses: { 200: leadOk('This lead, now closed'), ...errors(400, 401, 403, 404, 409, 422) },
 });
 
 // ---------------------------------------------------------------------------

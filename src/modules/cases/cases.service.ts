@@ -9,6 +9,7 @@ import { findCourtItemRows } from '../courts/courts.repo.js';
 import type { CourtItem } from '../courts/courts.schemas.js';
 import { findActiveCourt, toCourtItem } from '../courts/courts.service.js';
 import { publish } from '../../realtime/publish.js';
+import { avatarUrlFor } from '../files/files.service.js';
 import { notify } from '../notifications/notify.js';
 import { findOwnLiveCase } from './case-access.js';
 import { bodyFieldError, caseDisposed, caseNotFound, iso } from './cases.errors.js';
@@ -245,16 +246,38 @@ export async function listCases(
   return { items: await toCaseItems(db, page), nextCursor };
 }
 
-/** GET /v1/cases/:id: case + hearings + latest notes + fee totals + document count. */
+/** The account linked to the case (name + photo only), or null. Never its phone or email. */
+async function linkedAccount(
+  executor: Executor,
+  caseId: string,
+): Promise<NonNullable<CaseDetail['client']>['account']> {
+  const u = await executor
+    .selectFrom('cases as c')
+    .innerJoin('users as u', 'u.id', 'c.client_user_id')
+    .select(['u.id', 'u.full_name', 'u.avatar_file_id'])
+    .where('c.id', '=', caseId)
+    .where('u.deleted_at', 'is', null)
+    .executeTakeFirst();
+  if (!u) return null;
+  return {
+    id: u.id,
+    name: u.full_name ?? 'Advo360 user',
+    photoUrl: await avatarUrlFor(u.avatar_file_id),
+  };
+}
+
+/** GET /v1/cases/:id: case + linked client + hearings + latest notes + fee totals + documents. */
 export async function getCaseDetail(caller: Caller, caseId: string): Promise<CaseDetail> {
   const item = await loadCaseItem(db, caller.userId, caseId);
-  const [hearings, notes, fees, documentCount] = await Promise.all([
+  const [account, hearings, notes, fees, documentCount] = await Promise.all([
+    item.client?.linked ? linkedAccount(db, caseId) : null,
     hearingsForDetail(db, caseId),
     latestNotes(db, caseId),
     totalsFor(db, caseId),
     repo.countDocuments(db, caseId),
   ]);
-  return { ...item, hearings, notes, fees, documentCount };
+  const client = item.client && { ...item.client, account };
+  return { ...item, client, hearings, notes, fees, documentCount };
 }
 
 /** PATCH /v1/cases/:id. */
