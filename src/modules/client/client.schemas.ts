@@ -118,7 +118,7 @@ export const clientHomeSchema = z.object({
       reachBy: z.null(),
     })
     .nullable(),
-  advocates: z.array(personRef.extend({ chatThreadId: z.null() })),
+  advocates: z.array(personRef.extend({ chatThreadId: z.string().uuid().nullable() })),
   sharedDocuments: z.object({ count: z.number().int(), latest: z.array(clientDocumentSchema) }),
   openRequests: z.number().int(),
 });

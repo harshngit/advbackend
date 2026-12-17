@@ -7,8 +7,10 @@ import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { addCalendarDays, istDateOf, istDateTimeToUtc } from '../../lib/istDate.js';
 import { logger } from '../../lib/logger.js';
+import { publish } from '../../realtime/publish.js';
 import { findListed } from '../advocates/locations.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
+import { openConsultationThread, systemMessage } from '../chat/chat.threads.js';
 import { avatarUrlFor } from '../files/files.service.js';
 import {
   insertClientAppLead,
@@ -146,7 +148,7 @@ async function toConsultation(row: repo.ConsultationRow, role: Role): Promise<Co
       area: row.chamber_area ?? row.chamber_city ?? null,
     },
     distanceKm: row.distance_km === null ? null : Number(row.distance_km),
-    chatThreadId: null,
+    chatThreadId: row.chat_thread_id,
     leadId: role === 'advocate' ? (row.lead_id ?? null) : null,
     declineReason: row.decline_reason,
     endReason: row.end_reason,
@@ -338,6 +340,8 @@ interface Change {
   status: ConsultationStatus;
   leadId: string | null;
   push?: { event: NotificationEvent; to: string; withLead?: boolean; key: string };
+  /** The chat that got a new system line (Module 16). */
+  chatThreadId?: string | null;
 }
 
 /**
@@ -365,7 +369,7 @@ async function transition(
     return change === 'unchanged' ? change : { ...change, row };
   });
   if (result !== 'unchanged') {
-    const { row, status, leadId, push } = result;
+    const { row, status, leadId, push, chatThreadId } = result;
     if (push) {
       await notify(push.event, {
         recipients: [push.to],
@@ -374,8 +378,27 @@ async function transition(
       });
     }
     changed(row.id, row.client_id, row.advocate_id, status);
+    if (chatThreadId) {
+      for (const u of [row.client_id, row.advocate_id]) {
+        publish(`user:${u}`, 'chat:thread', { threadId: chatThreadId });
+      }
+    }
   }
   return getConsultation(actor, id);
+}
+
+/** Accepting (or confirming) opens the pair's chat, or reuses it (plans/16-chat.md). */
+const openChat = (trx: Executor, row: repo.RequestRow) =>
+  openConsultationThread(trx, {
+    consultationId: row.id,
+    clientId: row.client_id,
+    advocateId: row.advocate_id,
+  });
+
+/** A line in the pair's chat; nothing when the request never opened one. */
+async function chatLine(trx: Executor, row: repo.RequestRow, text: string) {
+  if (row.chat_thread_id) await systemMessage(trx, row.chat_thread_id, text);
+  return row.chat_thread_id;
 }
 
 const booked = (row: repo.RequestRow): ConsultationLeadOutcome => ({
@@ -414,6 +437,7 @@ export async function accept(actor: Actor, id: string, body: AcceptBody) {
     return {
       status: 'accepted',
       leadId,
+      chatThreadId: await openChat(trx, row),
       push: {
         event: 'consultation.accepted',
         to: row.client_id,
@@ -498,6 +522,7 @@ export async function confirm(actor: Actor, id: string) {
     return {
       status: 'accepted',
       leadId,
+      chatThreadId: await openChat(trx, row),
       push: {
         event: 'consultation.confirmed',
         to: row.advocate_id,
@@ -732,6 +757,7 @@ export async function confirmReschedule(actor: Actor, id: string) {
     return {
       status: 'accepted',
       leadId,
+      chatThreadId: await chatLine(trx, row, 'Consultation time changed'),
       push: {
         event: 'consultation.rescheduled',
         to: other(row, actor),
@@ -795,6 +821,7 @@ export async function cancel(actor: Actor, id: string, body: CancelBody) {
     return {
       status: 'cancelled',
       leadId,
+      chatThreadId: await chatLine(trx, row, 'Consultation cancelled'),
       push: {
         event: 'consultation.cancelled',
         to: other(row, actor),
@@ -862,5 +889,13 @@ async function end(
     actor.userId,
   );
   await syncClientReminders(trx, row.id);
-  return { status, leadId, push: { event, to: row.client_id, key: `${event}:${row.id}` } };
+  // A no-show gets no line: it would accuse the client in the chat.
+  const chatThreadId =
+    status === 'completed' ? await chatLine(trx, row, 'Consultation completed') : null;
+  return {
+    status,
+    leadId,
+    chatThreadId,
+    push: { event, to: row.client_id, key: `${event}:${row.id}` },
+  };
 }

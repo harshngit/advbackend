@@ -4,6 +4,7 @@ import { db } from '../db/kysely.js';
 import { logger } from '../lib/logger.js';
 import { insertAudit } from '../modules/audit/audit.repo.js';
 import type { Executor } from '../modules/auth/auth.repo.js';
+import { deleteEmptyThreads, eraseMessagesOf } from '../modules/chat/chat.threads.js';
 import { summarizeIncidentsOf } from '../modules/sos/sos.retention.js';
 
 /**
@@ -15,7 +16,9 @@ import { summarizeIncidentsOf } from '../modules/sos/sos.retention.js';
  * Every table that references users cascades or sets null (checked against 001_schema.sql):
  * the user's own data goes with the row; shared rows (case client link, chat sender, files owner)
  * keep the row with the id set to null. The user's files are soft-deleted first so the file cleanup
- * removes their bytes. Each user in its own transaction; one failure doesn't stop the others.
+ * removes their bytes. What they wrote in chats is erased (the other side sees "Deleted user ·
+ * message removed"); chats with nobody left are deleted. Each user in its own transaction; one
+ * failure doesn't stop the others.
  */
 const days = RETENTION.deletedAccountsDays;
 const cutoff = sql<Date>`now() - make_interval(days => ${days})`;
@@ -59,14 +62,16 @@ export async function purgeAccounts(): Promise<{ purged: number; failed: number 
           .execute();
         // SOS incidents they raised: an anonymous summary is kept 7 years (the rows cascade).
         const sosSummaries = await summarizeIncidentsOf(trx, id);
+        const threads = await eraseMessagesOf(trx, id);
         await trx.deleteFrom('users').where('id', '=', id).execute();
+        const emptyThreads = await deleteEmptyThreads(trx, threads);
         await insertAudit(trx, {
           actorType: 'system',
           actorId: null,
           action: 'user.purged',
           targetType: 'user',
           targetId: id,
-          meta: { role: user.role, days, sosSummaries },
+          meta: { role: user.role, days, sosSummaries, emptyThreads },
         });
         return true;
       });

@@ -18,6 +18,9 @@ import {
  *      the user turned that type off (SOS / account messages can't be turned off);
  *   3. one push delivery row per signed-in device with a token, sent at once (retries by the runner);
  *   4. realtime `notification:new` to the user (Module 10).
+ * Push-only events (`inApp: false` with a push channel, e.g. chat) write their row with
+ * `in_list = false`: not in the bell list or its count, no `notification:new`; nothing is written
+ * when there is no device to push to.
  *
  * `data` = ids (stored, sent as push data, used for the deep link). `context` = display text for
  * the titles (case title, court…), never sent as push data.
@@ -84,6 +87,13 @@ async function showDetails(userId: string): Promise<boolean> {
   return row?.show_details_on_lock_screen ?? false;
 }
 
+const skipped = (userId: string): NotifyResult => ({
+  userId,
+  notificationId: null,
+  created: false,
+  pushDeliveries: 0,
+});
+
 async function notifyOne(
   event: NotificationEvent,
   spec: EventSpec,
@@ -99,8 +109,20 @@ async function notifyOne(
     ? spec.pushText(options.data ?? {}, ctx, await showDetails(userId))
     : null;
   const provider = pushProvider().name;
+  if (!spec.inApp && !pushText) return skipped(userId);
 
   const written = await db.transaction().execute(async (trx) => {
+    const devices = pushText
+      ? await trx
+          .selectFrom('sessions')
+          .select(['id', 'push_token'])
+          .where('user_id', '=', userId)
+          .where('revoked_at', 'is', null)
+          .where('expires_at', '>', new Date())
+          .where('push_token', 'is not', null)
+          .execute()
+      : [];
+    if (!spec.inApp && devices.length === 0) return null;
     const row = await trx
       .insertInto('notifications')
       .values({
@@ -112,6 +134,7 @@ async function notifyOne(
         deep_link: deepLink,
         priority: spec.priority,
         dedupe_key: options.dedupeKey ?? null,
+        in_list: spec.inApp,
       })
       .onConflict((oc) =>
         oc.columns(['user_id', 'dedupe_key']).where('dedupe_key', 'is not', null).doNothing(),
@@ -121,45 +144,33 @@ async function notifyOne(
     if (!row) return null;
 
     let deliveryIds: string[] = [];
-    if (pushText) {
-      const devices = await trx
-        .selectFrom('sessions')
-        .select(['id', 'push_token'])
-        .where('user_id', '=', userId)
-        .where('revoked_at', 'is', null)
-        .where('expires_at', '>', new Date())
-        .where('push_token', 'is not', null)
+    if (pushText && devices.length > 0) {
+      const inserted = await trx
+        .insertInto('notification_deliveries')
+        .values(
+          devices.map((d) => ({
+            notification_id: row.id,
+            user_id: userId,
+            channel: 'push',
+            session_id: d.id,
+            target_masked: `…${(d.push_token ?? '').slice(-6)}`,
+            provider,
+            title: pushText.title,
+            body: pushText.body,
+            status: 'queued',
+            next_attempt_at: new Date(),
+          })),
+        )
+        .returning('id')
         .execute();
-      if (devices.length > 0) {
-        const inserted = await trx
-          .insertInto('notification_deliveries')
-          .values(
-            devices.map((d) => ({
-              notification_id: row.id,
-              user_id: userId,
-              channel: 'push',
-              session_id: d.id,
-              target_masked: `…${(d.push_token ?? '').slice(-6)}`,
-              provider,
-              title: pushText.title,
-              body: pushText.body,
-              status: 'queued',
-              next_attempt_at: new Date(),
-            })),
-          )
-          .returning('id')
-          .execute();
-        deliveryIds = inserted.map((r) => r.id);
-      }
+      deliveryIds = inserted.map((r) => r.id);
     }
     return { notificationId: row.id, deliveryIds };
   });
 
-  if (!written) {
-    return { userId, notificationId: null, created: false, pushDeliveries: 0 };
-  }
+  if (!written) return skipped(userId);
   if (written.deliveryIds.length > 0) await sendDeliveriesNow(written.deliveryIds);
-  for (const listener of createdListeners) {
+  for (const listener of spec.inApp ? createdListeners : []) {
     try {
       listener({
         userId,
@@ -193,7 +204,7 @@ export async function deliverEvent(
     { event, recipients: recipients.length, ids: cleanData(options.data) },
     'notification event',
   );
-  if (!spec.inApp || recipients.length === 0) return [];
+  if (recipients.length === 0 || (!spec.inApp && !pushWanted(spec))) return [];
   const results: NotifyResult[] = [];
   for (const userId of recipients) {
     results.push(await notifyOne(event, spec, userId, options));

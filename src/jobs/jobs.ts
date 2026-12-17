@@ -145,7 +145,10 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
   },
   {
     name: 'retention.notifications',
-    description: `Delete push delivery records after ${RETENTION.notificationDeliveriesDays} days and read notifications after ${RETENTION.readNotificationsDays} days`,
+    description:
+      `Delete push delivery records after ${RETENTION.notificationDeliveriesDays} days, read ` +
+      `notifications after ${RETENTION.readNotificationsDays} days and push-only rows (chat) after ` +
+      `${RETENTION.hiddenNotificationsDays} days`,
     schedule: { kind: 'daily', at: '03:45' },
     enabled: true,
     destructive: true,
@@ -157,6 +160,10 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
         .selectFrom('notifications')
         .where('read_at', 'is not', null)
         .where('read_at', '<', daysAgo(RETENTION.readNotificationsDays));
+      const hidden = db
+        .selectFrom('notifications')
+        .where('in_list', '=', false)
+        .where('created_at', '<', daysAgo(RETENTION.hiddenNotificationsDays));
       if (mode === 'report') {
         return {
           wouldDeleteDeliveries: await count(
@@ -164,6 +171,9 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
           ),
           wouldDeleteReadNotifications: await count(
             read.select(sql<string>`count(*)`.as('n')).executeTakeFirst(),
+          ),
+          wouldDeleteHiddenNotifications: await count(
+            hidden.select(sql<string>`count(*)`.as('n')).executeTakeFirst(),
           ),
         };
       }
@@ -176,9 +186,15 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
         .where('read_at', 'is not', null)
         .where('read_at', '<', daysAgo(RETENTION.readNotificationsDays))
         .executeTakeFirst();
+      const h = await db
+        .deleteFrom('notifications')
+        .where('in_list', '=', false)
+        .where('created_at', '<', daysAgo(RETENTION.hiddenNotificationsDays))
+        .executeTakeFirst();
       return {
         deletedDeliveries: Number(d.numDeletedRows),
         deletedReadNotifications: Number(n.numDeletedRows),
+        deletedHiddenNotifications: Number(h.numDeletedRows),
       };
     },
   },

@@ -8,6 +8,7 @@ import { logger } from '../lib/logger.js';
 import { createRedis, redis } from '../lib/redis.js';
 import { adminIpAllowed, resolveAdminToken } from '../middleware/adminAuth.js';
 import { resolveAccessToken } from '../middleware/auth.js';
+import { registerChatSocket } from '../modules/chat/chat.socket.js';
 import { onAdminNotificationCreated } from '../modules/notifications/admin-notify.js';
 import { onNotificationCreated } from '../modules/notifications/notify.js';
 import { registerSosSocket } from '../modules/sos/sos.socket.js';
@@ -203,6 +204,7 @@ export function attachRealtime(httpServer: http.Server): RealtimeHandle {
     socket.on('chat:join', join('chat', 'threadId'));
     socket.on('chat:leave', leave('chat', 'threadId'));
     registerSosSocket(socket, data.id);
+    registerChatSocket(socket, data.id);
   });
 
   setRealtimeServer(io);

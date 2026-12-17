@@ -1,6 +1,7 @@
 import { isBlockedEitherWay } from '../../lib/blocks.js';
 import { publish } from '../../realtime/publish.js';
 import type { Executor } from '../auth/auth.repo.js';
+import { systemMessage } from '../chat/chat.threads.js';
 import { notify } from '../notifications/notify.js';
 import { cancelReminders } from '../reminders/reminders.service.js';
 import * as repo from './consultations.repo.js';
@@ -76,6 +77,7 @@ export async function endForLead(
       ended_by: 'advocate',
     });
     await cancelReminders(trx, 'consultation', row.id);
+    if (row.chat_thread_id) await systemMessage(trx, row.chat_thread_id, 'Consultation cancelled');
   } else {
     return null;
   }

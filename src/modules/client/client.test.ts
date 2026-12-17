@@ -351,14 +351,16 @@ describe('client view whitelists', () => {
   });
 
   it('home: next hearing, my advocate, shared documents, open requests', async () => {
-    const { a, c, caseId } = await linkedCase();
+    const { a, c, caseId, consultationId } = await linkedCase();
     const files = await fillCase(a, caseId);
+    const { chatThreadId } = (await c.api.get(`/v1/consultations/${consultationId}`)).body;
+    expect(chatThreadId).not.toBeNull();
     const res = await c.api.get('/v1/client/home');
     expect(res.status).toBe(200);
     expect(keys(res.body)).toEqual(['advocates', 'nextHearing', 'openRequests', 'sharedDocuments']);
     expect(res.body.nextHearing).toMatchObject({ caseId, purpose: 'Evidence', reachBy: null });
     expect(res.body.advocates).toEqual([
-      { id: a.id, name: 'Adv Sneha', photoUrl: null, chatThreadId: null },
+      { id: a.id, name: 'Adv Sneha', photoUrl: null, chatThreadId },
     ]);
     expect(res.body.sharedDocuments.count).toBe(1);
     expect(res.body.sharedDocuments.latest[0].fileId).toBe(files.clientFile);

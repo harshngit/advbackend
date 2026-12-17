@@ -46,6 +46,7 @@ export async function countUnreadNotifications(db: Executor, userId: string): Pr
     .selectFrom('notifications')
     .select((eb) => eb.fn.countAll<string>().as('n'))
     .where('user_id', '=', userId)
+    .where('in_list', '=', true)
     .where('read_at', 'is', null)
     .executeTakeFirstOrThrow();
   return Number(row.n);
@@ -54,6 +55,7 @@ export async function countUnreadNotifications(db: Executor, userId: string): Pr
 /**
  * Threads the user is still a member of that have at least one message from someone else newer
  * than their read marker. Message ids are UUIDv7 (time-ordered), so `id >` means "newer than".
+ * System lines (no sender) never count: "SOS sent" or "Consultation accepted" is not a message.
  */
 export async function countUnreadChatThreads(db: Executor, userId: string): Promise<number> {
   const row = await db
@@ -67,7 +69,7 @@ export async function countUnreadChatThreads(db: Executor, userId: string): Prom
           .select(sql`1`.as('one'))
           .whereRef('m.thread_id', '=', 'cm.thread_id')
           .where('m.deleted_at', 'is', null)
-          .where((eb) => eb.or([eb('m.sender_id', 'is', null), eb('m.sender_id', '!=', userId)]))
+          .where('m.sender_id', '!=', userId)
           .where((eb) =>
             eb.or([
               eb('cm.last_read_message_id', 'is', null),

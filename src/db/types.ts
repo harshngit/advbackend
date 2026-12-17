@@ -284,6 +284,7 @@ export interface ChatThreads {
   id: Generated<string>;
   kind: string;
   last_message_at: Timestamp | null;
+  pair_key: string | null;
   sos_incident_id: string | null;
   title: string | null;
   updated_at: Generated<Timestamp>;
@@ -671,9 +672,11 @@ export interface LimitationRules {
 
 export interface Messages {
   body: string | null;
+  body_encrypted: Generated<boolean>;
   client_msg_id: string | null;
   created_at: Generated<Timestamp>;
   deleted_at: Timestamp | null;
+  deleted_by: string | null;
   duration_sec: number | null;
   edited_at: Timestamp | null;
   file_id: string | null;
@@ -743,6 +746,7 @@ export interface Notifications {
   dedupe_key: string | null;
   deep_link: string | null;
   id: Generated<string>;
+  in_list: Generated<boolean>;
   priority: string | null;
   read_at: Timestamp | null;
   title: string;

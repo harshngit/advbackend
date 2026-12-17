@@ -22,6 +22,7 @@ import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.co
 import * as documentsSchemas from '../modules/documents/documents.schemas.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
+import * as chatSchemas from '../modules/chat/chat.schemas.js';
 import * as clientSchemas from '../modules/client/client.schemas.js';
 import * as consultationsSchemas from '../modules/consultations/consultations.schemas.js';
 import * as leadsSchemas from '../modules/leads/leads.schemas.js';
@@ -2982,8 +2983,8 @@ const ConsultationSchema = registry.register(
   consultationsSchemas.consultationSchema,
 );
 const consultationNote =
-  ' Not yours, or blocked either way with the other side → 404. chatThreadId is null until ' +
-  'Module 16 (chat); videoAvailable is false (no video yet). leadId: the advocate only.';
+  ' Not yours, or blocked either way with the other side → 404. chatThreadId: the chat with the ' +
+  'other side, from the moment the request is accepted (null before); videoAvailable is false (no video yet). leadId: the advocate only.';
 const stateNote =
   ' From any other status → 409 CONSULTATION_STATE_CONFLICT with details { status, allowed[] } ' +
   '(allowed = the actions this side may take now). An open request past expiresAt is expired first.';
@@ -4488,6 +4489,117 @@ registry.registerPath({
   responses: { 200: json(AdminSosUserState, 'User SOS state'), ...adminErrors(404) },
 });
 
+// ---------------------------------------------------------------------------
+// Module 16: Chat (/v1/chats) — plans/16-chat.md
+// ---------------------------------------------------------------------------
+const CHAT_TAGS = ['Chat'];
+const ChatThread = registry.register('ChatThread', chatSchemas.threadSchema);
+const ChatThreadDetail = registry.register('ChatThreadDetail', chatSchemas.threadDetailSchema);
+const ChatMessage = registry.register('ChatMessage', chatSchemas.messageSchema);
+const chatNote = ' Not a member of the chat → 404.';
+const chatId = { params: chatSchemas.threadParams };
+registry.registerPath({
+  method: 'get',
+  path: '/v1/chats',
+  tags: CHAT_TAGS,
+  summary: 'My chats',
+  description:
+    'Active SOS chats first (pinned), then the latest message. kind: direct (two advocates) | ' +
+    'consultation (client + advocate, one per pair) | sos. readOnly: hide the message box; the ' +
+    'reason is not given. blockedByMe: offer "Unblock". The app badge is counts.unreadChat in ' +
+    'GET /v1/me (chats with unread messages; system lines never count).',
+  security: secured,
+  request: { query: chatSchemas.listThreadsQuery },
+  responses: { 200: json(page(ChatThread), 'Chats'), ...errors(400, 401) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/chats',
+  tags: CHAT_TAGS,
+  summary: 'Open a chat with one person',
+  description:
+    'memberIds: exactly one user id. Client ↔ advocate: returns the chat opened when their ' +
+    'consultation was accepted; none → 404. Advocate ↔ advocate: the existing chat, else a new one ' +
+    '(verified advocates only: 403 ADVOCATE_NOT_VERIFIED; an unverified advocate can reply in a ' +
+    'chat someone started with them). At most 10 new chats in 24 h (429 CHAT_LIMIT_REACHED, ' +
+    'details { limit, retryAt }). Not available or blocked either way → 404. 201 new, 200 existing. ' +
+    'Accepts Idempotency-Key.',
+  security: secured,
+  request: { ...idempotencyHeader, ...body(chatSchemas.startThreadBody) },
+  responses: {
+    200: json(ChatThreadDetail, 'Existing chat'),
+    201: json(ChatThreadDetail, 'New chat'),
+    ...errors(400, 401, 403, 404, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/chats/{id}',
+  tags: CHAT_TAGS,
+  summary: 'One chat with its members',
+  description: 'An SOS responder who withdrew can still read up to then (readOnly).' + chatNote,
+  security: secured,
+  request: chatId,
+  responses: { 200: json(ChatThreadDetail, 'Chat'), ...errors(400, 401, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/chats/{id}/messages',
+  tags: CHAT_TAGS,
+  summary: 'Messages',
+  description:
+    'Newest first; older ones with before=<nextCursor>. After a reconnect: after=<last message id> ' +
+    'returns what was missed, oldest first (more with after=<nextCursor>). Not both. deletedReason ' +
+    'account_deleted → show "Deleted user · message removed".' +
+    chatNote,
+  security: secured,
+  request: { ...chatId, query: chatSchemas.listMessagesQuery },
+  responses: { 200: json(page(ChatMessage), 'Messages'), ...errors(400, 401, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/chats/{id}/messages',
+  tags: CHAT_TAGS,
+  summary: 'Send a message',
+  description:
+    'Same as socket chat:send. clientMsgId: made by the app; the same one again returns the first ' +
+    'message (200). 409 CHAT_READ_ONLY: show the message as is. 409 CHAT_WAIT_FOR_REPLY: at most 5 ' +
+    'messages in a direct chat until the other person replies. 30 messages a minute (429). Each ' +
+    'member gets chat:message; members who do not have the chat open and have not muted it get the ' +
+    'push chat.message { threadId, messageId } (never the text).' +
+    chatNote,
+  security: secured,
+  request: { ...chatId, ...body(chatSchemas.sendMessageBody) },
+  responses: {
+    200: json(ChatMessage, 'Already sent'),
+    201: json(ChatMessage, 'Sent'),
+    ...errors(400, 401, 404, 409, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/chats/{id}/read',
+  tags: CHAT_TAGS,
+  summary: 'Mark read up to a message',
+  description: 'Only moves forward. The others with the chat open get chat:read.' + chatNote,
+  security: secured,
+  request: { ...chatId, ...body(chatSchemas.readBody) },
+  responses: { ...noContent, ...errors(400, 401, 404) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/chats/{id}/mute',
+  tags: CHAT_TAGS,
+  summary: 'Mute pushes',
+  description: 'until: a time, or null to unmute. Messages and unread counts go on.' + chatNote,
+  security: secured,
+  request: { ...chatId, ...body(chatSchemas.muteBody) },
+  responses: {
+    200: json(z.object({ mutedUntil: z.string().datetime().nullable() }), 'Saved'),
+    ...errors(400, 401, 404),
+  },
+});
+
 export function buildOpenApiDocument() {
   return addSuspendedResponses(
     new OpenApiGeneratorV3(registry.definitions).generateDocument({
@@ -4505,9 +4617,14 @@ export function buildOpenApiDocument() {
           'SOS: `sos:incoming`, `sos:closed` (alerted advocates), `sos:status`, `sos:responder`, ' +
           '`sos:location`, `sos:ended`, `sos:call:ringing|answered|declined|ended`; ' +
           'consultations: `consultation:updated { consultationId, status }` (client + advocate; refetch the request); ' +
+          'chat: `chat:message` (a Message, to every member, also without joining), `chat:thread { threadId }` ' +
+          '(refetch that chat), and after `chat:join`: `chat:read { threadId, userId, upToMessageId }`, ' +
+          '`chat:typing { threadId, userId, typing }`; ' +
           '`admin:notification:new` (admin). Client: `chat:join { threadId }`, `sos:join { incidentId }` ' +
           '(ack `{ ok }` or `{ ok: false, code: "NOT_FOUND" }`), `sos:location { incidentId, lat, lng, accuracyM, at }` ' +
-          '(requester or accepted responder; max 1 per 2 s; ack `{ ok }`).',
+          '(requester or accepted responder; max 1 per 2 s; ack `{ ok }`), `chat:send { threadId, ...the POST ' +
+          'message body }` (ack `{ ok, id, createdAt }`), `chat:read { threadId, upToMessageId }` (ack `{ ok }`), ' +
+          '`chat:typing { threadId, typing }` (no ack). Errors: ack `{ ok: false, code }` with the REST codes.',
       },
       servers: [
         { url: 'https://api.advsos360.com', description: 'Production server' },

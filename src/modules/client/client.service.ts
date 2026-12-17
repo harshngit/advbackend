@@ -9,6 +9,7 @@ import { publish } from '../../realtime/publish.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { clientCasesQuery } from '../cases/case-access.js';
+import { findPairThreadId } from '../chat/chat.threads.js';
 import { avatarUrlFor } from '../files/files.service.js';
 import type {
   ClientCase,
@@ -319,7 +320,7 @@ export async function home(clientId: string): Promise<ClientHome> {
         id: a.advocate_id,
         name: advocateName(a),
         photoUrl: await avatarUrlFor(a.advocate_avatar_file_id),
-        chatThreadId: null,
+        chatThreadId: await findPairThreadId(db, clientId, a.advocate_id),
       })),
     ),
     sharedDocuments: { count: Number(docCount.n), latest: docs.items },

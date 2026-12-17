@@ -35,7 +35,10 @@ export interface EventSpec {
   recipients: string;
   channels: readonly Channel[];
   priority: Priority;
-  /** Write an in-app row (false for events whose receiver has no account / can't sign in). */
+  /**
+   * Show it in the bell list. false: no bell row; with a push channel the push is still sent (its row
+   * has `in_list = false`, e.g. chat messages), without one nothing happens in the app.
+   */
   inApp: boolean;
   /** Shown on the prefs screen. */
   label: string;
@@ -692,16 +695,20 @@ export const NOTIFICATION_EVENTS = {
   'chat.message': {
     recipients: 'thread members',
     channels: ['push'],
-    priority: 'high',
+    priority: 'normal',
     inApp: false,
     label: 'Chat messages',
     group: 'social',
     roles: ['advocate', 'client'],
     prefsEditable: true,
-    live: false,
+    live: true,
     deepLink: (d) => (d.threadId ? link(`chat/${str(d.threadId)}`) : null),
     inAppText: same({ title: 'New message', body: null }),
-    pushText: same({ title: 'New message', body: null }),
+    // Never the message text (push texts are stored in plain text; messages are encrypted).
+    pushText: (_d, ctx, details) => ({
+      title: details && ctx.senderName ? `New message from ${ctx.senderName}` : 'New message',
+      body: null,
+    }),
   },
   'board.item_near': {
     recipients: 'advocate',

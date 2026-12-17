@@ -21,7 +21,8 @@ export async function listNotifications(
       'read_at',
       'created_at',
     ])
-    .where('user_id', '=', userId);
+    .where('user_id', '=', userId)
+    .where('in_list', '=', true);
   if (opts.unread) q = q.where('read_at', 'is', null);
   if (opts.beforeId) q = q.where('id', '<', opts.beforeId);
   return q
@@ -35,6 +36,7 @@ export async function countUnread(db: Executor, userId: string): Promise<number>
     .selectFrom('notifications')
     .select(sql<string>`count(*)`.as('n'))
     .where('user_id', '=', userId)
+    .where('in_list', '=', true)
     .where('read_at', 'is', null)
     .executeTakeFirstOrThrow();
   return Number(row.n);
@@ -50,6 +52,7 @@ export async function markRead(
     .updateTable('notifications')
     .set({ read_at: new Date(), updated_at: new Date() })
     .where('user_id', '=', userId)
+    .where('in_list', '=', true)
     .where('read_at', 'is', null);
   if ('ids' in target) q = q.where('id', 'in', target.ids);
   const result = await q.executeTakeFirst();
