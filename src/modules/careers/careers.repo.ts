@@ -57,12 +57,23 @@ export async function lockJob(db: Executor, id: string) {
     .executeTakeFirst();
 }
 
-export async function countApplicants(db: Executor, jobId: string): Promise<number> {
+/**
+ * An application the poster may see: not withdrawn, the applicant's account active and not
+ * suspended, not blocked either way. Expects job_applications `a`, users `u`, advocate_profiles `p`.
+ */
+export const countsForPoster = (poster: string) => sql<boolean>`(
+  a.status <> 'withdrawn' and u.status = 'active' and u.deleted_at is null
+  and u.deletion_requested_at is null and p.status <> 'suspended'
+  and ${notBlockedSql(poster, 'a.applicant_id')})`;
+
+export async function countApplicants(db: Executor, jobId: string, poster: string) {
   const row = await db
-    .selectFrom('job_applications')
+    .selectFrom('job_applications as a')
+    .innerJoin('users as u', 'u.id', 'a.applicant_id')
+    .innerJoin('advocate_profiles as p', 'p.user_id', 'u.id')
     .select((eb) => eb.fn.countAll<string>().as('n'))
-    .where('job_id', '=', jobId)
-    .where('status', '!=', 'withdrawn')
+    .where('a.job_id', '=', jobId)
+    .where(countsForPoster(poster))
     .executeTakeFirstOrThrow();
   return Number(row.n);
 }

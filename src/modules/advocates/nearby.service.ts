@@ -7,6 +7,7 @@ import type { LatLng } from '../../lib/geo.js';
 import { AppError } from '../../lib/errors.js';
 import { findCourtItemRows } from '../courts/courts.repo.js';
 import { toCourtItem } from '../courts/courts.service.js';
+import { hasSharedResume } from '../careers/careers.resume.js';
 import { avatarUrlFor } from '../files/files.service.js';
 import { yearsAtBar } from './advocates.service.js';
 import * as repo from './locations.repo.js';
@@ -198,11 +199,22 @@ export async function search(me: string, q: SearchQuery) {
   return toPage(res, q.limit, (r) => [r.name_key, r.id]);
 }
 
+async function careersBadge(id: string) {
+  const row = await db
+    .selectFrom('advocate_profiles')
+    .select('open_to_work')
+    .where('user_id', '=', id)
+    .executeTakeFirst();
+  const openToWork = row?.open_to_work ?? false;
+  return { openToWork, hasResume: await hasSharedResume(id) };
+}
+
 /** GET /v1/advocates/:id: 404 unless the advocate is listed for this caller. */
 export async function publicProfile(
   me: string,
   id: string,
   q: ProfileQuery,
+  viewer: { verifiedAdvocate: boolean } = { verifiedAdvocate: false },
 ): Promise<PublicProfile> {
   const from = q.lat !== undefined && q.lng !== undefined ? { lat: q.lat, lng: q.lng } : null;
   const row = await repo.findListed(db, me, id, from);
@@ -215,5 +227,6 @@ export async function publicProfile(
     languages: row.languages,
     barAssociation: row.bar_association,
     stats: { sosResponded: responded.get(row.id) ?? 0 },
+    ...(viewer.verifiedAdvocate && (await careersBadge(row.id))),
   };
 }

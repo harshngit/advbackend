@@ -4,6 +4,7 @@ import { db } from '../db/kysely.js';
 import { logger } from '../lib/logger.js';
 import { insertAudit } from '../modules/audit/audit.repo.js';
 import type { Executor } from '../modules/auth/auth.repo.js';
+import { eraseCvsOfPoster } from '../modules/careers/careers.applications.js';
 import { deleteEmptyThreads, eraseMessagesOf } from '../modules/chat/chat.threads.js';
 import { summarizeIncidentsOf } from '../modules/sos/sos.retention.js';
 
@@ -67,6 +68,8 @@ export async function purgeAccounts(): Promise<{ purged: number; failed: number 
           .execute();
         // SOS incidents they raised: an anonymous summary is kept 7 years (the rows cascade).
         const sosSummaries = await summarizeIncidentsOf(trx, id);
+        // CVs other people sent to their job listings (the listings cascade with the user).
+        await eraseCvsOfPoster(trx, id);
         const threads = await eraseMessagesOf(trx, id);
         await trx.deleteFrom('users').where('id', '=', id).execute();
         const emptyThreads = await deleteEmptyThreads(trx, threads);

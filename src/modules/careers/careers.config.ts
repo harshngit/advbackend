@@ -8,4 +8,7 @@ export const CAREERS = {
   maxOpenListings: 10,
   newListingsPerDay: 5,
   reportsPerDay: 20,
+  applicationsPerDay: 20,
+  /** The public résumé link (JSON + page), per IP. */
+  publicResumePerMin: 30,
 } as const;

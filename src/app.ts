@@ -8,6 +8,7 @@ import { buildOpenApiDocument } from './docs/openapi.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 import { requestLogger } from './middleware/requestLogger.js';
 import { jwksRouter } from './modules/auth/auth.routes.js';
+import { resumePageRouter } from './modules/careers/careers.routes.js';
 import { verifyPageRouter } from './modules/digital-id/digital-id.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { apiRouter } from './routes.js';
@@ -66,6 +67,7 @@ export function createApp(): Express {
   app.use('/v1', apiRouter);
   // Public Digital ID page (the QR code target): PUBLIC_VERIFY_BASE_URL + /v/<qrToken>
   app.use('/v', verifyPageRouter);
+  app.use('/r', resumePageRouter);
 
   app.use(notFound);
   app.use(errorHandler);

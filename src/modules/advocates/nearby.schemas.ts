@@ -154,5 +154,8 @@ export const publicProfile = advocateCard.extend({
   languages: z.array(z.string()),
   barAssociation: z.string().nullable(),
   stats: z.object({ sosResponded: z.number().int() }),
+  /** Careers badge: only in answers to verified advocates, never to clients. */
+  openToWork: z.boolean().optional(),
+  hasResume: z.boolean().optional(),
 });
 export type PublicProfile = z.infer<typeof publicProfile>;

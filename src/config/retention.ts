@@ -30,6 +30,12 @@ export const RETENTION = {
   endedConsultationsMonths: 24,
   /** Module 9: push delivery records (who was sent what, when). */
   notificationDeliveriesDays: 90,
+  /** Module 19 (decided 17 Dec): an applicant's CV + note, after the listing closed. */
+  applicationCvDays: 180,
+  /** Module 19: closed listings with their applications. */
+  closedJobsMonths: 24,
+  /** Module 19: listings their poster deleted (the CVs go at once). */
+  deletedJobsDays: 30,
   /** Module 16: chat uploads that were never sent, or whose message was deleted. */
   unusedChatFilesDays: 7,
   /** Module 16: push-only rows (chat; never shown, so never read): with their deliveries. */

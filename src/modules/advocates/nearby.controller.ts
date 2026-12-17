@@ -55,8 +55,10 @@ export async function search(req: Request, res: Response) {
 }
 
 export async function profile(req: Request<{ id: string }>, res: Response) {
+  const auth = requireAuth(req);
+  const viewer = { verifiedAdvocate: auth.role === 'advocate' && auth.advStatus === 'verified' };
   sendResource(
     res,
-    await service.publicProfile(requireAuth(req).userId, req.params.id, query<ProfileQuery>(req)),
+    await service.publicProfile(auth.userId, req.params.id, query<ProfileQuery>(req), viewer),
   );
 }

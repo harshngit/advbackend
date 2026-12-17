@@ -3770,6 +3770,7 @@ registry.registerPath({
   description:
     'Name, photo, bio, practice areas, court, years at Bar, area, languages, verified, available, ' +
     'stats.sosResponded; distanceKm only when lat,lng are sent. Never phone, email or coordinates. ' +
+    'openToWork + hasResume are there only when the caller is a verified advocate. ' +
     '404 if the advocate is not verified, suspended, deleted, blocked either way, or is you. Any ' +
     'signed-in user.',
   security: secured,
@@ -4700,6 +4701,9 @@ registry.registerPath({
 const CAREERS_TAGS = ['Careers'];
 const JobCard = registry.register('JobCard', careersSchemas.jobCard);
 const JobDetail = registry.register('JobDetail', careersSchemas.jobDetail);
+const MyApplication = registry.register('MyJobApplication', careersSchemas.myApplication);
+const Applicant = registry.register('JobApplicant', careersSchemas.applicant);
+const MyResume = registry.register('MyResume', careersSchemas.myResume);
 const AdminJobDetail = registry.register('AdminJobDetail', careersSchemas.adminJobDetail);
 const careersNote = ' Advocates only, verified or not (clients → 403).';
 const postNote = ' Verified advocates (else 403 ADVOCATE_NOT_VERIFIED).';
@@ -4815,6 +4819,172 @@ registry.registerPath({
 });
 registry.registerPath({
   method: 'get',
+  path: '/v1/jobs/applications/mine',
+  tags: CAREERS_TAGS,
+  summary: 'Listings I applied to',
+  description: 'Newest first, with the listing (also when it is closed).' + careersNote,
+  security: secured,
+  request: { query: careersSchemas.myApplicationsQuery },
+  responses: { 200: json(page(MyApplication), 'My applications'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/jobs/{id}/apply',
+  tags: CAREERS_TAGS,
+  summary: 'Apply to a listing',
+  description:
+    'resumeFileId: a finished upload with purpose resume; without it my saved résumé is sent (none → ' +
+    '422 RESUME_REQUIRED). The poster will see the CV and the note. 409 ALREADY_APPLIED, JOB_CLOSED; ' +
+    '422 CANNOT_APPLY_TO_OWN_JOB; 20 a day (429 APPLICATION_LIMIT_REACHED); suspended → 403 ' +
+    'ADVOCATE_SUSPENDED. After withdrawing you can apply again. Accepts Idempotency-Key.' +
+    careersNote,
+  security: secured,
+  request: { ...jobId, ...idempotencyHeader, ...body(careersSchemas.applyBody) },
+  responses: {
+    201: json(MyApplication, 'Applied'),
+    ...errors(400, 401, 403, 404, 409, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/jobs/applications/{id}/withdraw',
+  tags: CAREERS_TAGS,
+  summary: 'Withdraw my application',
+  description:
+    'The poster loses the CV and the note at once. Already rejected, hired or withdrawn → 409 ' +
+    'APPLICATION_STATE_CONFLICT.' +
+    careersNote,
+  security: secured,
+  request: jobId,
+  responses: { 200: json(MyApplication, 'Withdrawn'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/jobs/{id}/applications',
+  tags: CAREERS_TAGS,
+  summary: 'Applicants of my listing',
+  description:
+    'The poster only (else 404). Withdrawn ones are left out. Never phone or email. Open a CV with ' +
+    'GET /v1/files/{id}/url.' +
+    careersNote,
+  security: secured,
+  request: { ...jobId, query: careersSchemas.applicantsQuery },
+  responses: { 200: json(page(Applicant), 'Applicants'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/jobs/applications/{id}/status',
+  tags: CAREERS_TAGS,
+  summary: 'Shortlist, reject or hire an applicant',
+  description:
+    'The poster only. rejected and hired are final (409 APPLICATION_STATE_CONFLICT). The applicant ' +
+    'gets a push that says only "Your application was updated".' +
+    careersNote,
+  security: secured,
+  request: { ...jobId, ...body(careersSchemas.applicationStatusBody) },
+  responses: { 200: json(Applicant, 'Saved'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/jobs/applications/{id}/chat',
+  tags: CAREERS_TAGS,
+  summary: 'Message an applicant',
+  description:
+    'The poster opens the normal chat with the applicant (verified or not), who can reply there. Not ' +
+    'counted in the 10 new chats a day. The applicant cannot open it.' +
+    postNote,
+  security: secured,
+  request: jobId,
+  responses: {
+    200: json(ChatThreadDetail, 'Existing chat'),
+    201: json(ChatThreadDetail, 'New chat'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+
+// Résumé
+const resumeBody = z.object({ resume: MyResume });
+registry.registerPath({
+  method: 'get',
+  path: '/v1/resume',
+  tags: CAREERS_TAGS,
+  summary: 'My saved résumé',
+  description: 'resume is null when there is none.' + careersNote,
+  security: secured,
+  responses: {
+    200: json(z.object({ resume: MyResume.nullable() }), 'Résumé'),
+    ...errors(401, 403),
+  },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/resume',
+  tags: CAREERS_TAGS,
+  summary: 'Save or replace my résumé',
+  description:
+    'fileId: a finished upload with purpose resume. visibility: only_me (default), verified (verified ' +
+    'advocates can open it from my profile), everyone (also a public link, shareUrl: warn first). ' +
+    'Leaving everyone kills the link for good. Applications already sent keep their CV.' +
+    careersNote,
+  security: secured,
+  request: body(careersSchemas.putResumeBody),
+  responses: { 200: json(resumeBody, 'Saved'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/resume',
+  tags: CAREERS_TAGS,
+  summary: 'Delete my résumé',
+  description: 'Applications already sent keep their CV.' + careersNote,
+  security: secured,
+  responses: { ...noContent, ...errors(401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/resume/link',
+  tags: CAREERS_TAGS,
+  summary: 'Replace my public link',
+  description: 'The old link stops working at once. Link off → 409 RESUME_LINK_OFF.' + careersNote,
+  security: secured,
+  responses: { 200: json(resumeBody, 'New link'), ...errors(401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/advocates/{id}/resume',
+  tags: CAREERS_TAGS,
+  summary: "Another advocate's résumé",
+  description:
+    'Only when its owner shares it (visibility verified or everyone), else 404. Short-lived link.' +
+    postNote,
+  security: secured,
+  request: jobId,
+  responses: { 200: json(careersSchemas.resumeFile, 'File link'), ...errors(400, 401, 403, 404) },
+});
+const resumeSlug = { params: careersSchemas.resumeSlugParams };
+registry.registerPath({
+  method: 'get',
+  path: '/v1/public/resume/{slug}',
+  tags: ['Public'],
+  summary: 'A public résumé link (JSON, no sign-in)',
+  description:
+    'Never phone, email, address or enrolment number. 30 / min / IP. Header X-Robots-Tag: noindex.',
+  request: resumeSlug,
+  responses: { 200: json(careersSchemas.publicResume, 'Résumé'), ...errors(400, 404, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/r/{slug}',
+  tags: ['Public'],
+  summary: 'A public résumé link (HTML page; this is shareUrl)',
+  description: 'Plain page with a button that opens the file. Not indexed. 404 is a page too.',
+  request: resumeSlug,
+  responses: {
+    200: { description: 'HTML page', content: { 'text/html': { schema: z.string() } } },
+    404: { description: 'HTML page', content: { 'text/html': { schema: z.string() } } },
+  },
+});
+registry.registerPath({
+  method: 'get',
   path: '/v1/admin/careers/jobs',
   tags: ADMIN,
   summary: 'Job listings for review',
@@ -4889,7 +5059,9 @@ export function buildOpenApiDocument() {
           'Message after an edit or a delete: replace it by id), `chat:thread { threadId }` ' +
           '(refetch that chat), and after `chat:join`: `chat:read { threadId, userId, upToMessageId }`, ' +
           '`chat:typing { threadId, userId, typing }`; ' +
-          'careers: `jobs:updated { jobId }` (to the poster: approved, rejected, removed or expired); ' +
+          'careers: `jobs:updated { jobId }` (to the poster: approved, rejected, removed, expired, or an ' +
+          'application came in / was withdrawn), `application:updated { applicationId, jobId, status }` (to ' +
+          'the applicant); ' +
           '`admin:notification:new` (admin). Client: `chat:join { threadId }`, `sos:join { incidentId }` ' +
           '(ack `{ ok }` or `{ ok: false, code: "NOT_FOUND" }`), `sos:location { incidentId, lat, lng, accuracyM, at }` ' +
           '(requester or accepted responder; max 1 per 2 s; ack `{ ok }`), `chat:send { threadId, ...the POST ' +

@@ -127,6 +127,39 @@ export const reportJobBody = z
   .strict();
 export type ReportJobBody = z.infer<typeof reportJobBody>;
 
+export const applyBody = z
+  .object({
+    /** A finished upload of mine with purpose `resume`; default: my saved résumé. */
+    resumeFileId: z.string().uuid().optional(),
+    note: plainTextField(1000, 'Note').optional(),
+  })
+  .strict();
+export type ApplyBody = z.infer<typeof applyBody>;
+
+export const myApplicationsQuery = z
+  .object({ status: z.enum(APPLICATION_STATUSES).optional(), ...page })
+  .strict();
+export type MyApplicationsQuery = z.infer<typeof myApplicationsQuery>;
+
+const POSTER_STATUSES = ['submitted', 'shortlisted', 'rejected', 'hired'] as const;
+export const applicantsQuery = z
+  .object({ status: z.enum(POSTER_STATUSES).optional(), ...page })
+  .strict();
+export type ApplicantsQuery = z.infer<typeof applicantsQuery>;
+export const applicationStatusBody = z
+  .object({ status: z.enum(['shortlisted', 'rejected', 'hired']) })
+  .strict();
+
+export const VISIBILITIES = ['only_me', 'verified', 'everyone'] as const;
+export const putResumeBody = z
+  .object({
+    fileId: z.string().uuid(),
+    visibility: z.enum(VISIBILITIES).default('only_me'),
+  })
+  .strict();
+export type PutResumeBody = z.infer<typeof putResumeBody>;
+export const resumeSlugParams = z.object({ slug: z.string().min(20).max(100) });
+
 // --- admin ----------------------------------------------------------------------------------------
 export const adminJobsQuery = z
   .object({
@@ -184,6 +217,57 @@ export const jobDetail = jobCard.extend({
   applicantCount: z.number().int().nullable().describe('Poster only. Withdrawn ones not counted.'),
 });
 export type JobDetail = z.infer<typeof jobDetail>;
+
+const cv = z.object({ id: z.string().uuid(), mime: z.string(), sizeBytes: z.number().int() });
+export const myApplication = z.object({
+  id: z.string().uuid(),
+  status: z.enum(APPLICATION_STATUSES),
+  note: z.string().nullable(),
+  resume: cv.nullable().describe('null once erased (withdrawn, or 180 days after closing).'),
+  appliedAt: z.string().datetime(),
+  statusAt: z.string().datetime(),
+  job: jobCard,
+});
+export type MyApplication = z.infer<typeof myApplication>;
+
+export const applicant = z.object({
+  id: z.string().uuid().describe('The application id.'),
+  jobId: z.string().uuid(),
+  status: z.enum(POSTER_STATUSES),
+  note: z.string().nullable(),
+  resume: cv.nullable().describe('Open it with GET /v1/files/{id}/url. null once erased.'),
+  appliedAt: z.string().datetime(),
+  statusAt: z.string().datetime(),
+  applicant: careerPerson.extend({
+    practiceAreas: z.array(z.enum(PRACTICE_AREAS)),
+    primaryCourt: courtItem.nullable(),
+  }),
+});
+export type Applicant = z.infer<typeof applicant>;
+
+export const myResume = z.object({
+  file: cv,
+  visibility: z.enum(VISIBILITIES),
+  shareUrl: z.string().url().nullable().describe('Only while visibility is everyone.'),
+  updatedAt: z.string().datetime(),
+});
+export type MyResume = z.infer<typeof myResume>;
+
+export const resumeFile = z.object({
+  url: z.string(),
+  mime: z.string(),
+  sizeBytes: z.number().int(),
+  expiresAt: z.string().datetime(),
+});
+/** Never phone, email, address or enrolment number. */
+export const publicResume = z.object({
+  name: z.string().nullable(),
+  verified: z.boolean(),
+  yearsAtBar: z.number().int().nullable(),
+  practiceAreas: z.array(z.enum(PRACTICE_AREAS)),
+  file: resumeFile,
+});
+export type PublicResume = z.infer<typeof publicResume>;
 
 export const adminJobDetail = jobDetail
   .omit({ isMine: true, myApplicationStatus: true, applicantCount: true })

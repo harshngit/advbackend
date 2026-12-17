@@ -1,5 +1,6 @@
 import type { UserRole } from '../../lib/jwt.js';
 import type { Executor } from '../auth/auth.repo.js';
+import { canReadApplicationCv } from '../careers/careers.applications.js';
 import { clientCanReadDocumentFile } from '../cases/case-access.js';
 import { canReadMessageFile } from '../chat/chat.repo.js';
 import type { FileRow } from './files.repo.js';
@@ -34,6 +35,11 @@ const RULES: ReadRule[] = [
   (db, reader, file) =>
     (file.purpose === 'chat' || file.purpose === 'chat_voice') &&
     canReadMessageFile(db, reader.userId, file.id),
+  // A CV: the poster of the listing it was sent to, while the application is not withdrawn.
+  (db, reader, file) =>
+    reader.role === 'advocate' &&
+    file.purpose === 'resume' &&
+    canReadApplicationCv(db, reader.userId, file.id),
 ];
 
 export async function canReadFile(

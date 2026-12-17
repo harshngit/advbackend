@@ -5,6 +5,7 @@ import { db } from '../db/kysely.js';
 import { istDateOf, istDateTimeToUtc, addCalendarDays } from '../lib/istDate.js';
 import { NEARBY } from '../config/nearby.js';
 import { deleteStaleLiveLocations } from '../modules/advocates/locations.repo.js';
+import { countCareersToPurge, purgeCareers } from '../modules/careers/careers.retention.js';
 import { expireJobs } from '../modules/careers/careers.service.js';
 import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
 import { countLeadsToPurge, purgeLeads } from '../modules/leads/leads.repo.js';
@@ -130,6 +131,19 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     enabled: true,
     destructive: false,
     run: async () => ({ ...(await expireJobs()) }),
+  },
+  {
+    name: 'purge.careers',
+    description:
+      `Erase applicants' CVs ${RETENTION.applicationCvDays} days after a listing closed, closed ` +
+      `listings after ${RETENTION.closedJobsMonths} months, deleted ones after ${RETENTION.deletedJobsDays} days`,
+    schedule: { kind: 'daily', at: '03:40' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return countCareersToPurge();
+      return purgeCareers();
+    },
   },
   {
     name: 'purge.chat',

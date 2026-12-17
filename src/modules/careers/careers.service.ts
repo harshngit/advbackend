@@ -12,6 +12,7 @@ import type { Executor } from '../auth/auth.repo.js';
 import { findActiveCourt, getCourtItem } from '../courts/courts.service.js';
 import { avatarUrlFor } from '../files/files.service.js';
 import { notifyAdmins } from '../notifications/admin-notify.js';
+import { eraseCvsOfJobs } from './careers.applications.js';
 import { insertReport } from '../reports/reports.repo.js';
 import { CAREERS } from './careers.config.js';
 import * as repo from './careers.repo.js';
@@ -90,7 +91,7 @@ export async function toDetail(r: repo.JobRow, me: string | null): Promise<JobDe
     court: r.court_id ? await getCourtItem(db, r.court_id) : null,
     createdAt: iso(r.created_at)!,
     rejectReason: mine ? r.reject_reason : null,
-    applicantCount: mine ? await repo.countApplicants(db, r.id) : null,
+    applicantCount: mine ? await repo.countApplicants(db, r.id, r.posted_by) : null,
   };
 }
 
@@ -343,10 +344,11 @@ export async function reopenJob(me: string, id: string, applyBy: string | null |
   return getJob(me, id);
 }
 
-/** DELETE /v1/jobs/:id: hidden at once, erased by purge.careers. */
+/** DELETE /v1/jobs/:id: hidden at once, the CVs erased at once; the rows go with purge.careers. */
 export async function deleteJob(me: string, id: string): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await ownJob(trx, me, id);
+    await eraseCvsOfJobs(trx, [id]);
     await trx
       .updateTable('jobs')
       .set({ deleted_at: new Date(), updated_at: new Date() })
