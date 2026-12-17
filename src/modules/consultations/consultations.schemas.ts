@@ -127,6 +127,22 @@ export type WithdrawBody = z.infer<typeof withdrawBody>;
 
 export const confirmBody = exactObject({});
 
+/** 15b: a new time for a booked consultation; duration / mode / place default to the booked ones. */
+export const rescheduleBody = exactObject({
+  startsAt: slotFields.startsAt,
+  durationMin: slotFields.durationMin.optional(),
+  mode: slotFields.mode.optional(),
+  place: slotFields.place,
+});
+export type RescheduleBody = z.infer<typeof rescheduleBody>;
+
+export const cancelBody = exactObject({
+  reason: optionalLine(200, 'Reason').optional(),
+});
+export type CancelBody = z.infer<typeof cancelBody>;
+
+export const emptyBody = exactObject({});
+
 // --- response --------------------------------------------------------------------------------
 const person = z.object({
   id: z.string().uuid().nullable(),
@@ -158,5 +174,16 @@ export const consultationSchema = z.object({
   createdAt: z.string().datetime(),
   respondedAt: z.string().datetime().nullable(),
   endedAt: z.string().datetime().nullable(),
+  /** 15b: an open reschedule proposal (the booked time stays until it is confirmed). */
+  reschedule: z
+    .object({
+      startsAt: z.string().datetime(),
+      durationMin: z.number().int(),
+      mode: z.enum(BOOKED_MODES),
+      place: z.string().nullable(),
+      proposedBy: z.enum(['client', 'advocate']),
+      proposedAt: z.string().datetime(),
+    })
+    .nullable(),
 });
 export type Consultation = z.infer<typeof consultationSchema>;

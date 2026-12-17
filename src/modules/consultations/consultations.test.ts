@@ -439,7 +439,22 @@ describe('transitions', () => {
     expect(allowedActions('pending', 'client')).toEqual(['withdraw']);
     expect(allowedActions('proposed', 'advocate')).toEqual(['propose']);
     expect(allowedActions('proposed', 'client')).toEqual(['confirm', 'withdraw']);
-    for (const s of ['accepted', 'declined', 'withdrawn', 'expired'] as const) {
+    // 15b: a booked (accepted) consultation
+    expect(allowedActions('accepted', 'advocate')).toEqual([
+      'reschedule',
+      'reschedule_confirm',
+      'reschedule_reject',
+      'cancel',
+      'complete',
+      'no_show',
+    ]);
+    expect(allowedActions('accepted', 'client')).toEqual([
+      'reschedule',
+      'reschedule_confirm',
+      'reschedule_reject',
+      'cancel',
+    ]);
+    for (const s of ['declined', 'withdrawn', 'expired'] as const) {
       expect(allowedActions(s, 'advocate')).toEqual([]);
       expect(allowedActions(s, 'client')).toEqual([]);
     }

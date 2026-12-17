@@ -329,6 +329,7 @@ async function bookTx(
   body: { startsAt: Date; durationMin: number; mode: string; place?: string | null },
   actorId: string,
   extra: Record<string, unknown> = {},
+  moveStage = true,
 ) {
   const title = `Consultation: ${row.name}`.slice(0, 200);
   let eventId = row.diary_event_id;
@@ -354,7 +355,7 @@ async function bookTx(
   }
   await syncEventReminders(trx, eventId);
   await repo.updateLead(trx, row.id, {
-    ...stageSet(row, 'consultation'),
+    ...(moveStage && stageSet(row, 'consultation')),
     consultation_at: body.startsAt,
     consultation_mode: body.mode,
     diary_event_id: eventId,
@@ -362,7 +363,10 @@ async function bookTx(
   await repo.insertActivity(trx, {
     lead_id: row.id,
     actor_id: actorId,
-    kind: 'consultation_booked',
+    // A lead past this stage (e.g. quoted) only gets a line in its timeline.
+    ...(moveStage
+      ? { kind: 'consultation_booked' as const }
+      : { kind: 'note' as const, text: 'Consultation time confirmed in the app.' }),
     data: { startsAt: body.startsAt.toISOString(), mode: body.mode, eventId, ...extra },
   });
 }
@@ -406,6 +410,10 @@ export async function insertClientAppLead(
 export type ConsultationLeadOutcome =
   | { kind: 'accepted' }
   | { kind: 'booked'; startsAt: Date; durationMin: number; mode: string; place: string | null }
+  /** 15b: the booked consultation was cancelled: its diary appointment goes; the lead stays open. */
+  | { kind: 'cancelled'; text: string }
+  /** 15b: completed / no-show: an activity line only. */
+  | { kind: 'note'; text: string; by: string }
   | {
       kind: 'closed';
       reason: 'not_a_fit' | 'lost';
@@ -440,17 +448,36 @@ export async function syncConsultationLead(
     return row.id;
   }
   if (outcome.kind === 'booked') {
-    if (from === 'consultation' || canMove(from, 'consultation')) {
-      await bookTx(trx, row.advocate_id, row, outcome, actorId ?? row.advocate_id, data);
-    } else {
-      await repo.insertActivity(trx, {
-        lead_id: row.id,
-        actor_id: actorId,
-        kind: 'note',
-        text: 'Consultation time confirmed in the app.',
-        data: { startsAt: outcome.startsAt.toISOString(), mode: outcome.mode, ...data },
-      });
-    }
+    // One diary appointment per consultation (the lead's), created or moved. The stage moves to
+    // consultation only when that is a pipeline move (a quoted lead stays quoted; a closed one too).
+    const move = from === 'consultation' || canMove(from, 'consultation');
+    await bookTx(trx, row.advocate_id, row, outcome, actorId ?? row.advocate_id, data, move);
+    return row.id;
+  }
+  if (outcome.kind === 'cancelled') {
+    await dropEvent(trx, row.diary_event_id);
+    await repo.updateLead(trx, row.id, {
+      diary_event_id: null,
+      consultation_at: null,
+      consultation_mode: null,
+    });
+    await repo.insertActivity(trx, {
+      lead_id: row.id,
+      actor_id: actorId,
+      kind: 'note',
+      text: outcome.text,
+      data: { by: 'consultation_cancelled', ...data },
+    });
+    return row.id;
+  }
+  if (outcome.kind === 'note') {
+    await repo.insertActivity(trx, {
+      lead_id: row.id,
+      actor_id: actorId,
+      kind: 'note',
+      text: outcome.text,
+      data: { by: outcome.by, ...data },
+    });
     return row.id;
   }
   if (!canMove(from, 'closed')) return row.id;
@@ -481,6 +508,19 @@ export async function bookConsultation(
     const from = row.stage as LeadStage;
     if (from !== 'consultation' && !canMove(from, 'consultation')) {
       throw stageInvalid(from, 'consultation');
+    }
+    // Module 15b: a client's live consultation owns the time (one source of truth).
+    const live = await repo.findLiveConsultation(trx, row.consultation_request_id);
+    if (live) {
+      throw AppError.conflict(
+        'LEAD_HAS_CONSULTATION',
+        "This lead's time is set through the client's consultation request.",
+        {
+          consultationId: live.id,
+          status: live.status,
+          route: 'POST /v1/consultations/{id}/reschedule',
+        },
+      );
     }
     await bookTx(trx, advocateId, row, body, advocateId);
   });

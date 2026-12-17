@@ -21,3 +21,15 @@ export const LIMITATION_DAYS_BEFORE = [15, 7, 2] as const;
 export const LIMITATION_REMIND_TIME_IST = '09:00';
 /** The diary entry for a saved calculation sits at 10:00 IST on the last date. */
 export const LIMITATION_DIARY_TIME_IST = '10:00';
+
+/**
+ * Module 15b: the client's reminders for a booked consultation (decided 17 Dec): 19:00 IST the
+ * evening before, and 1 h before the start. A booking made inside the last hour gets the
+ * "1 h before" reminder 1 minute after booking instead (when the start is still > 2 min away).
+ */
+export const CONSULTATION_CLIENT_REMINDERS = {
+  eveningBeforeIst: '19:00',
+  hourBeforeMin: 60,
+  soonAfterBookingMin: 1,
+  minLeadMin: 2,
+} as const;

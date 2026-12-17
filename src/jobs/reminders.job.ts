@@ -152,6 +152,25 @@ async function build(r: DueReminder): Promise<Built | null> {
       context: { calcTitle: l.title, caseTitle: l.case_title },
     };
   }
+  if (r.source_type === 'consultation') {
+    // Module 15b: the client's reminder for a booked consultation.
+    const c = await db
+      .selectFrom('consultation_requests')
+      .select(['id', 'status', 'starts_at', 'client_id'])
+      .where('id', '=', r.source_id)
+      .executeTakeFirst();
+    if (!c || c.status !== 'accepted' || !c.starts_at || c.client_id !== r.user_id) return null;
+    const startsAt = new Date(c.starts_at);
+    if (startsAt.getTime() <= Date.now()) return null;
+    return {
+      data: {
+        consultationId: c.id,
+        startsAt: startsAt.toISOString(),
+        slot: typeof r.data.slot === 'string' ? r.data.slot : null,
+      },
+      context: { time: istTime(startsAt) },
+    };
+  }
   // lead / note: their modules aren't built yet.
   return null;
 }

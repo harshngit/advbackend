@@ -2773,12 +2773,14 @@ registry.registerPath({
   description:
     'startsAt (future, within a year), durationMin 5–480, mode in_person | call | video, place?. ' +
     'Creates a diary appointment "Consultation: <name>" (reminder 60 min before) or moves it; ' +
-    'stage consultation. Allowed from new, contacted, consultation. Accepts Idempotency-Key.' +
+    'stage consultation. Allowed from new, contacted, consultation. Accepts Idempotency-Key. A ' +
+    'client_app lead whose consultation request is still live (pending, proposed, accepted) → 409 ' +
+    'LEAD_HAS_CONSULTATION { consultationId, status, route }: the time is set through the request.' +
     stageNote +
     leadNote,
   security: secured,
   request: { ...leadId, ...idempotencyHeader, ...body(leadsSchemas.consultationBody) },
-  responses: { 200: leadOk('Lead'), ...errors(400, 401, 403, 404, 422) },
+  responses: { 200: leadOk('Lead'), ...errors(400, 401, 403, 404, 409, 422) },
 });
 registry.registerPath({
   method: 'post',
@@ -2983,6 +2985,104 @@ registry.registerPath({
   security: secured,
   request: { ...consultationId, ...body(consultationsSchemas.withdrawBody) },
   responses: { 200: consultationOk('Withdrawn'), ...errors(400, 401, 403, 404, 409) },
+});
+
+// Module 15b: booked consultations
+const bookedNote =
+  ' Accepted consultations only (else 409 CONSULTATION_STATE_CONFLICT { status, allowed[] }).';
+const partyNote =
+  ' The client of the consultation, or its advocate (verified; unverified → 403 ' +
+  'ADVOCATE_NOT_VERIFIED). Anyone else → 404.';
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/reschedule',
+  tags: CONSULTATIONS,
+  summary: 'Propose a new time (client or advocate)',
+  description:
+    'Proposes a new time for a booked consultation; the other side confirms or rejects. The booked ' +
+    'time stays until confirmed (`reschedule` in the response shows the open proposal). durationMin / ' +
+    'mode / place default to the booked ones. Before the start only (409 CONSULTATION_STARTED). One ' +
+    'open proposal at a time (409 CONSULTATION_RESCHEDULE_PENDING). Pushes ' +
+    'consultation.reschedule_proposed to the other side.' +
+    partyNote +
+    bookedNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.rescheduleBody) },
+  responses: { 200: consultationOk('Proposed'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/reschedule/confirm',
+  tags: CONSULTATIONS,
+  summary: 'Confirm the proposed new time (the other side)',
+  description:
+    'The new time is booked: the diary appointment moves, the client reminders move. No proposal → ' +
+    '409 CONSULTATION_NO_RESCHEDULE; your own proposal → 409 CONSULTATION_RESCHEDULE_OWN; the proposed ' +
+    'time has passed → 409 CONSULTATION_RESCHEDULE_PAST. Pushes consultation.rescheduled to the side ' +
+    'that proposed.' +
+    partyNote +
+    bookedNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.emptyBody) },
+  responses: { 200: consultationOk('Rescheduled'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/reschedule/reject',
+  tags: CONSULTATIONS,
+  summary: 'Reject the proposed new time (the other side)',
+  description:
+    'The booked time stays. Same 409 codes as confirm. Pushes consultation.reschedule_rejected to the ' +
+    'side that proposed.' +
+    partyNote +
+    bookedNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.emptyBody) },
+  responses: { 200: consultationOk('Rejected'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/cancel',
+  tags: CONSULTATIONS,
+  summary: 'Cancel a booked consultation (client or advocate)',
+  description:
+    'accepted → cancelled (reason optional, ≤ 200). Before the start only (409 CONSULTATION_STARTED); ' +
+    'any time when no time is set. The diary appointment and the client reminders are removed; the ' +
+    'lead stays open (a timeline line is added). Pushes consultation.cancelled to the other side.' +
+    partyNote +
+    bookedNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.cancelBody) },
+  responses: { 200: consultationOk('Cancelled'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/complete',
+  tags: CONSULTATIONS,
+  summary: 'Mark completed (advocate)',
+  description:
+    'accepted → completed, after the start (409 CONSULTATION_NOT_STARTED before it; any time when no ' +
+    'time is set). The lead keeps its stage (quote / convert as usual). Pushes consultation.completed ' +
+    'to the client.' +
+    advocateOnly +
+    bookedNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.emptyBody) },
+  responses: { 200: consultationOk('Completed'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/consultations/{id}/no-show',
+  tags: CONSULTATIONS,
+  summary: 'Mark the client as not attending (advocate)',
+  description:
+    'accepted → no_show, after the start only (409 CONSULTATION_NOT_STARTED). The lead stays open. ' +
+    'Pushes consultation.no_show to the client.' +
+    advocateOnly +
+    bookedNote,
+  security: secured,
+  request: { ...consultationId, ...body(consultationsSchemas.emptyBody) },
+  responses: { 200: consultationOk('No-show'), ...errors(400, 401, 403, 404, 409) },
 });
 
 // ---------------------------------------------------------------------------

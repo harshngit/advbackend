@@ -329,6 +329,12 @@ export interface ConsultationRequests {
   place: string | null;
   preferred_at: Timestamp | null;
   preferred_mode: string;
+  reschedule_at: Timestamp | null;
+  reschedule_by: string | null;
+  reschedule_duration_min: number | null;
+  reschedule_mode: string | null;
+  reschedule_place: string | null;
+  reschedule_starts_at: Timestamp | null;
   responded_at: Timestamp | null;
   starts_at: Timestamp | null;
   status: Generated<string>;

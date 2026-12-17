@@ -13,6 +13,7 @@ export const REMINDER_SOURCES = [
   'limitation_calc',
   'lead',
   'note',
+  'consultation',
 ] as const;
 export type ReminderSource = (typeof REMINDER_SOURCES)[number];
 

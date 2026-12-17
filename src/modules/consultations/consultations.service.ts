@@ -1,9 +1,11 @@
 import { NEARBY } from '../../config/nearby.js';
+import { CONSULTATION_CLIENT_REMINDERS } from '../../config/reminders.js';
 import { RETENTION } from '../../config/retention.js';
 import { db } from '../../db/kysely.js';
 import { isBlockedEitherWay } from '../../lib/blocks.js';
 import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
+import { addCalendarDays, istDateOf, istDateTimeToUtc } from '../../lib/istDate.js';
 import { logger } from '../../lib/logger.js';
 import { publish } from '../../realtime/publish.js';
 import { findListed } from '../advocates/locations.repo.js';
@@ -15,12 +17,15 @@ import {
   type ConsultationLeadOutcome,
 } from '../leads/leads.service.js';
 import { notify } from '../notifications/notify.js';
+import { cancelReminders, setReminders } from '../reminders/reminders.service.js';
 import type { NotificationEvent } from '../notifications/notify.catalog.js';
 import * as repo from './consultations.repo.js';
 import {
   ENDED_STATUSES,
   OPEN_STATUSES,
   type AcceptBody,
+  type CancelBody,
+  type RescheduleBody,
   type Consultation,
   type ConsultationStatus,
   type CreateConsultationBody,
@@ -63,21 +68,40 @@ export interface Actor {
   userId: string;
   role: Role;
 }
-type Action = 'accept' | 'propose' | 'decline' | 'confirm' | 'withdraw';
+type Action =
+  | 'accept'
+  | 'propose'
+  | 'decline'
+  | 'confirm'
+  | 'withdraw'
+  | 'reschedule'
+  | 'reschedule_confirm'
+  | 'reschedule_reject'
+  | 'cancel'
+  | 'complete'
+  | 'no_show';
 
-/** Which action is allowed from which status (and by whom). */
-const ALLOWED: Record<Action, { role: Role; from: readonly ConsultationStatus[] }> = {
-  accept: { role: 'advocate', from: ['pending'] },
-  propose: { role: 'advocate', from: ['pending', 'proposed'] },
-  decline: { role: 'advocate', from: ['pending'] },
-  confirm: { role: 'client', from: ['proposed'] },
-  withdraw: { role: 'client', from: ['pending', 'proposed'] },
+const BOTH: readonly Role[] = ['client', 'advocate'];
+/** Which action is allowed from which status (and by whom). Time rules are checked per action. */
+const ALLOWED: Record<Action, { roles: readonly Role[]; from: readonly ConsultationStatus[] }> = {
+  accept: { roles: ['advocate'], from: ['pending'] },
+  propose: { roles: ['advocate'], from: ['pending', 'proposed'] },
+  decline: { roles: ['advocate'], from: ['pending'] },
+  confirm: { roles: ['client'], from: ['proposed'] },
+  withdraw: { roles: ['client'], from: ['pending', 'proposed'] },
+  // 15b: a booked (accepted) consultation.
+  reschedule: { roles: BOTH, from: ['accepted'] },
+  reschedule_confirm: { roles: BOTH, from: ['accepted'] },
+  reschedule_reject: { roles: BOTH, from: ['accepted'] },
+  cancel: { roles: BOTH, from: ['accepted'] },
+  complete: { roles: ['advocate'], from: ['accepted'] },
+  no_show: { roles: ['advocate'], from: ['accepted'] },
 };
 
-/** Actions this side may take now (for 409 details and the app's buttons). */
+/** Actions this side may take from a status (for 409 details and the app's buttons). */
 export function allowedActions(status: ConsultationStatus, role: Role): Action[] {
   return (Object.keys(ALLOWED) as Action[]).filter(
-    (a) => ALLOWED[a].role === role && ALLOWED[a].from.includes(status),
+    (a) => ALLOWED[a].roles.includes(role) && ALLOWED[a].from.includes(status),
   );
 }
 
@@ -131,6 +155,17 @@ async function toConsultation(row: repo.ConsultationRow, role: Role): Promise<Co
     createdAt: iso(row.created_at)!,
     respondedAt: iso(row.responded_at),
     endedAt: iso(row.ended_at),
+    reschedule:
+      status === 'accepted' && row.reschedule_starts_at && row.reschedule_by
+        ? {
+            startsAt: iso(row.reschedule_starts_at)!,
+            durationMin: row.reschedule_duration_min!,
+            mode: row.reschedule_mode as NonNullable<Consultation['mode']>,
+            place: row.reschedule_place,
+            proposedBy: row.reschedule_by as Role,
+            proposedAt: iso(row.reschedule_at)!,
+          }
+        : null,
   };
 }
 
@@ -383,6 +418,7 @@ export async function accept(actor: Actor, id: string, body: AcceptBody) {
       withTime ? booked({ ...row, ...slot }) : { kind: 'accepted' },
       actor.userId,
     );
+    await syncClientReminders(trx, row.id);
     return {
       status: 'accepted',
       leadId,
@@ -466,6 +502,7 @@ export async function confirm(actor: Actor, id: string) {
     }
     await repo.updateRequest(trx, row.id, { status: 'accepted', expires_at: null });
     const leadId = await syncConsultationLead(trx, row.id, booked(row), actor.userId);
+    await syncClientReminders(trx, row.id);
     return {
       status: 'accepted',
       leadId,
@@ -557,4 +594,289 @@ export async function countConsultationsToPurge(): Promise<number> {
 }
 export async function purgeEndedConsultations(): Promise<number> {
   return repo.purgeEnded(db, RETENTION.endedConsultationsMonths);
+}
+
+// ---------------------------------------------------------------------------------------------
+// 15b: booked consultations (reschedule, cancel, complete, no-show) + the client's reminders
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The client's reminders for a booked consultation: 19:00 IST the evening before + 1 h before
+ * (booked inside the last hour: 1 min after booking). Anything else (no time, not accepted) → none.
+ */
+export function clientReminderTimes(startsAt: Date, now = new Date()) {
+  const r = CONSULTATION_CLIENT_REMINDERS;
+  const out: { fireAt: Date; slot: 'evening_before' | 'hour_before' }[] = [];
+  const evening = istDateTimeToUtc(addCalendarDays(istDateOf(startsAt), -1), r.eveningBeforeIst);
+  if (evening.getTime() > now.getTime()) out.push({ fireAt: evening, slot: 'evening_before' });
+  const hourBefore = new Date(startsAt.getTime() - r.hourBeforeMin * 60_000);
+  if (hourBefore.getTime() > now.getTime()) {
+    out.push({ fireAt: hourBefore, slot: 'hour_before' });
+  } else if (startsAt.getTime() - now.getTime() > r.minLeadMin * 60_000) {
+    const soon = new Date(Math.floor(now.getTime() / 1000) * 1000 + r.soonAfterBookingMin * 60_000);
+    out.push({ fireAt: soon, slot: 'hour_before' });
+  }
+  return out;
+}
+
+async function syncClientReminders(trx: Executor, id: string): Promise<void> {
+  const row = await trx
+    .selectFrom('consultation_requests')
+    .select(['id', 'status', 'starts_at', 'client_id'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  if (row.status !== 'accepted' || !row.starts_at) {
+    await cancelReminders(trx, 'consultation', id);
+    return;
+  }
+  await setReminders(trx, {
+    userId: row.client_id,
+    sourceType: 'consultation',
+    sourceId: id,
+    type: 'consultation.reminder',
+    reminders: clientReminderTimes(new Date(row.starts_at)).map((t) => ({
+      fireAt: t.fireAt,
+      data: { consultationId: id, slot: t.slot },
+    })),
+  });
+}
+
+function rule(code: string, message: string, status: ConsultationStatus, role: Role): AppError {
+  return AppError.conflict(code, message, { status, allowed: allowedActions(status, role) });
+}
+
+const started = (row: repo.RequestRow) =>
+  row.starts_at !== null && new Date(row.starts_at).getTime() <= Date.now();
+const other = (row: repo.RequestRow, actor: Actor) =>
+  actor.role === 'client' ? row.advocate_id : row.client_id;
+const clearReschedule = {
+  reschedule_starts_at: null,
+  reschedule_duration_min: null,
+  reschedule_mode: null,
+  reschedule_place: null,
+  reschedule_by: null,
+  reschedule_at: null,
+} as const;
+
+/**
+ * POST /:id/reschedule (client or advocate): proposes a new time for an accepted consultation.
+ * The booked time stays until the other side confirms. One open proposal at a time.
+ */
+export async function reschedule(actor: Actor, id: string, body: RescheduleBody) {
+  return transition(actor, id, 'reschedule', async (_trx, row) => {
+    if (started(row)) {
+      throw rule(
+        'CONSULTATION_STARTED',
+        'This consultation has already started.',
+        'accepted',
+        actor.role,
+      );
+    }
+    if (row.reschedule_starts_at) {
+      throw rule(
+        'CONSULTATION_RESCHEDULE_PENDING',
+        'A new time is already waiting for a reply.',
+        'accepted',
+        actor.role,
+      );
+    }
+    await repo.updateRequest(_trx, row.id, {
+      reschedule_starts_at: body.startsAt,
+      reschedule_duration_min: body.durationMin ?? row.duration_min ?? 30,
+      reschedule_mode: body.mode ?? (row.booked_mode as RescheduleBody['mode']) ?? 'call',
+      reschedule_place: body.place !== undefined ? body.place : row.place,
+      reschedule_by: actor.role,
+      reschedule_at: new Date(),
+    });
+    return {
+      status: 'accepted',
+      leadId: null,
+      push: {
+        event: 'consultation.reschedule_proposed',
+        to: other(row, actor),
+        key: `consultation.reschedule_proposed:${row.id}:${body.startsAt.getTime()}`,
+      },
+    };
+  });
+}
+
+function needProposal(row: repo.RequestRow, actor: Actor) {
+  if (!row.reschedule_starts_at || !row.reschedule_by) {
+    throw rule(
+      'CONSULTATION_NO_RESCHEDULE',
+      'There is no new time to answer.',
+      'accepted',
+      actor.role,
+    );
+  }
+  if (row.reschedule_by === actor.role) {
+    throw rule(
+      'CONSULTATION_RESCHEDULE_OWN',
+      'The other side answers your proposed time.',
+      'accepted',
+      actor.role,
+    );
+  }
+}
+
+/** POST /:id/reschedule/confirm (the other side): the new time is booked; diary + reminders move. */
+export async function confirmReschedule(actor: Actor, id: string) {
+  return transition(actor, id, 'reschedule_confirm', async (trx, row) => {
+    needProposal(row, actor);
+    if (new Date(row.reschedule_starts_at!).getTime() <= Date.now()) {
+      throw rule(
+        'CONSULTATION_RESCHEDULE_PAST',
+        'The proposed time has passed.',
+        'accepted',
+        actor.role,
+      );
+    }
+    const slot = {
+      starts_at: new Date(row.reschedule_starts_at!),
+      duration_min: row.reschedule_duration_min!,
+      booked_mode: row.reschedule_mode!,
+      place: row.reschedule_place,
+    };
+    await repo.updateRequest(trx, row.id, { ...slot, ...clearReschedule });
+    const leadId = await syncConsultationLead(
+      trx,
+      row.id,
+      booked({ ...row, ...slot }),
+      actor.userId,
+    );
+    await syncClientReminders(trx, row.id);
+    return {
+      status: 'accepted',
+      leadId,
+      push: {
+        event: 'consultation.rescheduled',
+        to: other(row, actor),
+        key: `consultation.rescheduled:${row.id}:${slot.starts_at.getTime()}`,
+      },
+    };
+  });
+}
+
+/** POST /:id/reschedule/reject (the other side): the booked time stays. */
+export async function rejectReschedule(actor: Actor, id: string) {
+  return transition(actor, id, 'reschedule_reject', async (trx, row) => {
+    needProposal(row, actor);
+    await repo.updateRequest(trx, row.id, clearReschedule);
+    return {
+      status: 'accepted',
+      leadId: null,
+      push: {
+        event: 'consultation.reschedule_rejected',
+        to: other(row, actor),
+        key: `consultation.reschedule_rejected:${row.id}:${new Date(row.reschedule_at!).getTime()}`,
+      },
+    };
+  });
+}
+
+/**
+ * POST /:id/cancel (client or advocate): before the start (any time when no time is set). The
+ * diary appointment and the client's reminders go; the lead stays open with a timeline line (plan).
+ */
+export async function cancel(actor: Actor, id: string, body: CancelBody) {
+  return transition(actor, id, 'cancel', async (trx, row) => {
+    if (started(row)) {
+      throw rule(
+        'CONSULTATION_STARTED',
+        'This consultation has already started; it can no longer be cancelled.',
+        'accepted',
+        actor.role,
+      );
+    }
+    await repo.updateRequest(trx, row.id, {
+      status: 'cancelled',
+      ...clearReschedule,
+      ended_at: new Date(),
+      ended_by: actor.role,
+      end_reason: body.reason ?? null,
+    });
+    const leadId = await syncConsultationLead(
+      trx,
+      row.id,
+      {
+        kind: 'cancelled',
+        text:
+          actor.role === 'client'
+            ? 'Consultation cancelled by the client'
+            : 'Consultation cancelled',
+      },
+      actor.userId,
+    );
+    await syncClientReminders(trx, row.id);
+    return {
+      status: 'cancelled',
+      leadId,
+      push: {
+        event: 'consultation.cancelled',
+        to: other(row, actor),
+        key: `consultation.cancelled:${row.id}`,
+      },
+    };
+  });
+}
+
+/** POST /:id/complete (advocate): after the start (any time when no time is set). Lead unchanged. */
+export async function complete(actor: Actor, id: string) {
+  return transition(actor, id, 'complete', async (trx, row) => {
+    if (row.starts_at !== null && !started(row)) {
+      throw rule(
+        'CONSULTATION_NOT_STARTED',
+        'This consultation has not started yet.',
+        'accepted',
+        actor.role,
+      );
+    }
+    return end(trx, row, actor, 'completed', 'Consultation completed', 'consultation.completed');
+  });
+}
+
+/** POST /:id/no-show (advocate): after the start only. Lead unchanged (stays open). */
+export async function noShow(actor: Actor, id: string) {
+  return transition(actor, id, 'no_show', async (trx, row) => {
+    if (!started(row)) {
+      throw rule(
+        'CONSULTATION_NOT_STARTED',
+        'This consultation has not started yet.',
+        'accepted',
+        actor.role,
+      );
+    }
+    return end(
+      trx,
+      row,
+      actor,
+      'no_show',
+      'Client did not attend the consultation',
+      'consultation.no_show',
+    );
+  });
+}
+
+async function end(
+  trx: Executor,
+  row: repo.RequestRow,
+  actor: Actor,
+  status: 'completed' | 'no_show',
+  text: string,
+  event: NotificationEvent,
+) {
+  await repo.updateRequest(trx, row.id, {
+    status,
+    ...clearReschedule,
+    ended_at: new Date(),
+    ended_by: 'advocate',
+  });
+  const leadId = await syncConsultationLead(
+    trx,
+    row.id,
+    { kind: 'note', text, by: `consultation_${status}` },
+    actor.userId,
+  );
+  await syncClientReminders(trx, row.id);
+  return { status, leadId, push: { event, to: row.client_id, key: `${event}:${row.id}` } };
 }

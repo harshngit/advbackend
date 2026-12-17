@@ -18,6 +18,11 @@ export const consultationsRouter = Router();
 const client = allow(['client']);
 const advocate = allow(['advocate'], { verified: true });
 const both = allow(['client', 'advocate']);
+/** 15b actions either side takes: a client, or a VERIFIED advocate. */
+const party: RequestHandler = (req, res, next) => {
+  if (req.auth?.role === 'advocate') return advocate(req, res, next);
+  return both(req, res, next);
+};
 const route = (guard: RequestHandler, schemas: RequestSchemas, ...rest: RequestHandler[]) => [
   authenticate(),
   guard,
@@ -54,4 +59,30 @@ consultationsRouter.post(
 consultationsRouter.post(
   '/:id/withdraw',
   route(client, { ...byId, body: s.withdrawBody }, asyncHandler(c.withdraw)),
+);
+
+// 15b: booked consultations.
+consultationsRouter.post(
+  '/:id/reschedule',
+  route(party, { ...byId, body: s.rescheduleBody }, asyncHandler(c.reschedule)),
+);
+consultationsRouter.post(
+  '/:id/reschedule/confirm',
+  route(party, { ...byId, body: s.emptyBody }, asyncHandler(c.confirmReschedule)),
+);
+consultationsRouter.post(
+  '/:id/reschedule/reject',
+  route(party, { ...byId, body: s.emptyBody }, asyncHandler(c.rejectReschedule)),
+);
+consultationsRouter.post(
+  '/:id/cancel',
+  route(party, { ...byId, body: s.cancelBody }, asyncHandler(c.cancel)),
+);
+consultationsRouter.post(
+  '/:id/complete',
+  route(advocate, { ...byId, body: s.emptyBody }, asyncHandler(c.complete)),
+);
+consultationsRouter.post(
+  '/:id/no-show',
+  route(advocate, { ...byId, body: s.emptyBody }, asyncHandler(c.noShow)),
 );

@@ -3,6 +3,8 @@ import { sendList, sendResource } from '../../lib/http.js';
 import { requireAuth } from '../../middleware/auth.js';
 import type {
   AcceptBody,
+  CancelBody,
+  RescheduleBody,
   CreateConsultationBody,
   DeclineBody,
   ListConsultationsQuery,
@@ -55,4 +57,28 @@ export async function confirm(req: IdReq, res: Response) {
 
 export async function withdraw(req: IdReq<WithdrawBody>, res: Response) {
   sendResource(res, await consultations.withdraw(actor(req), req.params.id, req.body));
+}
+
+export async function reschedule(req: IdReq<RescheduleBody>, res: Response) {
+  sendResource(res, await consultations.reschedule(actor(req), req.params.id, req.body));
+}
+
+export async function confirmReschedule(req: IdReq, res: Response) {
+  sendResource(res, await consultations.confirmReschedule(actor(req), req.params.id));
+}
+
+export async function rejectReschedule(req: IdReq, res: Response) {
+  sendResource(res, await consultations.rejectReschedule(actor(req), req.params.id));
+}
+
+export async function cancel(req: IdReq<CancelBody>, res: Response) {
+  sendResource(res, await consultations.cancel(actor(req), req.params.id, req.body));
+}
+
+export async function complete(req: IdReq, res: Response) {
+  sendResource(res, await consultations.complete(actor(req), req.params.id));
+}
+
+export async function noShow(req: IdReq, res: Response) {
+  sendResource(res, await consultations.noShow(actor(req), req.params.id));
 }

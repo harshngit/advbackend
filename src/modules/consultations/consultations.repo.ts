@@ -112,6 +112,12 @@ export async function updateRequest(
     ended_at: Date;
     ended_by: 'client' | 'advocate' | 'system';
     end_reason: string | null;
+    reschedule_starts_at: Date | null;
+    reschedule_duration_min: number | null;
+    reschedule_mode: string | null;
+    reschedule_place: string | null;
+    reschedule_by: 'client' | 'advocate' | null;
+    reschedule_at: Date | null;
   }>,
 ): Promise<void> {
   await db.updateTable('consultation_requests').set(set).where('id', '=', id).execute();

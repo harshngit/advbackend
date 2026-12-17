@@ -68,6 +68,17 @@ export async function findLeadByConsultation(
     .executeTakeFirst();
 }
 
+/** Module 15b: the lead's consultation request while it is live (pending, proposed, accepted). */
+export async function findLiveConsultation(db: Executor, consultationId: string | null) {
+  if (!consultationId) return undefined;
+  return db
+    .selectFrom('consultation_requests')
+    .select(['id', 'status'])
+    .where('id', '=', consultationId)
+    .where('status', 'in', ['pending', 'proposed', 'accepted'])
+    .executeTakeFirst();
+}
+
 export type LeadUpdate = Partial<{
   name: string;
   phone_e164: string | null;
