@@ -39,7 +39,7 @@ export const ADMIN_NOTIFICATION_EVENTS = {
     enabled: true,
     text: (c) => ({ title: 'New court request', body: c.courtName ?? null }),
   },
-  // content.*, job.* and premium.*: later modules (catalog only, disabled until they exist).
+  // content.* and premium.*: later modules (catalog only, disabled until they exist).
   'sos.false_alert': {
     roles: ['super', 'moderator'],
     enabled: true,
@@ -56,10 +56,15 @@ export const ADMIN_NOTIFICATION_EVENTS = {
     enabled: false,
     text: () => ({ title: 'Content reported', body: null }),
   },
+  'job.submitted': {
+    roles: ['super', 'moderator'],
+    enabled: true,
+    text: () => ({ title: 'Job listing waiting for review', body: null }),
+  },
   'job.reported': {
-    roles: ['moderator'],
-    enabled: false,
-    text: () => ({ title: 'Job post reported', body: null }),
+    roles: ['super', 'moderator'],
+    enabled: true,
+    text: () => ({ title: 'Job listing reported', body: null }),
   },
   'premium.payment_issue': {
     roles: ['super'],

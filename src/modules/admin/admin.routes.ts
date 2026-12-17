@@ -12,6 +12,7 @@ import * as ac from '../admin-auth/admin-auth.controller.js';
 import * as as from '../admin-auth/admin-auth.schemas.js';
 import * as nc from '../notifications/notifications.admin.js';
 import * as ns from '../notifications/notifications.schemas.js';
+import { adminCareersRouter } from '../careers/careers.routes.js';
 import { adminReportsRouter } from '../reports/reports.routes.js';
 import { adminSosRouter } from '../sos/sos.routes.js';
 import * as c from './admin.controller.js';
@@ -81,6 +82,7 @@ adminRouter.post('/auth/logout', validate({ body: as.adminRefreshBody }), asyncH
 
 adminRouter.use(adminSosRouter);
 adminRouter.use(adminReportsRouter);
+adminRouter.use(adminCareersRouter);
 
 const anyAdmin = [authenticateAdmin(), allowAdmin(['verifier', 'moderator', 'super'])];
 const reviewer = [authenticateAdmin(), allowAdmin(['verifier', 'super'])];

@@ -4,6 +4,7 @@ import { advocateMeRouter, advocatesRouter } from './modules/advocates/advocates
 import { blocksMeRouter, usersRouter } from './modules/blocks/blocks.routes.js';
 import { authRouter, jwksRouter, meAuthRouter } from './modules/auth/auth.routes.js';
 import { casesRouter } from './modules/cases/cases.routes.js';
+import { jobsRouter } from './modules/careers/careers.routes.js';
 import { chatsRouter } from './modules/chat/chat.routes.js';
 import { courtRequestsRouter } from './modules/courts/court-requests.routes.js';
 import { courtsRouter, holidaysRouter } from './modules/courts/courts.routes.js';
@@ -45,6 +46,7 @@ apiRouter.use('/leads', leadsRouter);
 apiRouter.use('/consultations', consultationsRouter);
 apiRouter.use('/client', clientRouter);
 apiRouter.use('/chats', chatsRouter);
+apiRouter.use('/jobs', jobsRouter);
 apiRouter.use('/notes', notesRouter);
 apiRouter.use('/notifications', notificationsRouter);
 apiRouter.use('/sos', sosRouter);

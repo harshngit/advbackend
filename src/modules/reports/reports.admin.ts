@@ -4,6 +4,7 @@ import { decrypt } from '../../lib/crypto.js';
 import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { insertAudit } from '../audit/audit.repo.js';
+import { removeJobTx, tellRemoved } from '../careers/careers.admin.js';
 import { announceById, eraseMessage } from '../chat/chat.edit.js';
 import { signedFile } from '../files/files.service.js';
 import { releaseUnlessReported } from './reports.repo.js';
@@ -103,10 +104,34 @@ async function reportedMessage(r: Row): Promise<ReportDetail['message']> {
   };
 }
 
+async function reportedJob(id: string): Promise<ReportDetail['job']> {
+  const j = await db
+    .selectFrom('jobs as j')
+    .innerJoin('users as u', 'u.id', 'j.posted_by')
+    .select(['j.id', 'j.title', 'j.org_name', 'j.description', 'j.status', 'j.posted_by'])
+    .select('u.full_name')
+    .where('j.id', '=', id)
+    .executeTakeFirst();
+  if (!j) return null;
+  return {
+    id: j.id,
+    title: j.title,
+    orgName: j.org_name,
+    description: j.description,
+    status: j.status as 'live',
+    poster: { id: j.posted_by, name: j.full_name },
+  };
+}
+
 async function detail(id: string): Promise<ReportDetail> {
   const r = await reports().where('r.id', '=', id).executeTakeFirst();
   if (!r) throw notFound();
-  return { ...toReport(r), message: await reportedMessage(r) };
+  const job = r.target_type === 'job';
+  return {
+    ...toReport(r),
+    message: job ? null : await reportedMessage(r),
+    job: job ? await reportedJob(r.target_id) : null,
+  };
 }
 
 /** GET /v1/admin/reports/:id (audited). */
@@ -173,7 +198,10 @@ export async function resolveReport(
       )
       .execute();
     let threadId: string | null = null;
-    if (body.action === 'remove') {
+    let poster: string | null = null;
+    if (body.action === 'remove' && r.target_type === 'job') {
+      poster = await removeJobTx(trx, r.target_id, body.note || 'Reported by users.', actor);
+    } else if (body.action === 'remove') {
       const m = await trx
         .selectFrom('messages')
         .select(['id', 'thread_id', 'file_id'])
@@ -198,8 +226,9 @@ export async function resolveReport(
       ip: actor.ip,
       meta: { targetType: r.target_type, targetId: r.target_id, reports: closing.length },
     });
-    return threadId ? { threadId, messageId: r.target_id } : null;
+    return { threadId, poster, targetId: r.target_id };
   });
-  if (removed) await announceById(removed.threadId, removed.messageId);
+  if (removed.threadId) await announceById(removed.threadId, removed.targetId);
+  if (removed.poster) await tellRemoved(removed.poster, removed.targetId);
   return detail(id);
 }

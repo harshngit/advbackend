@@ -5,6 +5,7 @@ import { db } from '../db/kysely.js';
 import { istDateOf, istDateTimeToUtc, addCalendarDays } from '../lib/istDate.js';
 import { NEARBY } from '../config/nearby.js';
 import { deleteStaleLiveLocations } from '../modules/advocates/locations.repo.js';
+import { expireJobs } from '../modules/careers/careers.service.js';
 import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
 import { countLeadsToPurge, purgeLeads } from '../modules/leads/leads.repo.js';
 import { countNotesToPurge } from '../modules/my-notes/notes.repo.js';
@@ -121,6 +122,14 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
       if (mode === 'report') return { wouldDelete: await countConsultationsToPurge() };
       return { deleted: await purgeEndedConsultations() };
     },
+  },
+  {
+    name: 'jobs.expire',
+    description: 'Close job listings whose last date to apply has passed',
+    schedule: { kind: 'hourly', minute: 5 },
+    enabled: true,
+    destructive: false,
+    run: async () => ({ ...(await expireJobs()) }),
   },
   {
     name: 'purge.chat',

@@ -22,6 +22,7 @@ import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.co
 import * as documentsSchemas from '../modules/documents/documents.schemas.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
+import * as careersSchemas from '../modules/careers/careers.schemas.js';
 import * as chatSchemas from '../modules/chat/chat.schemas.js';
 import * as clientSchemas from '../modules/client/client.schemas.js';
 import * as consultationsSchemas from '../modules/consultations/consultations.schemas.js';
@@ -4680,7 +4681,8 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'Dismiss a report, or remove the reported item',
   description:
-    'remove: deletes the message for everyone and closes all open reports on it. dismiss: closes ' +
+    'remove: deletes the message for everyone (or takes the job listing down for good; note is then ' +
+    'shown to the poster) and closes all open reports on it. dismiss: closes ' +
     'this one. Already resolved → 409 REPORT_ALREADY_RESOLVED. Audited. Accepts Idempotency-Key.' +
     modNote,
   security: adminSecured,
@@ -4691,6 +4693,180 @@ registry.registerPath({
   },
   responses: { 200: json(AdminReportDetail, 'Resolved'), ...adminErrors(400, 404, 409) },
 });
+
+// ---------------------------------------------------------------------------
+// Module 19: Careers (/v1/jobs) — plans/19-careers.md
+// ---------------------------------------------------------------------------
+const CAREERS_TAGS = ['Careers'];
+const JobCard = registry.register('JobCard', careersSchemas.jobCard);
+const JobDetail = registry.register('JobDetail', careersSchemas.jobDetail);
+const AdminJobDetail = registry.register('AdminJobDetail', careersSchemas.adminJobDetail);
+const careersNote = ' Advocates only, verified or not (clients → 403).';
+const postNote = ' Verified advocates (else 403 ADVOCATE_NOT_VERIFIED).';
+const jobId = { params: careersSchemas.jobParams };
+registry.registerPath({
+  method: 'get',
+  path: '/v1/jobs',
+  tags: CAREERS_TAGS,
+  summary: 'Open listings',
+  description:
+    'Latest approval first. Filters: kind, practiceArea (repeat or comma separated), city (part of ' +
+    'the name), courtId, workMode, q (title, organisation, city).' +
+    careersNote,
+  security: secured,
+  request: { query: careersSchemas.listJobsQuery },
+  responses: { 200: json(page(JobCard), 'Listings'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/jobs',
+  tags: CAREERS_TAGS,
+  summary: 'Post a listing (goes to review)',
+  description:
+    'status is pending_review until a moderator approves. applyBy: today to 90 days; without it the ' +
+    'listing closes 30 days after it goes live. At most 5 new a day and 10 open or in review ' +
+    '(429 JOB_LIMIT_REACHED). Accepts Idempotency-Key.' +
+    postNote,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(careersSchemas.createJobBody) },
+  responses: { 201: json(JobDetail, 'Sent for review'), ...errors(400, 401, 403, 422, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/jobs/mine',
+  tags: CAREERS_TAGS,
+  summary: 'Listings I posted',
+  description: 'Every status, newest first, with rejectReason and applicantCount.' + careersNote,
+  security: secured,
+  request: { query: careersSchemas.myJobsQuery },
+  responses: { 200: json(page(JobDetail), 'My listings'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/jobs/{id}',
+  tags: CAREERS_TAGS,
+  summary: 'One listing',
+  description:
+    'Open listings, my own in any status, and ones I applied to; anything else → 404.' +
+    careersNote,
+  security: secured,
+  request: jobId,
+  responses: { 200: json(JobDetail, 'Listing'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/jobs/{id}',
+  tags: CAREERS_TAGS,
+  summary: 'Edit my listing',
+  description:
+    'Editing a live or rejected listing sends it back to review (hidden until approved); changing ' +
+    'only applyBy of a live one does not. Closed → 409 JOB_STATE_CONFLICT.' +
+    postNote,
+  security: secured,
+  request: { ...jobId, ...body(careersSchemas.updateJobBody) },
+  responses: { 200: json(JobDetail, 'Saved'), ...errors(400, 401, 403, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/jobs/{id}',
+  tags: CAREERS_TAGS,
+  summary: 'Delete my listing',
+  description: 'Hidden at once; cannot be restored.' + careersNote,
+  security: secured,
+  request: jobId,
+  responses: { ...noContent, ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/jobs/{id}/close',
+  tags: CAREERS_TAGS,
+  summary: 'Close my live listing',
+  description: 'reason: filled, or poster (other). Not live → 409.' + careersNote,
+  security: secured,
+  request: { ...jobId, ...body(careersSchemas.closeJobBody) },
+  responses: { 200: json(JobDetail, 'Closed'), ...errors(400, 401, 403, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/jobs/{id}/reopen',
+  tags: CAREERS_TAGS,
+  summary: 'Reopen my closed listing (goes to review)',
+  description: 'Not for one a moderator removed (409).' + postNote,
+  security: secured,
+  request: { ...jobId, ...body(careersSchemas.reopenJobBody) },
+  responses: { 200: json(JobDetail, 'Sent for review'), ...errors(400, 401, 403, 404, 409, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/jobs/{id}/report',
+  tags: CAREERS_TAGS,
+  summary: 'Report a listing',
+  description:
+    'One per person and listing (again → 200 with the first one). Own → 422 CANNOT_REPORT_OWN. ' +
+    '20 a day. Accepts Idempotency-Key.' +
+    careersNote,
+  security: secured,
+  request: { ...jobId, ...idempotencyHeader, ...body(careersSchemas.reportJobBody) },
+  responses: {
+    200: json(z.object({ reportId: z.string().uuid() }), 'Already reported'),
+    201: json(z.object({ reportId: z.string().uuid() }), 'Reported'),
+    ...errors(400, 401, 403, 404, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/careers/jobs',
+  tags: ADMIN,
+  summary: 'Job listings for review',
+  description:
+    'status defaults to pending_review (oldest first); others newest first. (/v1/admin/jobs is the ' +
+    'background jobs page.) Never applicants or CVs.' +
+    modNote,
+  security: adminSecured,
+  request: { query: careersSchemas.adminJobsQuery },
+  responses: { 200: json(page(AdminJobDetail), 'Listings'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/careers/jobs/{id}',
+  tags: ADMIN,
+  summary: 'One job listing',
+  description: 'Audited (job.view). Never applicants or CVs.' + modNote,
+  security: adminSecured,
+  request: jobId,
+  responses: { 200: json(AdminJobDetail, 'Listing'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/careers/jobs/{id}/approve',
+  tags: ADMIN,
+  summary: 'Approve a listing (goes live)',
+  description:
+    'Not waiting for review, or its last date has passed → 409 JOB_STATE_CONFLICT. The poster is ' +
+    'notified. Audited.' +
+    modNote,
+  security: adminSecured,
+  request: jobId,
+  responses: { 200: json(AdminJobDetail, 'Live'), ...adminErrors(400, 404, 409) },
+});
+for (const [action, summary] of [
+  ['reject', 'Reject a listing (the poster can edit it and send it again)'],
+  ['remove', 'Take a listing down for good'],
+] as const) {
+  registry.registerPath({
+    method: 'post',
+    path: `/v1/admin/careers/jobs/{id}/${action}`,
+    tags: ADMIN,
+    summary,
+    description:
+      'reason: 10 to 300 characters, shown to the poster in the app (not in the push). Audited.' +
+      (action === 'remove' ? ' Closes its open reports.' : '') +
+      modNote,
+    security: adminSecured,
+    request: { ...jobId, ...body(careersSchemas.jobReasonBody) },
+    responses: { 200: json(AdminJobDetail, 'Saved'), ...adminErrors(400, 404, 409) },
+  });
+}
 
 export function buildOpenApiDocument() {
   return addSuspendedResponses(
@@ -4713,6 +4889,7 @@ export function buildOpenApiDocument() {
           'Message after an edit or a delete: replace it by id), `chat:thread { threadId }` ' +
           '(refetch that chat), and after `chat:join`: `chat:read { threadId, userId, upToMessageId }`, ' +
           '`chat:typing { threadId, userId, typing }`; ' +
+          'careers: `jobs:updated { jobId }` (to the poster: approved, rejected, removed or expired); ' +
           '`admin:notification:new` (admin). Client: `chat:join { threadId }`, `sos:join { incidentId }` ' +
           '(ack `{ ok }` or `{ ok: false, code: "NOT_FOUND" }`), `sos:location { incidentId, lat, lng, accuracyM, at }` ' +
           '(requester or accepted responder; max 1 per 2 s; ack `{ ok }`), `chat:send { threadId, ...the POST ' +

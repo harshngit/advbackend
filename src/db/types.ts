@@ -531,11 +531,13 @@ export interface IdempotencyKeys {
 export interface JobApplications {
   applicant_id: string;
   created_at: Generated<Timestamp>;
+  cv_purged_at: Timestamp | null;
   id: Generated<string>;
   job_id: string;
   note: string | null;
   resume_file_id: string | null;
   status: Generated<string>;
+  status_at: Generated<Timestamp>;
   updated_at: Generated<Timestamp>;
 }
 
@@ -553,6 +555,11 @@ export interface JobRuns {
 
 export interface Jobs {
   applicant_count: Generated<number>;
+  apply_by: string | null;
+  city: string | null;
+  closed_at: Timestamp | null;
+  closed_reason: string | null;
+  court_id: string | null;
   created_at: Generated<Timestamp>;
   deleted_at: Timestamp | null;
   description: string;
@@ -564,11 +571,14 @@ export interface Jobs {
   pay_text: string | null;
   posted_by: string;
   practice_areas: Generated<string[]>;
+  published_at: Timestamp | null;
   reject_reason: string | null;
+  reviewed_at: Timestamp | null;
   reviewed_by: string | null;
   status: Generated<string>;
   title: string;
   updated_at: Generated<Timestamp>;
+  work_mode: Generated<string>;
 }
 
 export interface LeadActivities {

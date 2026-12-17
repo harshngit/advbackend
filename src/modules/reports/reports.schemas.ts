@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Admin side of user reports (plans/16-chat.md). */
-export const REPORT_TARGETS = ['message'] as const;
+export const REPORT_TARGETS = ['message', 'job'] as const;
 
 export const reportParams = z.object({ id: z.string().uuid() });
 
@@ -64,6 +64,17 @@ export const reportDetailSchema = reportSchema.extend({
       deletedAt: z.string().datetime().nullable(),
     })
     .nullable()
-    .describe('Only the reported message, never the chat around it.'),
+    .describe('targetType message: only the reported message, never the chat around it.'),
+  job: z
+    .object({
+      id: z.string().uuid(),
+      title: z.string(),
+      orgName: z.string(),
+      description: z.string(),
+      status: z.enum(['pending_review', 'live', 'rejected', 'closed']),
+      poster: named,
+    })
+    .nullable()
+    .describe('targetType job: the listing as it is now (never applicants or CVs).'),
 });
 export type ReportDetail = z.infer<typeof reportDetailSchema>;
