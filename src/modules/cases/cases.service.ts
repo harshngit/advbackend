@@ -8,6 +8,7 @@ import { isUniqueViolation } from '../auth/auth.errors.js';
 import { findCourtItemRows } from '../courts/courts.repo.js';
 import type { CourtItem } from '../courts/courts.schemas.js';
 import { findActiveCourt, toCourtItem } from '../courts/courts.service.js';
+import { publish } from '../../realtime/publish.js';
 import { notify } from '../notifications/notify.js';
 import { findOwnLiveCase } from './case-access.js';
 import { bodyFieldError, caseDisposed, caseNotFound, iso } from './cases.errors.js';
@@ -263,6 +264,7 @@ export async function updateCase(
   patch: PatchCaseBody,
 ): Promise<CaseItem> {
   let invited = false;
+  let sharedTo: string | null = null;
   await db.transaction().execute(async (trx) => {
     const row = await findOwnLiveCase(trx, caller.userId, caseId, { forUpdate: true });
     if (!row) throw caseNotFound();
@@ -344,8 +346,13 @@ export async function updateCase(
         meta: { before: shareBefore, after: shareAfter },
       });
     }
+    // Module 15c: turning sharing on for a linked client tells them (case.shared).
+    if (!shareBefore.sharedWithClient && shareAfter.sharedWithClient && row.client_user_id) {
+      sharedTo = row.client_user_id;
+    }
     if (invited) await auditInvite(trx, caller, caseId);
   });
+  if (sharedTo) await notifyCaseShared(sharedTo, caseId);
   if (invited) void notify('case.client_invited', { data: { caseId, advocateId: caller.userId } });
   return loadCaseItem(db, caller.userId, caseId);
 }
@@ -394,3 +401,41 @@ export async function restoreCase(caller: Caller, caseId: string): Promise<CaseI
 
 /** GET /v1/advocates/me stats.cases. */
 export const countOpenCases = (advocateId: string) => repo.countOpenCases(db, advocateId);
+
+/** Module 15c: push + in-app row to the client a case was just shared with (generic text). */
+export async function notifyCaseShared(clientUserId: string, caseId: string): Promise<void> {
+  await notify('case.shared', {
+    recipients: [clientUserId],
+    data: { caseId },
+    dedupeKey: `case.shared:${caseId}:${Date.now()}`,
+  });
+  publish(`user:${clientUserId}`, 'me:changed', { fields: ['counts'] });
+}
+
+/**
+ * DELETE /v1/cases/:id/client-link (Module 15c): the advocate removes the client's link (the
+ * client loses the view at once; re-linking needs a new consultation request). Audited.
+ * Not my case / deleted / no client linked → 404.
+ */
+export async function unlinkClient(caller: Caller, caseId: string): Promise<void> {
+  const clientUserId = await db.transaction().execute(async (trx) => {
+    const row = await findOwnLiveCase(trx, caller.userId, caseId, { forUpdate: true });
+    if (!row || !row.client_user_id) throw caseNotFound();
+    await trx
+      .updateTable('cases')
+      .set({ client_user_id: null, client_linked_at: null, client_link_consultation_id: null })
+      .where('id', '=', caseId)
+      .execute();
+    await insertAudit(trx, {
+      actorType: 'user',
+      actorId: caller.userId,
+      action: 'case.client_unlink',
+      targetType: 'case',
+      targetId: caseId,
+      ip: caller.ip,
+      meta: { clientUserId: row.client_user_id },
+    });
+    return row.client_user_id;
+  });
+  publish(`user:${clientUserId}`, 'me:changed', { fields: ['counts'] });
+}

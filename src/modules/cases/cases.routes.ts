@@ -29,6 +29,10 @@ casesRouter.patch(
   route({ params: s.caseParams, body: s.patchCaseBody }, asyncHandler(c.patchCase)),
 );
 casesRouter.delete('/:id', route({ params: s.caseParams }, asyncHandler(c.deleteCase)));
+casesRouter.delete(
+  '/:id/client-link',
+  route({ params: s.caseParams }, asyncHandler(c.unlinkClient)),
+);
 casesRouter.post('/:id/restore', route({ params: s.caseParams }, asyncHandler(c.restoreCase)));
 
 // Hearings

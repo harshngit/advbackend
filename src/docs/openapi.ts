@@ -21,6 +21,7 @@ import { COUNCIL_CODES, PRACTICE_AREAS } from '../modules/enrolment/enrolment.co
 import * as documentsSchemas from '../modules/documents/documents.schemas.js';
 import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
+import * as clientSchemas from '../modules/client/client.schemas.js';
 import * as consultationsSchemas from '../modules/consultations/consultations.schemas.js';
 import * as leadsSchemas from '../modules/leads/leads.schemas.js';
 import * as notesSchemas from '../modules/my-notes/notes.schemas.js';
@@ -1774,6 +1775,21 @@ registry.registerPath({
   responses: { 204: { description: 'Deleted' }, ...errors(400, 401, 403, 404) },
 });
 registry.registerPath({
+  method: 'delete',
+  path: '/v1/cases/{id}/client-link',
+  tags: CASES,
+  summary: "Unlink the client's account (Module 15c)",
+  description:
+    'Removes the link to the client account: the client loses the view at once (404). Audited ' +
+    '(case.client_unlink). Re-linking needs a new consultation request. To hide the case but keep ' +
+    'the link, PATCH sharedWithClient: false instead (turning it on again pushes case.shared). No ' +
+    'client linked → 404.' +
+    caseNote,
+  security: secured,
+  request: { params: casesSchemas.caseParams },
+  responses: { 204: { description: 'Unlinked' }, ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
   method: 'post',
   path: '/v1/cases/{id}/restore',
   tags: CASES,
@@ -2803,7 +2819,11 @@ registry.registerPath({
   description:
     'Creates a case: title (default: the lead name), caseType (default: the matter type, else ' +
     'other), courtId (an active court, else 400). The lead name + phone become the case client ' +
-    '(no account is linked, no invite). The enquiry is added as an internal case note. The lead ' +
+    '(no invite). Module 15c: a client_app lead whose request the advocate agreed to (accepted, ' +
+    'completed, no-show or later cancelled), from an active client account not blocked either way, ' +
+    'links the case to that client and shares it (clientLinked: true; audited case.client_link; ' +
+    'case.shared push to the client). Every other lead: no link (clientLinked: false); never by ' +
+    'phone or email. The enquiry is added as an internal case note. The lead ' +
     'becomes retained (final) with caseId; its follow-up reminder is removed. Audited ' +
     '(lead.convert). Accepts Idempotency-Key.' +
     stageNote +
@@ -3083,6 +3103,104 @@ registry.registerPath({
   security: secured,
   request: { ...consultationId, ...body(consultationsSchemas.emptyBody) },
   responses: { 200: consultationOk('No-show'), ...errors(400, 401, 403, 404, 409) },
+});
+
+// ---------------------------------------------------------------------------
+// Module 15c: Client view (/v1/client) + case link / unlink — plans/15-consultations.md
+// ---------------------------------------------------------------------------
+const CLIENT_VIEW = ['Client view'];
+const ClientCaseSchema = registry.register('ClientCase', clientSchemas.clientCaseSchema);
+const ClientCaseDetailSchema = registry.register(
+  'ClientCaseDetail',
+  clientSchemas.clientCaseDetailSchema,
+);
+const ClientDocumentSchema = registry.register(
+  'ClientDocument',
+  clientSchemas.clientDocumentSchema,
+);
+const clientViewNote =
+  ' Clients only (advocate → 403). A case is visible only when it is linked to you (the advocate ' +
+  'converted the lead from your own consultation request), shared with you, not deleted, and you ' +
+  'and the advocate have not blocked each other; anything else → 404. Whitelisted fields only: ' +
+  'never internal notes, unshared fees, private / evidence documents.';
+const clientCaseId = { params: clientSchemas.clientCaseParams };
+
+registry.registerPath({
+  method: 'get',
+  path: '/v1/client/home',
+  tags: CLIENT_VIEW,
+  summary: 'Client home',
+  description:
+    'nextHearing (earliest open hearing from today on a visible, not-disposed case; reachBy is always ' +
+    'null), advocates of my visible cases (chatThreadId null until Module 16), shared documents ' +
+    '(count + latest 5), openRequests (pending + proposed consultation requests).' +
+    clientViewNote,
+  security: secured,
+  responses: { 200: json(clientSchemas.clientHomeSchema, 'Home'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/client/cases',
+  tags: CLIENT_VIEW,
+  summary: 'My cases (shared with me)',
+  description:
+    'status: all (default) | active | disposed. Newest first; page with nextCursor.' +
+    clientViewNote,
+  security: secured,
+  request: { query: clientSchemas.listClientCasesQuery },
+  responses: { 200: json(page(ClientCaseSchema), 'Cases'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/client/cases/{id}',
+  tags: CLIENT_VIEW,
+  summary: 'A shared case',
+  description:
+    'Adds every hearing (newest first), notes with internal = false (newest first), fees only when ' +
+    'the advocate shares fees (else fees: null), and the number of client documents.' +
+    clientViewNote,
+  security: secured,
+  request: clientCaseId,
+  responses: { 200: json(ClientCaseDetailSchema, 'Case'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/client/cases/{id}/documents',
+  tags: CLIENT_VIEW,
+  summary: 'Documents of a shared case',
+  description:
+    'Documents with access = client, not deleted, newest first. Download with GET ' +
+    '/v1/files/{fileId}/url (works only for these).' +
+    clientViewNote,
+  security: secured,
+  request: { ...clientCaseId, query: clientSchemas.listDocsOfCaseQuery },
+  responses: { 200: json(page(ClientDocumentSchema), 'Documents'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/client/documents',
+  tags: CLIENT_VIEW,
+  summary: 'All documents shared with me',
+  description:
+    'access = client documents across my visible cases, newest first; caseId narrows to one ' +
+    '(a case I cannot see → 404).' +
+    clientViewNote,
+  security: secured,
+  request: { query: clientSchemas.listClientDocumentsQuery },
+  responses: { 200: json(page(ClientDocumentSchema), 'Documents'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/client/cases/{id}/link',
+  tags: CLIENT_VIEW,
+  summary: 'Leave a case (client)',
+  description:
+    'Removes my link to the case (shared or not): I lose the view at once; the advocate keeps the ' +
+    'case. Audited (case.client_leave). Not linked to me / deleted → 404.' +
+    clientViewNote,
+  security: secured,
+  request: clientCaseId,
+  responses: { 204: { description: 'Left' }, ...errors(400, 401, 403, 404) },
 });
 
 // ---------------------------------------------------------------------------

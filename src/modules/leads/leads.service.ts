@@ -11,7 +11,7 @@ import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
 import * as casesRepo from '../cases/cases.repo.js';
 import type { CreateCaseBody } from '../cases/cases.schemas.js';
-import { createCase, type Caller } from '../cases/cases.service.js';
+import { createCase, notifyCaseShared, type Caller } from '../cases/cases.service.js';
 import * as diaryRepo from '../diary/diary.repo.js';
 import { notify } from '../notifications/notify.js';
 import { cancelReminders } from '../reminders/reminders.service.js';
@@ -556,7 +556,8 @@ export async function convert(
   caller: Caller,
   id: string,
   body: ConvertBody,
-): Promise<{ caseId: string; lead: Lead }> {
+): Promise<{ caseId: string; clientLinked: boolean; lead: Lead }> {
+  let linked: string | null = null;
   const caseId = await db.transaction().execute(async (trx) => {
     const row = await ownLead(trx, caller.userId, id, { forUpdate: true });
     const from = row.stage as LeadStage;
@@ -569,10 +570,36 @@ export async function convert(
       client: { name: row.name, phone: row.phone_e164 },
       inviteClient: false,
     };
-    // TODO(Module 15): a client-app lead (client_user_id set) links the case to that client's
-    // account here (decided 16 Dec: Module 15 only). Never by phone match: linkInvitedCases stays
-    // unused.
     const newCaseId = await createCase(trx, caller, input);
+    // Module 15c: a client_app lead links the case to that client's account (the ONLY linking
+    // path, decided 16/17 Dec). Never by phone/email match: linkInvitedCases stays unused.
+    const linkTo = await clientToLink(trx, caller.userId, row);
+    if (linkTo) {
+      await trx
+        .updateTable('cases')
+        .set({
+          client_user_id: linkTo.clientUserId,
+          shared_with_client: true,
+          client_linked_at: new Date(),
+          client_link_consultation_id: linkTo.consultationId,
+        })
+        .where('id', '=', newCaseId)
+        .execute();
+      await insertAudit(trx, {
+        actorType: 'user',
+        actorId: caller.userId,
+        action: 'case.client_link',
+        targetType: 'case',
+        targetId: newCaseId,
+        ip: caller.ip,
+        meta: {
+          clientUserId: linkTo.clientUserId,
+          leadId: row.id,
+          consultationId: linkTo.consultationId,
+        },
+      });
+      linked = linkTo.clientUserId;
+    }
     if (row.enquiry) {
       await casesRepo.insertNote(trx, {
         case_id: newCaseId,
@@ -605,7 +632,34 @@ export async function convert(
     });
     return newCaseId;
   });
-  return { caseId, lead: await loadLead(caller.userId, id) };
+  if (linked) await notifyCaseShared(linked, caseId);
+  return { caseId, clientLinked: linked !== null, lead: await loadLead(caller.userId, id) };
+}
+
+/**
+ * The client account a converted lead links to, or null. Only a client_app lead whose request
+ * the advocate agreed to (accepted, completed, no-show, or later cancelled), for an active client
+ * account that is not blocked either way.
+ */
+async function clientToLink(trx: Executor, advocateId: string, row: repo.LeadRow) {
+  if (row.source !== 'client_app' || !row.client_user_id || !row.consultation_request_id) {
+    return null;
+  }
+  const ok = await trx
+    .selectFrom('consultation_requests as cr')
+    .innerJoin('users as u', 'u.id', 'cr.client_id')
+    .select(['cr.id', 'cr.client_id'])
+    .where('cr.id', '=', row.consultation_request_id)
+    .where('cr.client_id', '=', row.client_user_id)
+    .where('cr.advocate_id', '=', advocateId)
+    .where('cr.status', 'in', ['accepted', 'completed', 'no_show', 'cancelled'])
+    .where('u.role', '=', 'client')
+    .where('u.status', '=', 'active')
+    .where('u.deleted_at', 'is', null)
+    .where('u.deletion_requested_at', 'is', null)
+    .executeTakeFirst();
+  if (!ok || (await isBlockedEitherWay(trx, advocateId, ok.client_id))) return null;
+  return { clientUserId: ok.client_id, consultationId: ok.id };
 }
 
 /** POST /v1/leads/:id/reminder: follow-up reminder in the diary (+ lead.follow_up push); null clears. */

@@ -453,7 +453,7 @@ export async function propose(actor: Actor, id: string, body: ProposeBody) {
       push: {
         event: 'consultation.proposed',
         to: row.client_id,
-        key: `consultation.proposed:${row.id}:${body.startsAt.getTime()}`,
+        key: `consultation.proposed:${row.id}:${Date.now()}`,
       },
     };
   });
@@ -694,7 +694,7 @@ export async function reschedule(actor: Actor, id: string, body: RescheduleBody)
       push: {
         event: 'consultation.reschedule_proposed',
         to: other(row, actor),
-        key: `consultation.reschedule_proposed:${row.id}:${body.startsAt.getTime()}`,
+        key: `consultation.reschedule_proposed:${row.id}:${Date.now()}`,
       },
     };
   });
@@ -751,7 +751,7 @@ export async function confirmReschedule(actor: Actor, id: string) {
       push: {
         event: 'consultation.rescheduled',
         to: other(row, actor),
-        key: `consultation.rescheduled:${row.id}:${slot.starts_at.getTime()}`,
+        key: `consultation.rescheduled:${row.id}:${Date.now()}`,
       },
     };
   });

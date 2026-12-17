@@ -204,4 +204,9 @@ export const leadSummarySchema = z.object({
 });
 export type LeadSummary = z.infer<typeof leadSummarySchema>;
 
-export const convertResponse = z.object({ caseId: z.string().uuid(), lead: leadSchema });
+export const convertResponse = z.object({
+  caseId: z.string().uuid(),
+  /** Module 15c: true when the case was linked to (and shared with) the client's account. */
+  clientLinked: z.boolean(),
+  lead: leadSchema,
+});

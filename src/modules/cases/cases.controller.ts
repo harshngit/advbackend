@@ -55,6 +55,11 @@ export async function deleteCase(req: Request<IdParams>, res: Response) {
   sendNoContent(res);
 }
 
+export async function unlinkClient(req: Request<IdParams>, res: Response) {
+  await cases.unlinkClient(caller(req), req.params.id);
+  sendNoContent(res);
+}
+
 export async function restoreCase(req: Request<IdParams>, res: Response) {
   sendResource(res, await cases.restoreCase(caller(req), req.params.id));
 }

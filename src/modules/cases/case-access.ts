@@ -11,9 +11,10 @@ import { findOwnCase, type CaseRowWithNext } from './cases.repo.js';
  * they see every hearing, notes with `internal = false`, fees only with `fees_shared_with_client`,
  * and documents with `access = 'client'`. Everything else → 404 for them.
  *
- * Module 6 stores the data only: nothing sets `client_user_id` yet (client linking is decided
- * before Module 15; `auth.repo.linkInvitedCases` must stay unused), and the client routes come
- * in Module 15. Query helpers for later modules live here so the rules exist in one place.
+ * Module 15c: `client_user_id` is set ONLY when the advocate converts a lead from that client's
+ * own consultation request (`auth.repo.linkInvitedCases` stays unused: never by phone). The
+ * client routes (/v1/client/*) add "not blocked either way with the advocate"; so does the file
+ * rule below.
  */
 
 /** The advocate's own, non-deleted case (or undefined → the caller answers 404). */
@@ -42,9 +43,9 @@ export async function assertOwnLiveCase(
 export function clientCasesQuery(db: Executor, clientUserId: string) {
   return db
     .selectFrom('cases')
-    .where('client_user_id', '=', clientUserId)
-    .where('shared_with_client', '=', true)
-    .where('deleted_at', 'is', null);
+    .where('cases.client_user_id', '=', clientUserId)
+    .where('cases.shared_with_client', '=', true)
+    .where('cases.deleted_at', 'is', null);
 }
 
 /** Per-record rules inside a case the client may see. */
@@ -74,6 +75,11 @@ export async function clientCanReadDocumentFile(
         and c.client_user_id = ${clientUserId}::uuid
         and c.shared_with_client
         and c.deleted_at is null
+        and not exists (
+          select 1 from blocks b
+          where (b.blocker_id = ${clientUserId}::uuid and b.blocked_id = c.advocate_id)
+             or (b.blocker_id = c.advocate_id and b.blocked_id = ${clientUserId}::uuid)
+        )
     ) as ok
   `.execute(db);
   return rows[0]?.ok ?? false;
