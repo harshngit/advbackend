@@ -71,13 +71,6 @@ sosRouter.get(
   }),
 );
 sosRouter.get(
-  '/emergency-numbers',
-  ...anyone,
-  asyncHandler(async (_req: Request, res: Response) =>
-    sendResource(res, service.emergencyNumbers()),
-  ),
-);
-sosRouter.get(
   '/settings',
   ...raiser,
   asyncHandler(async (req: Request, res: Response) =>

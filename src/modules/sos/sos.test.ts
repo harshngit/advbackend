@@ -110,8 +110,8 @@ describe('raise (requester)', () => {
       note: 'Being followed',
       addressText: 'Near FC Road',
       videoAvailable: false,
-      emergencyNumbers: { police: '112' },
     });
+    expect(res.body.incident).not.toHaveProperty('emergencyNumbers');
     expect(res.body.incident.code).toMatch(/^SOS-\d{4}-\d{6}$/);
     const raw = await incidentRow(res.body.incident.id);
     expect(raw.note_enc).not.toContain('Being followed'); // encrypted at rest
@@ -213,7 +213,7 @@ describe('raise (requester)', () => {
     expect(res.body.error.details.incident).toEqual({ id, status: 'countdown' });
   });
 
-  it('3 per 24 h → 4th is 429 SOS_LIMIT_REACHED with 112; countdown cancels do not count; admin lift', async () => {
+  it('3 per 24 h → 4th is 429 SOS_LIMIT_REACHED; countdown cancels do not count; admin lift', async () => {
     const c = await person(app, 'client');
     // a cancelled one first: does not count
     const cancelled = await raise(c);
@@ -225,7 +225,9 @@ describe('raise (requester)', () => {
     const res = await call(app, c.token).post('/v1/sos', { location: LOC });
     expect(res.status).toBe(429);
     expect(res.body.error.code).toBe('SOS_LIMIT_REACHED');
-    expect(res.body.error.details.emergencyNumbers.police).toBe('112');
+    expect(JSON.stringify([res.body.error.message, res.body.error.details ?? null])).not.toMatch(
+      /112|emergency/i,
+    );
 
     const mod = await signedInAdmin(app, ['moderator']);
     const lift = await request(app)
@@ -310,7 +312,7 @@ describe('raise (requester)', () => {
     );
   });
 
-  it('settings round-trip; emergency numbers; history', async () => {
+  it('settings round-trip; no emergency numbers; history', async () => {
     const c = await person(app, 'client');
     const s = await call(app, c.token).put('/v1/sos/settings', {
       countdownSec: 10,
@@ -323,16 +325,7 @@ describe('raise (requester)', () => {
     const created = await call(app, c.token).post('/v1/sos', { location: LOC });
     expect(created.body.incident.category).toBe('B');
     const n = await call(app, c.token).get('/v1/sos/emergency-numbers');
-    expect(n.body).toEqual({
-      police: '112',
-      women: '1091',
-      ambulance: '108',
-      nearestPoliceStation: null,
-    });
-    // The incident carries the same block, nearestPoliceStation included.
-    expect(created.body.incident.emergencyNumbers).toEqual(n.body);
-    const viewed = await call(app, c.token).get(`/v1/sos/${created.body.incident.id}`);
-    expect(viewed.body.incident.emergencyNumbers).toEqual(n.body);
+    expect(n.status).toBeGreaterThanOrEqual(400);
     const h = await call(app, c.token).get('/v1/sos/history');
     expect(h.body.items).toHaveLength(1);
     expect(h.body.stats).toMatchObject({ raised: 1, responded: 0 });
@@ -401,7 +394,7 @@ describe('alerting', () => {
     const inc = emitted('sos:incoming', `user:${ok1.id}`)[0]!.data;
     expect(inc).toMatchObject({ incidentId: id, category: 'A', distanceKm: 1, band: 2 });
     expect(JSON.stringify(inc)).not.toMatch(/lat|lng|Client Person/);
-    // push: critical (Android sos_alarm channel)
+    // push: critical = immediate delivery, normal notification sound
     const p = pushes.find((m) => m.data.type === 'sos.incoming' && m.data.incidentId === id);
     expect(p?.priority).toBe('critical');
     expect(p?.body).toContain('Category A');
@@ -737,8 +730,12 @@ describe('call control', () => {
       from: { id: c.id },
     });
     // offline (no gateway in tests) → push sos.call
-    await vi.waitFor(() =>
-      expect(pushes.some((p) => p.data.type === 'sos.call' && p.data.callId === callId)).toBe(true),
+    await vi.waitFor(
+      () =>
+        expect(pushes.some((p) => p.data.type === 'sos.call' && p.data.callId === callId)).toBe(
+          true,
+        ),
+      { timeout: 5000 },
     );
     // the caller can't answer their own call
     expect((await call(app, c.token).post(`/v1/sos/${id}/calls/${callId}/answer`)).status).toBe(

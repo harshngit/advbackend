@@ -11,7 +11,7 @@ function raiseRoles(value: string | undefined): RaiseRole[] {
 }
 
 /**
- * Emergency SOS rules (plans/11-sos.md §2; spec-v1 §7 values). Change values here only.
+ * SOS rules: a client urgently needs an advocate (not a police / medical emergency) (plans/11-sos.md §2; spec-v1 §7 values). Change values here only.
  */
 export const SOS = {
   /** Who may press SOS (env SOS_RAISE_ROLES, default client). */
@@ -54,8 +54,6 @@ export const SOS = {
   socketLocationMinMs: 2000,
   /** iOS Critical Alerts need Apple's entitlement: off until granted (pushes are time-sensitive). */
   iosCriticalAlerts: false,
-  /** Shown on every SOS screen and in 429 details. */
-  emergencyNumbers: { police: '112', women: '1091', ambulance: '108' },
   /** Anonymous summary kept after an account purge. */
   summaryKeepYears: 7,
   /** sos_location_points kept this long. */

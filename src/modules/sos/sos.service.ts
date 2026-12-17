@@ -11,7 +11,6 @@ import { activateIfDue, scheduleActivation } from './sos.alerting.js';
 import {
   acceptedResponders,
   addEvent,
-  emergencyNumbersView,
   endIncident,
   endedAt,
   incidentFor,
@@ -27,9 +26,7 @@ import type { CreateSosBody, HistoryQuery, SettingsBody } from './sos.schemas.js
 /** Requester side of an SOS (plans/11-sos.md §3.1). */
 
 const tooMany = (code: string, message: string, extra: Record<string, unknown> = {}) =>
-  new AppError(429, code, message, {
-    details: { emergencyNumbers: SOS.emergencyNumbers, ...extra },
-  });
+  new AppError(429, code, message, { details: extra });
 
 export async function getSettingsRow(userId: string) {
   return db.selectFrom('sos_settings').selectAll().where('user_id', '=', userId).executeTakeFirst();
@@ -45,17 +42,12 @@ export async function create(
   }
   const settings = await getSettingsRow(user.userId);
   if (settings?.sos_suspended_at) {
-    throw AppError.forbidden(
-      'SOS has been suspended for this account. Call 112 in an emergency.',
-      'SOS_SUSPENDED',
-    );
+    throw AppError.forbidden('SOS has been suspended for this account.', 'SOS_SUSPENDED');
   }
   if (settings?.cooldown_until && settings.cooldown_until.getTime() > Date.now()) {
-    throw tooMany(
-      'SOS_COOLDOWN',
-      'SOS is paused after a confirmed false alert. Call 112 in an emergency.',
-      { until: settings.cooldown_until.toISOString() },
-    );
+    throw tooMany('SOS_COOLDOWN', 'SOS is paused after a confirmed false alert.', {
+      until: settings.cooldown_until.toISOString(),
+    });
   }
 
   const open = await db
@@ -80,10 +72,7 @@ export async function create(
       .where('created_at', '>', sql<Date>`now() - interval '24 hours'`)
       .executeTakeFirstOrThrow();
     if (Number(used.n) >= SOS.perDayLimit) {
-      throw tooMany(
-        'SOS_LIMIT_REACHED',
-        `You can raise up to ${SOS.perDayLimit} SOS in 24 hours. Call 112 in an emergency.`,
-      );
+      throw tooMany('SOS_LIMIT_REACHED', `You can raise up to ${SOS.perDayLimit} SOS in 24 hours.`);
     }
   }
 
@@ -433,10 +422,6 @@ export async function history(userId: string, q: HistoryQuery) {
   };
 }
 
-export function emergencyNumbers() {
-  return emergencyNumbersView();
-}
-
 // ---------------------------------------------------------------------------
 // Settings
 // ---------------------------------------------------------------------------
@@ -479,4 +464,3 @@ export async function putSettings(userId: string, body: SettingsBody) {
     .execute();
   return getSettings(userId);
 }
-

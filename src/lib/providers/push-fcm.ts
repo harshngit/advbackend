@@ -53,12 +53,10 @@ function toFcmMessage(m: PushMessage) {
     token: m.token,
     notification: { title: m.title, ...(m.body ? { body: m.body } : {}) },
     data: m.data,
+    // No channel_id, SOS included: the app's default channel, so the normal notification sound.
     android: {
       priority: urgent ? 'HIGH' : 'NORMAL',
       ...(m.collapseKey ? { collapse_key: m.collapseKey } : {}),
-      notification: {
-        ...(m.priority === 'critical' ? { channel_id: 'sos_alarm' } : {}),
-      },
     },
     apns: {
       headers: {

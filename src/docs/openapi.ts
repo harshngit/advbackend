@@ -3721,7 +3721,7 @@ registry.registerPath({
 });
 
 // ---------------------------------------------------------------------------
-// Emergency SOS (Module 11)
+// SOS: urgent need for an advocate (Module 11)
 // ---------------------------------------------------------------------------
 const SOS_TAGS = ['SOS'];
 const SOS_CONTACT_TAGS = ['SOS trusted contacts'];
@@ -3732,19 +3732,6 @@ const raiserNote =
 const responderNote =
   ' Verified advocates who were alerted to this SOS (client → 403 FORBIDDEN; not verified → 403 ' +
   'ADVOCATE_NOT_VERIFIED; not alerted → 404).';
-/** Same shape on the incident and on GET /v1/sos/emergency-numbers. */
-const EmergencyNumbers = registry.register(
-  'SosEmergencyNumbers',
-  z.object({
-    police: z.string(),
-    women: z.string(),
-    ambulance: z.string(),
-    nearestPoliceStation: z
-      .string()
-      .nullable()
-      .openapi({ description: 'null until a data source exists.' }),
-  }),
-);
 const SosCounts = z.object({
   notified: z.number().int(),
   seen: z.number().int(),
@@ -3793,7 +3780,6 @@ const SosIncident = registry.register(
     addressText: z.string().nullable(),
     note: z.string().nullable().openapi({ description: 'Requester and accepted responders only.' }),
     videoAvailable: z.boolean().openapi({ description: 'false → hide the video button.' }),
-    emergencyNumbers: EmergencyNumbers,
   }),
 );
 const SosIncidentBody = z.object({ incident: SosIncident });
@@ -3934,13 +3920,13 @@ registry.registerPath({
   description:
     'Starts a countdown (countdownSec, else your setting, default 5 s; 3–15). When it ends (or ' +
     'send-now) verified + AVAILABLE advocates with a fresh live location within 2 km get a push ' +
-    '(sos_alarm channel, prefs ignored) and realtime sos:incoming; the band widens to 5 then 10 km ' +
+    '(high priority, normal notification sound, prefs ignored) and realtime sos:incoming; the band widens to 5 then 10 km ' +
     '(90 s for A, 180 s for B; at once if fewer than 3 were reached). Confirmed trusted contacts ' +
     'get a push. **X-Refresh-Token:** when the access token is missing/expired, send the refresh ' +
     'token in this header and the SOS still goes through (not rotated). Errors: 409 ' +
     'SOS_ALREADY_ACTIVE (details.incident), 429 SOS_LIMIT_REACHED (3 per 24 h; countdown cancels ' +
-    'do not count) or SOS_COOLDOWN (24 h after a confirmed false alert) with ' +
-    'details.emergencyNumbers (112), 403 SOS_SUSPENDED. Accepts Idempotency-Key.' +
+    'do not count) or SOS_COOLDOWN (24 h after a confirmed false alert), ' +
+    '403 SOS_SUSPENDED. Accepts Idempotency-Key.' +
     raiserNote,
   security: secured,
   request: {
@@ -4018,18 +4004,6 @@ registry.registerPath({
       'History',
     ),
     ...errors(400, 401),
-  },
-});
-registry.registerPath({
-  method: 'get',
-  path: '/v1/sos/emergency-numbers',
-  tags: SOS_TAGS,
-  summary: 'Emergency numbers (112 / 1091 / 108)',
-  description: 'nearestPoliceStation is null until a data source exists.',
-  security: secured,
-  responses: {
-    200: json(EmergencyNumbers, 'Numbers'),
-    ...errors(401),
   },
 });
 registry.registerPath({

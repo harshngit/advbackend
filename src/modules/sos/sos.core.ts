@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { ACCEPTED_STATUSES, OPEN_STATUSES, SOS, type SosCategory } from '../../config/sos.js';
+import { ACCEPTED_STATUSES, OPEN_STATUSES, type SosCategory } from '../../config/sos.js';
 import { db } from '../../db/kysely.js';
 import { decrypt } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
@@ -273,18 +273,9 @@ export async function incidentView(i: IncidentRow, access: Access) {
     addressText: access === 'contact' ? null : i.address_text,
     note: access === 'requester' || access === 'responder' ? noteOf(i) : null,
     videoAvailable: videoProvider().available,
-    emergencyNumbers: emergencyNumbersView(),
   };
 }
 export type IncidentView = Awaited<ReturnType<typeof incidentView>>;
-
-/**
- * The emergency numbers block: same shape on the incident and on GET /v1/sos/emergency-numbers.
- * nearestPoliceStation is null until a data source exists.
- */
-export function emergencyNumbersView() {
-  return { ...SOS.emergencyNumbers, nearestPoliceStation: null };
-}
 
 /** Realtime `sos:status` to the room and the requester. */
 export async function publishStatus(incidentId: string): Promise<void> {
