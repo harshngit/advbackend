@@ -1,5 +1,8 @@
+import { readFile } from 'node:fs/promises';
+import { sql } from 'kysely';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { resetState } from '../../../../tests/helpers/db.js';
+import { COURT_KINDS } from '../../../config/court-kinds.js';
 import { db } from '../../../db/kysely.js';
 import { isDue, latestSlot, PERIODIC_JOBS } from '../../../jobs/jobs.js';
 import type { CourtStructureProvider, SourceComplex } from './provider.js';
@@ -163,6 +166,101 @@ describe('runCourtSync', () => {
     const report = await runCourtSync({ provider, apply: true });
     expect(report.states.filter((s) => s.error).map((s) => s.state)).toEqual(['Maharashtra']);
     expect(await court('Civil and Criminal Court, Bicholim')).toBeDefined();
+  });
+});
+
+describe('courts we already have', () => {
+  const run = (complexes: SourceComplex[]) =>
+    runCourtSync({
+      apply: true,
+      provider: {
+        name: 'ecourtsindia',
+        states: async () => [
+          { code: 'DL', name: 'Delhi' },
+          { code: 'KA', name: 'Karnataka' },
+          { code: 'MP', name: 'Madhya Pradesh' },
+          { code: 'OD', name: 'Odisha' },
+        ],
+        complexes: async (s) => complexes.filter((c) => c.stateCode === s),
+      },
+    });
+  beforeEach(resetState);
+
+  it('Tis Hazari, Saket and City Civil Bengaluru get the codes and keep id, name and locks', async () => {
+    const before = await db
+      .insertInto('courts')
+      .values([
+        {
+          name: 'Tis Hazari Courts',
+          kind: 'district_court',
+          state: 'Delhi',
+          district: 'Central Delhi',
+        },
+        { name: 'Saket District Courts', kind: 'district_court', state: 'Delhi' },
+        {
+          name: 'City Civil Court, Bengaluru',
+          kind: 'district_court',
+          state: 'Karnataka',
+          admin_locked_fields: ['city'],
+        },
+      ])
+      .returning(['id', 'name', 'admin_locked_fields'])
+      .execute();
+    const source = [
+      complex('DL', '8', 'Central', '1260009-1', 'District and Sessions Judge, Central, THC'),
+      complex('DL', '9', 'West', '1260010-1', 'District and Sessions Judge, West, THC'),
+      complex('DL', '10', 'South', '1260011-1', 'District and Sessions Judge, South , Saket'),
+      complex('KA', '20', 'BENGALURU', '1030135-3', 'PRL. CITY CIVIL AND SESSIONS JUDGE'),
+    ];
+    expect((await run(source)).totals).toMatchObject({ matched: 3, new: 1, failedStates: 0 });
+    const rows = await db.selectFrom('courts').selectAll().execute();
+    expect(rows).toHaveLength(4);
+    for (const b of before) expect(rows.find((r) => r.id === b.id)).toMatchObject(b);
+    expect(rows.find((r) => r.name === 'Tis Hazari Courts')?.external_complex_code).toBe(
+      '1260009-1',
+    );
+    expect(rows.find((r) => r.name === 'City Civil Court, Bengaluru')?.city).toBeNull(); // locked
+    expect((await run(source)).totals).toMatchObject({ matched: 0, new: 0, updated: 0 });
+  });
+
+  it('migration 019: MP + Orissa High Courts, locked; courts of those states link to them', async () => {
+    const sqlText = await readFile('db/migrations/019_courts_kinds_high_courts.sql', 'utf8');
+    for (let i = 0; i < 2; i += 1) await sql.raw(sqlText).execute(db); // safe twice
+    const hcs = await db.selectFrom('courts').selectAll().orderBy('name').execute();
+    expect(hcs.map((h) => h.name)).toEqual([
+      'Madhya Pradesh High Court',
+      'Madhya Pradesh High Court, Gwalior Bench',
+      'Madhya Pradesh High Court, Indore Bench',
+      'Orissa High Court',
+    ]);
+    expect(hcs[1]?.parent_court_id).toBe(hcs[0]?.id);
+    expect(hcs.every((h) => h.source === 'manual' && h.admin_locked_fields.length === 7)).toBe(
+      true,
+    );
+    const report = await run([
+      complex('MP', '1', 'Balaghat', '1230111', 'Civil Court, Baihar'),
+      complex('OD', '1', 'Cuttack', '1110001', 'District and Sessions Judge, Cuttack'),
+    ]);
+    expect(report.missingParents).toEqual([]);
+    const parent = async (name: string) =>
+      (
+        await db
+          .selectFrom('courts')
+          .select('parent_court_id')
+          .where('name', '=', name)
+          .executeTakeFirst()
+      )?.parent_court_id;
+    expect(await parent('Civil Court, Baihar')).toBe(hcs[0]?.id);
+    expect(await parent('District and Sessions Judge, Cuttack')).toBe(hcs[3]?.id);
+  });
+
+  it('the database allows exactly the kinds of src/config/court-kinds.ts', async () => {
+    const { rows } = await sql<{ def: string }>`
+      select pg_get_constraintdef(oid) as def from pg_constraint
+      where conrelid = 'courts'::regclass and conname like 'courts_kind_check%'`.execute(db);
+    expect(rows).toHaveLength(1);
+    const inDb = [...rows[0]!.def.matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+    expect(inDb.sort()).toEqual([...COURT_KINDS].sort());
   });
 });
 

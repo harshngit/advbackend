@@ -194,8 +194,34 @@ describe('mapping', () => {
     ['J.M.F.C Court Digapahandi', 'magistrate_court'],
     ['Gaya DJ Div', 'district_court'],
     ['PJCJ Court Complex, Kurnool', 'civil_judge_junior'],
-    ['Old High Court Complex', 'other'],
-    ['Court Complex, Hosdurg', 'other'],
+    ['Old High Court Complex', 'court_complex'],
+    ['Court Complex, Hosdurg', 'court_complex'],
+    ['Combined Courts, Dharmapuri', 'court_complex'],
+    ['Combied Courts, Arni', 'court_complex'],
+    ['Judicial Complex, Samrala', 'court_complex'],
+    ['Court Centre, Chavara', 'court_complex'],
+    ['Taluka Court, Mandal', 'court_complex'],
+    ['Commercial Court, Pala', 'commercial'],
+    ['FTSC, Aluva', 'fast_track'],
+    ['Fast Track Special Court POCSO, Thalassery', 'fast_track'],
+    ['JJ Board Patna City', 'juvenile_justice_board'],
+    ['JJB Court Complex Rajsamand', 'juvenile_justice_board'],
+    ['Juvenile Court Aurangabad', 'juvenile_justice_board'],
+    ['Industrial and Labour Court, Pune', 'labour_industrial'],
+    ['Gram Nyayalaya, Vadavucode', 'gram_nyayalaya'],
+    ['Grama Nyayalaya Ponnani Edappal', 'gram_nyayalaya'],
+    ['Gramnyayalaya Irikkur', 'gram_nyayalaya'],
+    ['Gramanyayalaya, Payam', 'gram_nyayalaya'],
+    ['Gramnayalya Complex', 'gram_nyayalaya'],
+    ['Small Causes Court, Bandra', 'small_causes'],
+    ['Co-Operative Court, Nagpur', 'cooperative'],
+    ['CBI Court, Visakhapatnam', 'special_court'],
+    ['Pocso Court Complex, Eluru', 'special_court'],
+    ['Bomb Blast Court, Poonamallee', 'special_court'],
+    ['Railway Court, Kalyan', 'railway'],
+    ['Civil and Criminal Court, Chandur Railway', 'civil_court'],
+    ['Court of Junior Civil Judge, Railway Kodur', 'civil_judge_junior'],
+    ['Dehri Court', 'other'],
   ])('kind: %s → %s', (name, kind) => expect(kindOf(name)).toBe(kind));
 
   it('the same court written two ways has one key', () => {
@@ -205,7 +231,7 @@ describe('mapping', () => {
     expect(nameKey('JFCM 4 Thrissur')).not.toBe(nameKey('JFCM 7 Thrissur'));
   });
 
-  it('Meghalaya MG + ML is one state; duplicates and test entries are left out', () => {
+  it('Meghalaya MG + ML is one state; duplicates, test and vacation courts are left out', () => {
     const units = syncUnits([
       { code: 'MG', name: 'Meghalaya' },
       { code: 'ML', name: 'Meghalaya' },
@@ -217,12 +243,13 @@ describe('mapping', () => {
       complex('ML', '1', 'East Khasi Hills', '1210002', 'District Court Complex Shillong'),
       complex('MG', '9', 'KHADC Court', '1210050', 'KHADC Court Complex, Shillong'),
       complex('MG', '5', 'East Khasi Hills', '1210099', 'Test Establishment, Shillong'),
+      complex('MG', '5', 'East Khasi Hills', '1210098', 'VACATION COURT, SHILLONG'),
     ]);
     expect(out.drafts.map((d) => [d.external.stateCode, d.district])).toEqual([
       ['ML', 'East Khasi Hills'],
       ['MG', 'East Khasi Hills'],
     ]);
-    expect(out.skipped).toBe(2);
+    expect(out.skipped).toBe(3);
   });
 
   it('pseudo-districts get the real district and city; unknown places are reported', () => {

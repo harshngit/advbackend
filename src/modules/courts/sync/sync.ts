@@ -5,6 +5,7 @@ import { insertAudit } from '../../audit/audit.repo.js';
 import {
   HIGH_COURT_NAMES,
   highCourtKey,
+  KNOWN_COURTS,
   mapUnit,
   nameKey,
   syncUnits,
@@ -155,6 +156,9 @@ class Directory {
   }
   /** One of our own (not yet synced) courts with this name in this state, if exactly one. */
   manualMatch(d: CourtDraft): Row | undefined {
+    const known = KNOWN_COURTS[d.key];
+    const row = known && this.byName.get(`${stateName(known.state)}|${known.name.toLowerCase()}`);
+    if (row && row.source === 'manual' && !row.external_state_code) return row;
     const want = nameKey(d.name);
     const found = [...this.byId.values()].filter(
       (r) =>

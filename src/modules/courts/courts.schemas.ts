@@ -1,21 +1,8 @@
 import { z } from 'zod';
+import { COURT_KINDS, type CourtKind } from '../../config/court-kinds.js';
 
 /** courts.kind CHECK values (001_schema.sql). */
-export const COURT_KINDS = [
-  'supreme_court',
-  'high_court',
-  'district_court',
-  'sessions_court',
-  'magistrate_court',
-  'civil_judge_senior',
-  'civil_judge_junior',
-  'civil_court',
-  'family_court',
-  'tribunal',
-  'consumer_commission',
-  'other',
-] as const;
-export type CourtKind = (typeof COURT_KINDS)[number];
+export { COURT_KINDS, type CourtKind };
 
 /**
  * courts.saturday_rule (006: the High Court / Supreme Court's own Saturdays) and

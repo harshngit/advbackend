@@ -89,11 +89,20 @@ const BENCH_STATE: Record<string, string> = {
   'MH:HC:5': 'Goa',
   'WB:HC:4': 'Andaman and Nicobar Islands',
 };
-/** High Courts the source does not list; matched to a court we already have by its name. */
+/** High Courts the source does not list: our own rows (004 / 019), found by name. */
 export const HIGH_COURT_NAMES: Record<string, string> = {
   PB: 'Punjab and Haryana High Court',
-  MP: 'High Court of Madhya Pradesh',
+  MP: 'Madhya Pradesh High Court',
   OD: 'Orissa High Court',
+};
+/**
+ * Courts we already had whose name the source writes too differently to match by itself. Each was
+ * checked by hand (17 Dec): the only district-level court of that complex in that district.
+ */
+export const KNOWN_COURTS: Record<string, { name: string; state: string }> = {
+  'DL:1260009-1': { name: 'Tis Hazari Courts', state: 'Delhi' },
+  'DL:1260011-1': { name: 'Saket District Courts', state: 'Delhi' },
+  'KA:1030135-3': { name: 'City Civil Court, Bengaluru', state: 'Karnataka' },
 };
 export const highCourtKey = (unitCode: string) => `${unitCode}:HC`;
 
@@ -221,52 +230,60 @@ export function nameKey(name: string): string {
     .join(' ');
 }
 
+const DISTRICT_NAME =
+  /(?=.*(?:court|judge))(?:\bdistrict (?!muns|magistrate)|\bpdj\b|\badj\b)|\bdj (?:div|court)|\bpdsj\b|additional district complex|city civil/;
+const SPECIAL =
+  /special (?:\w+ )?(?:court|judge)|\bpocso\b|\bcbi\b|bomb blast|\bndps\b|atrocit|\bacb\b|\bsc ?st\b|marad|puttingal|mahila|\btorts\b|economic offen[cs]e/;
+
+/**
+ * First match wins: what the court is for (family, labour, …), then district / sessions / civil /
+ * magistrate, then the building when the name says nothing else. High Courts never come from here:
+ * an "Old High Court Complex" among the district courts is not one.
+ */
+const KIND_RULES: [CourtKind, RegExp][] = [
+  ['consumer_commission', /consumer/],
+  ['family_court', /^(?!.*(?:\bdistrict (?:and|court|judge)|\badj\b)).*family/],
+  ['labour_industrial', /\blabour|industrial/],
+  ['cooperative', /co-?operative|\bco ?op\b/],
+  ['small_causes', /small ?causes/],
+  ['commercial', /commercial|\bcomm court/],
+  ['juvenile_justice_board', /juvenile|\bjj ?b\b|\bjj board/],
+  ['gram_nyayalaya', /\bgrama? ?(?:nyay\w*|nayalya)|\bgraman\w*yalaya|^nyayalaya/],
+  ['fast_track', /fast ?track|\bftsc?\b|\bftc\b/],
+  ['railway', /(?<!chandur )railway(?! kodur)/],
+  ['district_court', DISTRICT_NAME],
+  ['special_court', SPECIAL],
+  ['tribunal', /^(?!.*court complex).*(?:tribunal|\bmact\b)/],
+  ['sessions_court', /session/],
+  // Civil courts: the division from the name, else a plain civil court.
+  [
+    'civil_judge_senior',
+    /senior division|\bsr\.? ?div|senior civil|civil judge,? senior|\bcjsd\b|\bscj\b|\bsub ?court|\bsub judge|\bsubordinate (?:judge|court)/,
+  ],
+  [
+    'civil_judge_junior',
+    /junior division|\bdm (?:cum|and) jm\b|\bjr\.? ?div|junior civil|\bcjjd\b|\b[ap]?jcj\b|\bcj ?jd\b|munsi|civil judge (?:and|cum) jmfc|(?:jmfc|jfcm|judicial magistrate first class|judicial magistrate 1st class) (?:and |cum[- ]?)+civil/,
+  ],
+  ['civil_court', /\bcivil\b/],
+  [
+    'magistrate_court',
+    /magistrate|\bjmfc\b|\ba?jfcmc?\b|\ba?cjm\b|\bsdjm\b|\bjfmc\b|\bc?mm courts?\b|criminal court/,
+  ],
+  [
+    'court_complex',
+    /complex|comb\w+ courts?|court cent(?:er|re)|judicial courts?|taluka court|integrated courts?|compex/,
+  ],
+];
+
 export function kindOf(name: string): CourtKind {
   // "J.M.F.C" / "C M M" / "JFCM2" → "jmfc" / "cmm" / "jfcm 2".
   const n = name
     .toLowerCase()
-    .replace(/\b(?:[a-z][. ]){1,4}[a-z]\b\.?/g, (m) => m.replace(/[. ]/g, ''))
+    .replace(/\b(?:[a-z][. ]){1,4}[a-z]\b\.?/g, (x) => x.replace(/[. ]/g, ''))
     .replace(/\b(jfcm|jmfc)(?=\d|i+\b)/g, '$1 ')
     .replace(/magistate/g, 'magistrate');
-  const has = (re: RegExp) => re.test(n);
-  const complex = has(/court complex|courts complex/);
-  const district =
-    (has(/\bdistrict (?!muns|magistrate)|\bpdj\b|\badj\b/) && has(/court|judge/)) ||
-    has(/\bdj (?:div|court)|\bpdsj\b|additional district complex/);
-  // Supreme Court and High Court rows come from their own branch of the source tree only; an
-  // "Old High Court Complex" among the district courts is not a High Court.
-  if (has(/high court|supreme court/)) return 'other';
-  if (has(/consumer/)) return 'consumer_commission';
-  if (has(/family/) && !district) return 'family_court';
-  if (has(/tribunal|\bmact\b/) && !district && !complex) return 'tribunal';
-  if (
-    has(/labour|industrial|cooperative|small causes|commercial|juvenile|nyayalaya|vacation|school/)
-  ) {
-    return 'other';
-  }
-  if (district || has(/city civil/)) return 'district_court';
-  if (has(/session/)) return 'sessions_court';
-  // Civil courts: the division from the name, else a plain civil court.
-  if (
-    has(
-      /senior division|\bsr\.? ?div|senior civil|civil judge,? senior|\bcjsd\b|\bscj\b|\bsub ?court|\bsub judge|\bsubordinate (?:judge|court)/,
-    )
-  ) {
-    return 'civil_judge_senior';
-  }
-  if (
-    has(
-      /junior division|\bdm cum jm\b|\bjr\.? ?div|junior civil|\bcjjd\b|\b[ap]?jcj\b|\bcj ?jd\b|\bdm and jm\b|munsi|civil judge (?:and|cum) jmfc|(?:jmfc|jfcm|judicial magistrate first class|judicial magistrate 1st class) (?:and |cum[- ]?)+civil/,
-    )
-  ) {
-    return 'civil_judge_junior';
-  }
-  if (has(/\bcivil\b/)) return 'civil_court';
-  const magistrate = has(
-    /magistrate|\bjmfc\b|\ba?jfcmc?\b|\bc?mm courts?\b|\ba?cjm\b|\bsdjm\b|\bjfmc\b|criminal court/,
-  );
-  if (magistrate && !has(/civil|munsiff/)) return 'magistrate_court';
-  return 'other';
+  if (/high court|supreme court/.test(n)) return /complex/.test(n) ? 'court_complex' : 'other';
+  return KIND_RULES.find(([, re]) => re.test(n))?.[0] ?? 'other';
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -474,6 +491,12 @@ export function mapUnit(
       skipped += 1;
       continue;
     }
+    // Sits only in the holidays, next to the real court: nobody picks it.
+    if (/vacation/i.test(c.complexName)) {
+      odd('vacation_court', c, 'left out');
+      skipped += 1;
+      continue;
+    }
     const twin = seenCode.get(c.complexCode);
     if (twin) {
       odd('duplicate', c, `same code as "${twin.complexName}" (${twin.districtName})`);
@@ -501,7 +524,6 @@ export function mapUnit(
     } else if (name.startsWith('Court Complex, ') && !/complex/i.test(c.complexName)) {
       odd('no_court_word', c, `shown as "${name}"`);
     }
-    if (/vacation/i.test(c.complexName)) odd('vacation_court', c);
 
     // The same court listed twice in one district (a complex and its only court, usually).
     const sameName = isGeneric(cleanName(c.complexName, c.stateCode))
