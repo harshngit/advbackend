@@ -356,18 +356,43 @@ export interface CourtHolidays {
   updated_at: Generated<Timestamp>;
 }
 
+export interface CourtRequests {
+  city: string | null;
+  court_id: string | null;
+  created_at: Generated<Timestamp>;
+  decided_at: Timestamp | null;
+  decided_by: string | null;
+  district: string | null;
+  id: Generated<string>;
+  name: string;
+  note: string | null;
+  reject_reason: string | null;
+  state: string;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  user_id: string;
+}
+
 export interface Courts {
   address: string | null;
+  admin_locked_fields: Generated<string[]>;
   cause_list_url: string | null;
   city: string | null;
+  complex_name: string | null;
   created_at: Generated<Timestamp>;
+  deactivated_by_sync: Generated<boolean>;
   display_board_url: string | null;
   district: string | null;
   ecourts_code: string | null;
   ecourts_url: string | null;
+  external_complex_code: string | null;
+  external_court_code: string | null;
+  external_district_code: string | null;
+  external_state_code: string | null;
   id: Generated<string>;
   is_active: Generated<boolean>;
   kind: string;
+  last_synced_at: Timestamp | null;
   links_verified_at: Timestamp | null;
   location: string | null;
   name: string;
@@ -375,9 +400,13 @@ export interface Courts {
   phone: string | null;
   pincode: string | null;
   saturday_rule: Generated<string>;
+  search_text: Generated<string | null>;
+  source: Generated<string>;
   source_url: string | null;
   state: string;
   subordinate_saturday_rule: Generated<string>;
+  sync_misses: Generated<number>;
+  taluka: string | null;
   updated_at: Generated<Timestamp>;
   website_url: string | null;
 }
@@ -1130,6 +1159,7 @@ export interface DB {
   connections: Connections;
   consultation_requests: ConsultationRequests;
   court_holidays: CourtHolidays;
+  court_requests: CourtRequests;
   courts: Courts;
   diary_events: DiaryEvents;
   digital_ids: DigitalIds;

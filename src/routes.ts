@@ -4,6 +4,7 @@ import { advocateMeRouter, advocatesRouter } from './modules/advocates/advocates
 import { blocksMeRouter, usersRouter } from './modules/blocks/blocks.routes.js';
 import { authRouter, jwksRouter, meAuthRouter } from './modules/auth/auth.routes.js';
 import { casesRouter } from './modules/cases/cases.routes.js';
+import { courtRequestsRouter } from './modules/courts/court-requests.routes.js';
 import { courtsRouter, holidaysRouter } from './modules/courts/courts.routes.js';
 import { myDigitalIdRouter, publicVerifyRouter } from './modules/digital-id/digital-id.routes.js';
 import { diaryRouter } from './modules/diary/diary.routes.js';
@@ -33,6 +34,7 @@ apiRouter.use('/advocates/me/digital-id', myDigitalIdRouter);
 apiRouter.use('/advocates/me', advocateMeRouter);
 apiRouter.use('/advocates', advocatesRouter);
 apiRouter.use('/courts', courtsRouter);
+apiRouter.use('/court-requests', courtRequestsRouter);
 apiRouter.use('/holidays', holidaysRouter);
 apiRouter.use('/cases', casesRouter);
 apiRouter.use('/documents', documentsRouter);

@@ -7,6 +7,9 @@ export const COURT_KINDS = [
   'district_court',
   'sessions_court',
   'magistrate_court',
+  'civil_judge_senior',
+  'civil_judge_junior',
+  'civil_court',
   'family_court',
   'tribunal',
   'consumer_commission',
@@ -55,10 +58,20 @@ const kindList = z.preprocess(
   z.array(z.enum(COURT_KINDS)).min(1).max(COURT_KINDS.length),
 );
 
-/** GET /v1/courts. `q` matches name, city, district or state; the other filters are exact (any case). */
+/** A search text: 2+ characters; an empty one means "no search". */
+export const courtSearch = z
+  .string()
+  .trim()
+  .max(100)
+  .refine((v) => v.length !== 1, 'Type at least 2 characters.');
+
+/**
+ * GET /v1/courts. Every word of `q` must be in the name, district, taluka, city or state; the other
+ * filters are exact (any case).
+ */
 export const listCourtsQuery = z
   .object({
-    q: z.string().trim().max(100).optional(),
+    q: courtSearch.optional(),
     state: z.string().trim().min(1).max(100).optional(),
     district: z.string().trim().min(1).max(100).optional(),
     kind: kindList.optional(),
@@ -81,6 +94,7 @@ export const courtItem = z.object({
   district: z.string().nullable(),
   state: z.string(),
   city: z.string().nullable(),
+  taluka: z.string().nullable(),
   highCourt: courtRef
     .nullable()
     .describe('The High Court (or bench) this court comes under; null when unknown or none.'),

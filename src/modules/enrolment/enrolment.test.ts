@@ -606,6 +606,7 @@ describe('GET /v1/courts', () => {
       district: 'Pune',
       state: 'Maharashtra',
       city: null,
+      taluka: null,
       highCourt: null,
     });
     const page2 = await request(app)

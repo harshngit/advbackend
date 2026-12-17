@@ -55,6 +55,7 @@ export function toCourtItem(row: repo.CourtItemRow): CourtItem {
     district: row.district,
     state: row.state,
     city: row.city,
+    taluka: row.taluka,
     highCourt:
       row.parent_id && row.parent_name && row.parent_kind === 'high_court'
         ? { id: row.parent_id, name: row.parent_name }

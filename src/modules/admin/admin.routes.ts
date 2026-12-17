@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { adminCourtRequestsRouter } from '../courts/court-requests.routes.js';
 import { adminCourtsRouter } from '../courts/courts.admin.routes.js';
 import { adminLimitationRouter } from '../limitation/limitation.routes.js';
 import { env } from '../../config/env.js';
@@ -244,4 +245,5 @@ adminRouter.post(
 
 // Court directory + holidays (moderator, super).
 adminRouter.use(adminCourtsRouter);
+adminRouter.use(adminCourtRequestsRouter);
 adminRouter.use(adminLimitationRouter);

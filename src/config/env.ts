@@ -149,6 +149,13 @@ const schema = z
     GOOGLE_PLAY_PACKAGE_NAME: optionalString,
     GOOGLE_PLAY_SERVICE_ACCOUNT_PATH: optionalString,
 
+    // Court-structure sync (src/modules/courts/sync). The eCourtsIndia token is read from this file
+    // (outside the repo, chmod 600); unset = no API source. Only the free court-structure
+    // endpoints are ever called. The weekly job runs only when COURTS_SYNC_ENABLED=true.
+    ECOURTSINDIA_API_KEY_FILE: optionalString,
+    COURTS_SYNC_ENABLED: booleanString,
+    COURTS_SYNC_CACHE_DIR: z.string().default('plans/data/ecourts-raw'),
+
     // SOS rules (spec §7.1).
     SOS_COUNTDOWN_DEFAULT_SEC: positiveInt(5),
     SOS_WIDEN_AFTER_SEC_A: positiveInt(90),

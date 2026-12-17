@@ -9,6 +9,7 @@ import {
   COURT_CSV_COLUMNS,
   HOLIDAY_CSV_COLUMNS,
   IMPORT_MAX_ROWS,
+  SYNCED_FIELDS,
   httpsUrl,
   isOfficialHost,
   type AdminCourt,
@@ -18,6 +19,7 @@ import {
   type CreateHolidayBody,
   type ImportResult,
   type ImportRowResult,
+  type SyncedField,
   type UpdateCourtBody,
 } from './courts.admin.schemas.js';
 import * as repo from './courts.repo.js';
@@ -72,6 +74,8 @@ const point = (lat: number, lng: number): RawBuilder<string> =>
 
 const iso = (v: Date | string | null): string | null => (v ? new Date(v).toISOString() : null);
 
+const SYNCED_KEYS = Object.keys(SYNCED_FIELDS) as SyncedField[];
+
 export function toAdminCourt(row: repo.CourtFullRow): AdminCourt {
   return {
     id: row.id,
@@ -80,6 +84,7 @@ export function toAdminCourt(row: repo.CourtFullRow): AdminCourt {
     state: row.state,
     district: row.district,
     city: row.city,
+    taluka: row.taluka,
     address: row.address,
     pincode: row.pincode,
     phone: row.phone,
@@ -95,6 +100,17 @@ export function toAdminCourt(row: repo.CourtFullRow): AdminCourt {
     subordinateSaturdayRule: row.subordinate_saturday_rule as AdminCourt['saturdayRule'],
     linksVerifiedAt: iso(row.links_verified_at),
     isActive: row.is_active,
+    source: row.source as AdminCourt['source'],
+    complexName: row.complex_name,
+    external: row.external_state_code
+      ? {
+          stateCode: row.external_state_code,
+          districtCode: row.external_district_code,
+          complexCode: row.external_complex_code,
+        }
+      : null,
+    lastSyncedAt: iso(row.last_synced_at),
+    lockedFields: SYNCED_KEYS.filter((k) => row.admin_locked_fields.includes(SYNCED_FIELDS[k])),
     createdAt: iso(row.created_at) as string,
     updatedAt: iso(row.updated_at) as string,
   };
@@ -115,6 +131,7 @@ function courtColumns(body: Partial<CreateCourtBody>) {
     ['state', 'state'],
     ['district', 'district'],
     ['city', 'city'],
+    ['taluka', 'taluka'],
     ['address', 'address'],
     ['pincode', 'pincode'],
     ['phone', 'phone'],
@@ -197,48 +214,68 @@ export async function listCourts(
 
 export const getCourt = (id: string) => loadAdminCourt(db, id);
 
-export async function createCourt(body: CreateCourtBody, actor: AdminActor): Promise<AdminCourt> {
+/** Runs a write that may hit the (name, state) / eCourts code keys; turns that into COURT_EXISTS. */
+export async function guardCourtExists<T>(run: () => Promise<T>): Promise<T> {
   try {
-    return await db.transaction().execute(async (trx) => {
-      if (body.parentCourtId) await assertParent(trx, null, body.parentCourtId);
-      const values = courtColumns(body) as { name: string; kind: string; state: string };
-      const { id } = await trx
-        .insertInto('courts')
-        .values(values)
-        .returning('id')
-        .executeTakeFirstOrThrow();
-      const after = await loadAdminCourt(trx, id);
-      await audit(trx, actor, 'court.create', 'court', id, { after });
-      return after;
-    });
+    return await run();
   } catch (err) {
     if (isUniqueViolation(err)) throw courtExists();
     throw err;
   }
 }
 
+/** Creates a court inside the caller's transaction (also used to approve a court request). */
+export async function createCourtTx(
+  trx: Executor,
+  body: CreateCourtBody,
+  actor: AdminActor,
+): Promise<AdminCourt> {
+  if (body.parentCourtId) await assertParent(trx, null, body.parentCourtId);
+  const values = courtColumns(body) as { name: string; kind: string; state: string };
+  const { id } = await trx
+    .insertInto('courts')
+    .values(values)
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  const after = await loadAdminCourt(trx, id);
+  await audit(trx, actor, 'court.create', 'court', id, { after });
+  return after;
+}
+
+export const createCourt = (body: CreateCourtBody, actor: AdminActor): Promise<AdminCourt> =>
+  guardCourtExists(() => db.transaction().execute((trx) => createCourtTx(trx, body, actor)));
+
 export async function updateCourt(
   id: string,
   body: UpdateCourtBody,
   actor: AdminActor,
 ): Promise<AdminCourt> {
-  try {
-    return await db.transaction().execute(async (trx) => {
+  return guardCourtExists(() =>
+    db.transaction().execute(async (trx) => {
       const before = await loadAdminCourt(trx, id);
       if (body.parentCourtId) await assertParent(trx, id, body.parentCourtId);
+      // What an admin changes by hand stays: the court sync never writes a locked field.
+      const locked =
+        body.lockedFields ??
+        SYNCED_KEYS.filter(
+          (k) =>
+            before.lockedFields.includes(k) || (body[k] !== undefined && body[k] !== before[k]),
+        );
       await trx
         .updateTable('courts')
-        .set({ ...courtColumns(body), updated_at: new Date() })
+        .set({
+          ...courtColumns(body),
+          admin_locked_fields: [...new Set(locked)].map((k) => SYNCED_FIELDS[k]),
+          ...(body.isActive !== undefined && { deactivated_by_sync: false }),
+          updated_at: new Date(),
+        })
         .where('id', '=', id)
         .execute();
       const after = await loadAdminCourt(trx, id);
       await audit(trx, actor, 'court.update', 'court', id, { before, after });
       return after;
-    });
-  } catch (err) {
-    if (isUniqueViolation(err)) throw courtExists();
-    throw err;
-  }
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -457,6 +494,13 @@ function dateCell(w: RowWork, v: Cell, field: string): Cell {
     return undefined;
   }
   return v;
+}
+
+/** An import is an edit by hand too: the synced columns it changed are locked. */
+function lockedAfterImport(row: repo.CourtFullRow, changes: string[]): string[] {
+  const columns = changes.map((c) => (c === 'parent' ? 'parent_court_id' : c));
+  const synced: readonly string[] = Object.values(SYNCED_FIELDS);
+  return [...new Set([...row.admin_locked_fields, ...columns.filter((c) => synced.includes(c))])];
 }
 
 const nameStateKey = (name: string, state: string) => `${name}\u0000${state}`;
@@ -687,7 +731,11 @@ export async function importCourts(
           if (p.work.result.action === 'update') {
             await trx
               .updateTable('courts')
-              .set({ ...values, updated_at: new Date() })
+              .set({
+                ...values,
+                admin_locked_fields: lockedAfterImport(p.match, p.work.result.changes),
+                updated_at: new Date(),
+              })
               .where('id', '=', p.match.id)
               .execute();
             updated.push(p.match.id);

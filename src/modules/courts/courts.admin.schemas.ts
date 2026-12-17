@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   COURT_KINDS,
+  courtSearch,
   HOLIDAY_APPLIES_TO,
   HOLIDAY_KINDS,
   HOLIDAY_SCOPES,
@@ -34,6 +35,7 @@ const courtFields = {
   state: text(100),
   district: text(100).nullable(),
   city: text(100).nullable(),
+  taluka: text(100).nullable(),
   address: text(500).nullable(),
   pincode: z
     .string()
@@ -66,9 +68,25 @@ export const createCourtBody = z
   .strict();
 export type CreateCourtBody = z.infer<typeof createCourtBody>;
 
+/**
+ * The fields the court sync writes. Changing one by hand locks it (the sync never touches it
+ * again); `lockedFields` in PATCH replaces the list, e.g. [] to hand the court back to the sync.
+ */
+export const SYNCED_FIELDS = {
+  name: 'name',
+  kind: 'kind',
+  district: 'district',
+  city: 'city',
+  taluka: 'taluka',
+  parentCourtId: 'parent_court_id',
+  isActive: 'is_active',
+} as const;
+export type SyncedField = keyof typeof SYNCED_FIELDS;
+const syncedField = z.enum(Object.keys(SYNCED_FIELDS) as [SyncedField, ...SyncedField[]]);
+
 /** PATCH /v1/admin/courts/:id: any subset; null clears an optional field. */
 export const updateCourtBody = z
-  .object(courtFields)
+  .object({ ...courtFields, lockedFields: z.array(syncedField).max(20) })
   .partial()
   .strict()
   .refine((v) => Object.keys(v).length > 0, 'Send at least one field.');
@@ -76,7 +94,7 @@ export type UpdateCourtBody = z.infer<typeof updateCourtBody>;
 
 export const adminCourtsQuery = z
   .object({
-    q: z.string().trim().max(100).optional(),
+    q: courtSearch.optional(),
     state: z.string().trim().min(1).max(100).optional(),
     active: z.enum(['true', 'false', 'all']).default('all'),
     cursor: z.string().max(400).optional(),
@@ -92,6 +110,7 @@ export const adminCourt = z.object({
   state: z.string(),
   district: z.string().nullable(),
   city: z.string().nullable(),
+  taluka: z.string().nullable(),
   address: z.string().nullable(),
   pincode: z.string().nullable(),
   phone: z.string().nullable(),
@@ -107,6 +126,18 @@ export const adminCourt = z.object({
   subordinateSaturdayRule: z.enum(SATURDAY_RULES),
   linksVerifiedAt: z.string().nullable(),
   isActive: z.boolean(),
+  source: z.enum(['manual', 'ecourtsindia', 'csv']),
+  complexName: z.string().nullable().describe('The name as the sync source writes it.'),
+  external: z
+    .object({
+      stateCode: z.string(),
+      districtCode: z.string().nullable(),
+      complexCode: z.string().nullable(),
+    })
+    .nullable()
+    .describe('Codes of the sync source; null = not linked to it.'),
+  lastSyncedAt: z.string().nullable(),
+  lockedFields: z.array(syncedField).describe('Fields the sync never overwrites.'),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

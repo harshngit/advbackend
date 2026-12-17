@@ -16,6 +16,7 @@ import {
 } from '../modules/enrolment/enrolment.retention.js';
 import { PENDING_MAX_AGE_HOURS, runFileCleanup } from '../modules/files/files.cleanup.js';
 import { runVerificationOverdue } from '../modules/notifications/admin-notify.js';
+import { runCourtSyncJob } from '../modules/courts/sync/run.js';
 import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
 import {
   countConsultationsToPurge,
@@ -27,7 +28,11 @@ import {
  * PURGE_MODE: `report` (default) only counts what they WOULD delete; `delete` deletes.
  * Each run is recorded in `job_runs` (GET /v1/admin/jobs).
  */
-export type Schedule = { kind: 'daily'; at: string } | { kind: 'hourly'; minute: number };
+export type Schedule =
+  | { kind: 'daily'; at: string }
+  | { kind: 'hourly'; minute: number }
+  /** day: 0 = Sunday … 6 = Saturday (India time). */
+  | { kind: 'weekly'; day: number; at: string };
 export type PurgeMode = 'report' | 'delete';
 
 export interface PeriodicJob {
@@ -241,11 +246,12 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
   },
   {
     name: 'courts.sync',
-    description: 'Court data sync from an outside provider (DISABLED: no approved provider)',
-    schedule: { kind: 'daily', at: '04:00' },
-    enabled: false,
+    description:
+      'Court structure sync from eCourtsIndia (free endpoints only; COURTS_SYNC_ENABLED, off by default)',
+    schedule: { kind: 'weekly', day: 0, at: '04:00' },
+    enabled: env.COURTS_SYNC_ENABLED,
     destructive: false,
-    run: async () => ({ skipped: 'disabled' }),
+    run: async () => runCourtSyncJob(),
   },
 ];
 
@@ -262,6 +268,13 @@ export function latestSlot(schedule: Schedule, now: Date): Date {
     return slot;
   }
   const today = istDateOf(now);
+  if (schedule.kind === 'weekly') {
+    for (let back = 0; back <= 7; back += 1) {
+      const day = addCalendarDays(today, -back);
+      const slot = istDateTimeToUtc(day, schedule.at);
+      if (new Date(`${day}T00:00:00Z`).getUTCDay() === schedule.day && slot <= now) return slot;
+    }
+  }
   const slot = istDateTimeToUtc(today, schedule.at);
   return slot <= now ? slot : istDateTimeToUtc(addCalendarDays(today, -1), schedule.at);
 }

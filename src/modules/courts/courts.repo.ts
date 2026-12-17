@@ -14,6 +14,7 @@ const itemQuery = (db: Executor) =>
       'c.district',
       'c.state',
       'c.city',
+      'c.taluka',
       'c.is_active',
       'p.id as parent_id',
       'p.name as parent_name',
@@ -42,15 +43,16 @@ export async function listCourts(db: Executor, f: CourtListFilters) {
   let query = itemQuery(db);
   if (f.active !== undefined) query = query.where('c.is_active', '=', f.active);
   if (f.q) {
-    const pattern = `%${likeEscape(f.q)}%`;
-    query = query.where((eb) =>
-      eb.or([
-        eb('c.name', 'ilike', pattern),
-        eb('c.city', 'ilike', pattern),
-        eb('c.district', 'ilike', pattern),
-        eb('c.state', 'ilike', pattern),
-      ]),
-    );
+    // Every word must appear somewhere in name / complex name / district / taluka / city / state
+    // ("pune civil" finds "Civil Court, Pune"). search_text is lower-cased and trigram-indexed (018).
+    for (const word of new Set(
+      f.q
+        .toLowerCase()
+        .split(/[\s,]+/)
+        .filter(Boolean),
+    )) {
+      query = query.where('c.search_text', 'like', `%${likeEscape(word)}%`);
+    }
   }
   if (f.state) query = query.where(sql<boolean>`lower(c.state) = lower(${f.state})`);
   if (f.district) query = query.where(sql<boolean>`lower(c.district) = lower(${f.district})`);

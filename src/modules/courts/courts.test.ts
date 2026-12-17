@@ -196,10 +196,17 @@ describe('GET /v1/courts', () => {
       district: 'Nagpur',
       state: 'Maharashtra',
       city: null,
+      taluka: null,
       highCourt: { id: ids.nagpurBench, name: 'Bombay High Court, Nagpur Bench' },
     });
     const sc = (await get('/v1/courts?kind=supreme_court')).body.items[0];
     expect(sc.highCourt).toBeNull();
+  });
+
+  it('q: every word must match, in any order; 1 character → 400', async () => {
+    expect(names(await get('/v1/courts?q=pune%20family'))).toEqual(['Family Court, Pune']);
+    expect(names(await get('/v1/courts?q=family%20nagpur'))).toEqual([]);
+    expect((await get('/v1/courts?q=p')).status).toBe(400);
   });
 
   it('q matches name, city, district or state, any case, partial', async () => {

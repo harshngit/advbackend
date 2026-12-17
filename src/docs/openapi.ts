@@ -14,6 +14,7 @@ import * as blocksSchemas from '../modules/blocks/blocks.schemas.js';
 import * as s from '../modules/auth/auth.schemas.js';
 import * as casesSchemas from '../modules/cases/cases.schemas.js';
 import * as courtsAdminSchemas from '../modules/courts/courts.admin.schemas.js';
+import * as courtRequestSchemas from '../modules/courts/court-requests.schemas.js';
 import * as courtsSchemas from '../modules/courts/courts.schemas.js';
 import * as diarySchemas from '../modules/diary/diary.schemas.js';
 import * as digitalIdSchemas from '../modules/digital-id/digital-id.schemas.js';
@@ -185,6 +186,14 @@ const errors = (...codes: number[]): RouteConfig['responses'] => {
     429: 'Rate limited (see Retry-After)',
   };
   return Object.fromEntries(codes.map((c) => [c, json(ErrorBody, text[c] ?? 'Error')]));
+};
+const idempotencyHeader = {
+  headers: z.object({
+    'Idempotency-Key': z
+      .string()
+      .optional()
+      .openapi({ description: 'Optional; a UUID. Replays the first response for 24 h.' }),
+  }),
 };
 const body = <T extends z.ZodTypeAny>(schema: T) => ({
   body: { content: { 'application/json': { schema } } },
@@ -822,7 +831,8 @@ registry.registerPath({
   tags: ['Courts'],
   summary: 'Search active courts (court picker and Courts screen)',
   description:
-    'Any signed-in user. q matches name, city, district or state (partial, any case). state, ' +
+    'Any signed-in user. q: at least 2 characters; every word must appear in the name, district, ' +
+    'taluka, city or state (any order, any case). state, ' +
     'district: exact, any case. kind: one or more (kind=a&kind=b or kind=a,b). highCourtId: that ' +
     'court plus the courts directly under it. Sorted by name (A→Z); page with nextCursor.' +
     courtCacheNote,
@@ -830,6 +840,38 @@ registry.registerPath({
   request: { query: courtsSchemas.listCourtsQuery },
   responses: {
     200: json(z.object({ items: z.array(Court), nextCursor: z.string().nullable() }), 'Courts'),
+    ...errors(400, 401),
+  },
+});
+const CourtRequest = registry.register('CourtRequest', courtRequestSchemas.courtRequestItem);
+registry.registerPath({
+  method: 'post',
+  path: '/v1/court-requests',
+  tags: ['Courts'],
+  summary: 'Court not listed: ask for it to be added',
+  description:
+    'Any signed-in user, at most 10 new requests in 24 hours (429). The same court asked again ' +
+    'while the first request is pending → 409 COURT_REQUEST_EXISTS. Admins are notified. Accepts ' +
+    'Idempotency-Key.',
+  security: secured,
+  request: { ...idempotencyHeader, ...body(courtRequestSchemas.createCourtRequestBody) },
+  responses: { 201: json(CourtRequest, 'Requested'), ...errors(400, 401, 409, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/court-requests/mine',
+  tags: ['Courts'],
+  summary: 'My court requests, newest first',
+  description:
+    'status approved / merged: court is the court to pick. rejected: rejectReason says why. No ' +
+    'push is sent when a request is decided; refresh this list.',
+  security: secured,
+  request: { query: courtRequestSchemas.myCourtRequestsQuery },
+  responses: {
+    200: json(
+      z.object({ items: z.array(CourtRequest), nextCursor: z.string().nullable() }),
+      'My requests',
+    ),
     ...errors(400, 401),
   },
 });
@@ -1061,14 +1103,6 @@ const adminBearer = registry.registerComponent('securitySchemes', 'adminBearer',
 const adminSecured = [{ [adminBearer.name]: [] }];
 const ADMIN = ['Admin'];
 const adminNote = ' Every /v1/admin route checks the IP allow-list first (403 IP_NOT_ALLOWED).';
-const idempotencyHeader = {
-  headers: z.object({
-    'Idempotency-Key': z
-      .string()
-      .optional()
-      .openapi({ description: 'Optional; a UUID. Replays the first response for 24 h.' }),
-  }),
-};
 const adminErrors = (...codes: number[]) => errors(401, 403, ...codes);
 
 const AdminView = registry.register(
@@ -2473,12 +2507,74 @@ registry.registerPath({
   summary: 'Edit a court (isActive=false hides it everywhere; courts are never deleted)',
   description:
     'Any subset of the create fields; null clears an optional field. A parent that would make a ' +
-    'loop → 400. Audited with before/after (court.update).' +
+    'loop → 400. Audited with before/after (court.update). A field changed here is locked: the ' +
+    'court sync never writes it again (lockedFields; send lockedFields to change the list).' +
     editorNote,
   security: adminSecured,
   request: { params: courtsSchemas.courtIdParams, ...body(courtsAdminSchemas.updateCourtBody) },
   responses: { 200: json(AdminCourt, 'Updated'), ...adminErrors(400, 404, 409) },
 });
+const AdminCourtRequest = registry.register(
+  'AdminCourtRequest',
+  courtRequestSchemas.adminCourtRequestItem,
+);
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-requests',
+  tags: ADMIN,
+  summary: 'Court not listed: requests from users (newest first)',
+  description: 'status: pending (default), approved, merged, rejected or all.' + editorNote,
+  security: adminSecured,
+  request: { query: courtRequestSchemas.adminCourtRequestsQuery },
+  responses: {
+    200: json(
+      z.object({ items: z.array(AdminCourtRequest), nextCursor: z.string().nullable() }),
+      'Requests',
+    ),
+    ...adminErrors(400),
+  },
+});
+const courtRequestActions = [
+  {
+    action: 'approve',
+    summary: 'Approve: create the court',
+    description:
+      'kind required; any other court field overrides what the user wrote. A court with that ' +
+      'name and state already exists → 409 COURT_EXISTS (merge instead).',
+    schema: courtRequestSchemas.approveCourtRequestBody,
+  },
+  {
+    action: 'merge',
+    summary: 'Merge: the court was already listed',
+    description: 'courtId: the active court the user should pick.',
+    schema: courtRequestSchemas.mergeCourtRequestBody,
+  },
+  {
+    action: 'reject',
+    summary: 'Reject with a reason (the user sees it)',
+    description: 'The reason is shown to the user.',
+    schema: courtRequestSchemas.rejectCourtRequestBody,
+  },
+] as const;
+for (const a of courtRequestActions) {
+  registry.registerPath({
+    method: 'post',
+    path: `/v1/admin/court-requests/{id}/${a.action}`,
+    tags: ADMIN,
+    summary: a.summary,
+    description:
+      `${a.description} Already decided → 409 COURT_REQUEST_DECIDED. Audited ` +
+      `(court_request.${a.action}). Accepts Idempotency-Key.` +
+      editorNote,
+    security: adminSecured,
+    request: {
+      ...idempotencyHeader,
+      params: courtRequestSchemas.courtRequestIdParams,
+      ...body(a.schema),
+    },
+    responses: { 200: json(AdminCourtRequest, 'Decided'), ...adminErrors(400, 404, 409) },
+  });
+}
 registry.registerPath({
   method: 'get',
   path: '/v1/admin/court-holidays',
@@ -3530,7 +3626,7 @@ registry.registerPath({
   summary: 'Background jobs: last run + report (super only)',
   description:
     'Reminders runner and periodic jobs (account purge, case purge, verification retention, ' +
-    'notification retention, file cleanup, courts sync (disabled)). purgeMode report = purge ' +
+    'notification retention, file cleanup, weekly courts sync (off by default)). purgeMode report = purge ' +
     'jobs only record what they WOULD delete (lastReport.wouldDelete…).' +
     adminNote,
   security: adminSecured,

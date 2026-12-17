@@ -34,12 +34,12 @@ export const ADMIN_NOTIFICATION_EVENTS = {
       body: c.advocateName ?? null,
     }),
   },
-  // Later modules (catalog only, disabled until they exist).
   'court_request.new': {
     roles: ['super', 'moderator'],
-    enabled: false,
-    text: () => ({ title: 'New court request', body: null }),
+    enabled: true,
+    text: (c) => ({ title: 'New court request', body: c.courtName ?? null }),
   },
+  // content.*, job.* and premium.*: later modules (catalog only, disabled until they exist).
   'sos.false_alert': {
     roles: ['super', 'moderator'],
     enabled: true,

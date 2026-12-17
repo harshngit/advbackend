@@ -24,6 +24,8 @@
     "files:cleanup:prod": "node dist/scripts/cleanup-files.js",
     "verification:retention": "tsx src/scripts/verification-retention.ts",
     "verification:retention:prod": "node dist/scripts/verification-retention.js",
+    "courts:sync": "tsx src/scripts/courts-sync.ts",
+    "courts:sync:prod": "node dist/scripts/courts-sync.js",
     "admin:create": "tsx src/scripts/admin-create.ts",
     "admin:create:prod": "node dist/scripts/admin-create.js",
     "admin:reset-password": "tsx src/scripts/admin-reset-password.ts",

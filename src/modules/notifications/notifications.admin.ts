@@ -71,7 +71,9 @@ export async function listJobs(_req: Request, res: Response) {
       schedule:
         j.schedule.kind === 'daily'
           ? `daily ${j.schedule.at} IST`
-          : `hourly at :${String(j.schedule.minute).padStart(2, '0')} UTC`,
+          : j.schedule.kind === 'weekly'
+            ? `weekly ${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][j.schedule.day]} ${j.schedule.at} IST`
+            : `hourly at :${String(j.schedule.minute).padStart(2, '0')} UTC`,
       enabled: j.enabled,
       destructive: j.destructive,
     })),
