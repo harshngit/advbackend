@@ -290,6 +290,23 @@ async function softDeleteWithQuota(trx: authRepo.Executor, file: repo.FileRow): 
   }
 }
 
+/** A short-lived link for a moderator (the caller has checked access). null = gone or not uploaded. */
+export async function signedFile(
+  fileId: string,
+): Promise<{ url: string; expiresAt: string; mime: string; sizeBytes: number } | null> {
+  const file = await repo.findLiveFile(db, fileId);
+  if (!file || file.upload_status !== 'uploaded') return null;
+  const signed = storage.downloadUrl(storage.toStoredFile(file), {
+    ttlSec: storage.fileTtls.download,
+  });
+  return {
+    url: signed.url,
+    expiresAt: signed.expiresAt.toISOString(),
+    mime: file.mime,
+    sizeBytes: Number(file.size_bytes),
+  };
+}
+
 /**
  * For features that drop a file they own (a replaced or removed note voice, a purged note): the
  * same soft delete + quota back as DELETE /v1/files/:id, without the in-use check. Call it after

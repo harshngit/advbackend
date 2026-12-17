@@ -30,6 +30,8 @@ export const RETENTION = {
   endedConsultationsMonths: 24,
   /** Module 9: push delivery records (who was sent what, when). */
   notificationDeliveriesDays: 90,
+  /** Module 16: chat uploads that were never sent, or whose message was deleted. */
+  unusedChatFilesDays: 7,
   /** Module 16: push-only rows (chat; never shown, so never read): with their deliveries. */
   hiddenNotificationsDays: 90,
   /** Module 9: in-app notifications already read. Unread ones are kept. */

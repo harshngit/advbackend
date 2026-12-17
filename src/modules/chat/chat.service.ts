@@ -8,7 +8,8 @@ import { logger } from '../../lib/logger.js';
 import { enforce } from '../../lib/rateLimit.js';
 import { publish, realtimeServer } from '../../realtime/publish.js';
 import type { Executor } from '../auth/auth.repo.js';
-import { avatarUrlFor } from '../files/files.service.js';
+import { findLiveFile, isAttached } from '../files/files.repo.js';
+import { assertOwnFile, avatarUrlFor } from '../files/files.service.js';
 import { notify } from '../notifications/notify.js';
 import { CHAT, READ_ONLY_MESSAGE } from './chat.config.js';
 import * as repo from './chat.repo.js';
@@ -38,7 +39,7 @@ export interface Caller {
 
 const DAY = 24 * 3600_000;
 const notFound = () => AppError.notFound('Chat not found.');
-const readOnly = () => AppError.conflict('CHAT_READ_ONLY', READ_ONLY_MESSAGE);
+export const readOnly = () => AppError.conflict('CHAT_READ_ONLY', READ_ONLY_MESSAGE);
 const iso = (d: Date | string | null) => (d === null ? null : new Date(d).toISOString());
 
 export function bodyOf(row: { body: string | null; body_encrypted: boolean | null }) {
@@ -120,6 +121,8 @@ function deletedReason(row: repo.MessageRow): Message['deletedReason'] {
 export function toMessage(row: repo.MessageRow, viewer: string, others: repo.MemberRow[]): Message {
   const own = row.sender_id === viewer;
   const deleted = row.deleted_at !== null;
+  const text = deleted ? null : bodyOf(row);
+  const isLocation = row.kind === 'location';
   const read = others.filter(
     (m) => m.last_read_message_id !== null && m.last_read_message_id >= row.id,
   ).length;
@@ -128,7 +131,13 @@ export function toMessage(row: repo.MessageRow, viewer: string, others: repo.Mem
     threadId: row.thread_id,
     kind: row.kind as Message['kind'],
     senderId: row.sender_id,
-    body: deleted ? null : bodyOf(row),
+    body: isLocation ? null : text,
+    file:
+      deleted || row.file_id === null || row.file_mime === null
+        ? null
+        : { id: row.file_id, mime: row.file_mime, sizeBytes: Number(row.file_size) },
+    location: isLocation && text ? (JSON.parse(text) as { lat: number; lng: number }) : null,
+    durationSec: deleted ? null : row.duration_sec,
     replyTo: row.reply_to,
     editedAt: deleted ? null : iso(row.edited_at),
     deletedAt: iso(row.deleted_at),
@@ -323,9 +332,35 @@ export async function listMessages(me: string, id: string, q: ListMessagesQuery)
   };
 }
 
-/** The content columns of a new message. */
-async function contentOf(_trx: Executor, _me: string, body: SendMessageBody) {
-  return { kind: body.kind, body: encrypt(body.body), body_encrypted: true };
+/** The content columns of a new message. Text, captions and locations are stored encrypted. */
+async function contentOf(trx: Executor, me: string, body: SendMessageBody) {
+  const sealed = (text: string | null | undefined) =>
+    text ? { body: encrypt(text), body_encrypted: true } : { body: null, body_encrypted: false };
+  switch (body.kind) {
+    case 'text':
+      return { kind: body.kind, ...sealed(body.body) };
+    case 'location':
+      return { kind: body.kind, ...sealed(JSON.stringify(body.location)) };
+    case 'file':
+    case 'voice': {
+      const purpose = body.kind === 'voice' ? 'chat_voice' : 'chat';
+      const file = await assertOwnFile(me, body.fileId, purpose, 'fileId');
+      // One upload, one message: deleting the message then frees the file.
+      await findLiveFile(trx, file.id, { forUpdate: true });
+      if (await isAttached(trx, file.id)) {
+        throw AppError.businessRule(
+          'FILE_ALREADY_USED',
+          'This file was already sent. Upload it again to send it again.',
+        );
+      }
+      return {
+        kind: body.kind,
+        file_id: file.id,
+        duration_sec: body.kind === 'voice' ? file.duration_sec : null,
+        ...sealed(body.kind === 'file' ? body.body : null),
+      };
+    }
+  }
 }
 
 /**

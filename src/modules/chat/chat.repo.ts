@@ -198,6 +198,26 @@ export async function findByClientMsgId(
     .executeTakeFirst();
 }
 
+/**
+ * May this user open this file: it is in a message they can see (not deleted, and not sent after
+ * they left). Blocks don't matter: the history stays readable.
+ */
+export async function canReadMessageFile(db: Executor, userId: string, fileId: string) {
+  const row = await db
+    .selectFrom('messages as m')
+    .innerJoin('chat_members as cm', 'cm.thread_id', 'm.thread_id')
+    .select('m.id')
+    .where('m.file_id', '=', fileId)
+    .where('m.deleted_at', 'is', null)
+    .where('cm.user_id', '=', userId)
+    .where((eb) =>
+      eb.or([eb('cm.left_at', 'is', null), eb('m.created_at', '<=', eb.ref('cm.left_at'))]),
+    )
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 /** Serialises sends in a thread (message order, the reply limit). */
 export async function lockThread(db: Executor, threadId: string): Promise<void> {
   await db.selectFrom('chat_threads').select('id').where('id', '=', threadId).forUpdate().execute();

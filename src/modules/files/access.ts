@@ -1,13 +1,14 @@
 import type { UserRole } from '../../lib/jwt.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { clientCanReadDocumentFile } from '../cases/case-access.js';
+import { canReadMessageFile } from '../chat/chat.repo.js';
 import type { FileRow } from './files.repo.js';
 import { PURPOSES, type PurposeRule } from './purposes.js';
 
 /**
  * Who may download a file (GET /v1/files/:id/url), in one place (plans/00-architecture.md §3.3).
  * A caller may read a file when ANY rule says yes; otherwise the route answers 404.
- * Later modules add their rule here: chat members (16), post media (18). Note voice (Module 13) is
+ * Later modules add their rule here: post media (18). Note voice (Module 13) is
  * owner only: the uploader rule below covers it (only the owner can attach their own file).
  */
 export interface FileReader {
@@ -29,6 +30,10 @@ const RULES: ReadRule[] = [
     reader.role === 'client' &&
     file.purpose === 'document' &&
     clientCanReadDocumentFile(db, reader.userId, file.id),
+  // Members of a chat with a message (not deleted) that uses it.
+  (db, reader, file) =>
+    (file.purpose === 'chat' || file.purpose === 'chat_voice') &&
+    canReadMessageFile(db, reader.userId, file.id),
 ];
 
 export async function canReadFile(

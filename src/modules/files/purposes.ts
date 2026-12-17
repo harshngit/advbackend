@@ -93,6 +93,14 @@ export const PURPOSES = {
     maxDurationSec: 600,
     bucket: 'main',
   },
+  /** Voice messages in a chat (Module 16): clients send them too. */
+  chat_voice: {
+    mimes: each(VOICE, { maxBytes: 15 * MB }),
+    uploaders: 'any',
+    countsTowardQuota: true,
+    maxDurationSec: 600,
+    bucket: 'main',
+  },
   report: { mimes: {}, uploaders: 'system', countsTowardQuota: false, bucket: 'main' },
   act: { mimes: {}, uploaders: 'system', countsTowardQuota: false, bucket: 'main' },
   // Copy of the verified enrolment photo, made by the server on approval (Module 4). Shown only on

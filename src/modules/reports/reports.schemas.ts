@@ -1,0 +1,69 @@
+import { z } from 'zod';
+
+/** Admin side of user reports (plans/16-chat.md). */
+export const REPORT_TARGETS = ['message'] as const;
+
+export const reportParams = z.object({ id: z.string().uuid() });
+
+export const listReportsQuery = z
+  .object({
+    targetType: z.enum(REPORT_TARGETS).optional(),
+    status: z.enum(['open', 'actioned', 'dismissed']).default('open'),
+    cursor: z.string().max(500).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+export type ListReportsQuery = z.infer<typeof listReportsQuery>;
+
+export const resolveReportBody = z
+  .object({
+    action: z.enum(['dismiss', 'remove']),
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
+export type ResolveReportBody = z.infer<typeof resolveReportBody>;
+
+const named = z.object({ id: z.string().uuid(), name: z.string().nullable() });
+
+export const reportSchema = z.object({
+  id: z.string().uuid(),
+  targetType: z.enum(REPORT_TARGETS),
+  targetId: z.string().uuid(),
+  reason: z.string(),
+  note: z.string().nullable(),
+  status: z.enum(['open', 'actioned', 'dismissed']),
+  resolution: z.string().nullable(),
+  reporter: named,
+  createdAt: z.string().datetime(),
+  resolvedAt: z.string().datetime().nullable(),
+});
+
+export const reportDetailSchema = reportSchema.extend({
+  message: z
+    .object({
+      id: z.string().uuid(),
+      chatKind: z.enum(['direct', 'consultation', 'sos', 'group']),
+      kind: z.enum(['text', 'file', 'voice', 'location']),
+      sender: named.extend({ role: z.enum(['client', 'advocate']) }).nullable(),
+      body: z
+        .string()
+        .nullable()
+        .describe('As it was when reported. null once the report is resolved.'),
+      location: z.object({ lat: z.number(), lng: z.number() }).nullable(),
+      file: z
+        .object({
+          url: z.string(),
+          expiresAt: z.string().datetime(),
+          mime: z.string(),
+          sizeBytes: z.number().int(),
+        })
+        .nullable()
+        .describe('Short-lived link. null once the report is resolved.'),
+      sentAt: z.string().datetime(),
+      editedAt: z.string().datetime().nullable(),
+      deletedAt: z.string().datetime().nullable(),
+    })
+    .nullable()
+    .describe('Only the reported message, never the chat around it.'),
+});
+export type ReportDetail = z.infer<typeof reportDetailSchema>;

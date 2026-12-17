@@ -857,6 +857,8 @@ export interface Reminders {
 
 export interface Reports {
   created_at: Generated<Timestamp>;
+  evidence_body: string | null;
+  evidence_file_id: string | null;
   id: Generated<string>;
   note: string | null;
   reason: string;

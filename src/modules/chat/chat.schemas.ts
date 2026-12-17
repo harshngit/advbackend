@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { normalizePlainText } from '../../lib/plainText.js';
+import { normalizePlainText, plainTextField } from '../../lib/plainText.js';
 import { CHAT } from './chat.config.js';
 
 /** Module 16 chat (plans/16-chat.md). */
@@ -58,8 +58,45 @@ const common = {
 
 export const sendMessageBody = z.discriminatedUnion('kind', [
   z.object({ ...common, kind: z.literal('text'), body: messageText }).strict(),
+  z
+    .object({
+      ...common,
+      kind: z.literal('file'),
+      /** A finished upload of mine with purpose `chat` (image, PDF or DOCX). */
+      fileId: z.string().uuid(),
+      /** Caption. */
+      body: plainTextField(CHAT.maxCaptionChars, 'Caption').optional(),
+    })
+    .strict(),
+  z
+    .object({
+      ...common,
+      kind: z.literal('voice'),
+      /** A finished upload of mine with purpose `chat_voice`. */
+      fileId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      ...common,
+      kind: z.literal('location'),
+      location: z
+        .object({ lat: z.number().min(-90).max(90), lng: z.number().min(-180).max(180) })
+        .strict(),
+    })
+    .strict(),
 ]);
 export type SendMessageBody = z.infer<typeof sendMessageBody>;
+
+export const messageParams = threadParams.extend({ messageId: z.string().uuid() });
+export const editMessageBody = z.object({ body: messageText }).strict();
+export const reportBody = z
+  .object({
+    reason: z.enum(['spam', 'abuse', 'harassment', 'other']),
+    note: plainTextField(500, 'Note').optional(),
+  })
+  .strict();
+export type ReportBody = z.infer<typeof reportBody>;
 
 export const readBody = z.object({ upToMessageId: z.string().uuid() }).strict();
 export const muteBody = z
@@ -79,7 +116,13 @@ export const messageSchema = z.object({
   threadId: z.string().uuid(),
   kind: z.enum(['text', 'file', 'voice', 'location', 'system']),
   senderId: z.string().uuid().nullable().describe('null: a system line, or a deleted account.'),
-  body: z.string().nullable(),
+  body: z.string().nullable().describe('Text, or the caption of a file.'),
+  file: z
+    .object({ id: z.string().uuid(), mime: z.string(), sizeBytes: z.number().int() })
+    .nullable()
+    .describe('file / voice: open it with GET /v1/files/{id}/url.'),
+  location: z.object({ lat: z.number(), lng: z.number() }).nullable(),
+  durationSec: z.number().int().nullable().describe('voice only.'),
   replyTo: z.string().uuid().nullable(),
   editedAt: z.string().datetime().nullable(),
   deletedAt: z.string().datetime().nullable(),

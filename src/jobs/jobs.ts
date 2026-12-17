@@ -17,6 +17,7 @@ import {
 import { PENDING_MAX_AGE_HOURS, runFileCleanup } from '../modules/files/files.cleanup.js';
 import { runVerificationOverdue } from '../modules/notifications/admin-notify.js';
 import { runCourtSyncJob } from '../modules/courts/sync/run.js';
+import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
 import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
 import {
   countConsultationsToPurge,
@@ -119,6 +120,19 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     run: async (mode) => {
       if (mode === 'report') return { wouldDelete: await countConsultationsToPurge() };
       return { deleted: await purgeEndedConsultations() };
+    },
+  },
+  {
+    name: 'purge.chat',
+    description:
+      'Erase chats nobody is in any more, text left by deleted accounts, and chat uploads not used ' +
+      `for ${RETENTION.unusedChatFilesDays} days (files.cleanup removes the bytes)`,
+    schedule: { kind: 'daily', at: '03:35' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return countChatToPurge();
+      return purgeChat();
     },
   },
   {

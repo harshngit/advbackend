@@ -9,6 +9,10 @@ export const CHAT = {
   newDirectPerDay: 10,
   /** Messages in a direct chat before the other person has replied once. */
   maxBeforeReply: 5,
+  /** Own text messages can be edited this long after sending. */
+  editWindowMs: 15 * 60_000,
+  /** Own messages can be deleted for everyone this long after sending. */
+  deleteWindowMs: 60 * 60_000,
   /** Socket `chat:typing`: the same state is relayed at most once per this many ms. */
   typingMinMs: 3000,
   typingFlipMinMs: 300,

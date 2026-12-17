@@ -31,6 +31,7 @@ import * as limitationSchemas from '../modules/limitation/limitation.schemas.js'
 import * as meSchemas from '../modules/me/me.schemas.js';
 import * as notifAdmin from '../modules/notifications/notifications.admin.js';
 import * as notifSchemas from '../modules/notifications/notifications.schemas.js';
+import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
 
 extendZodWithOpenApi(z);
@@ -510,7 +511,7 @@ registry.registerPath({
     filesDescription +
     ' Limits per purpose: avatar images 5 MB; verification images/PDF 10 MB; resume PDF/DOCX 10 MB; ' +
     'document, chat, broadcast images/PDF/DOCX 25 MB; post_media images 25 MB, MP4/MOV 100 MB (Premium); ' +
-    'note_voice audio 15 MB with durationSec 1-600. report and act are system-only (403). ' +
+    'note_voice and chat_voice audio 15 MB with durationSec 1-600. report and act are system-only (403). ' +
     'sha256 = hex SHA-256 of the file. Accepts Idempotency-Key.',
   security: secured,
   request: {
@@ -4562,7 +4563,9 @@ registry.registerPath({
   tags: CHAT_TAGS,
   summary: 'Send a message',
   description:
-    'Same as socket chat:send. clientMsgId: made by the app; the same one again returns the first ' +
+    'Same as socket chat:send. kind text: body. file: fileId (purpose chat) + optional caption in ' +
+    'body. voice: fileId (purpose chat_voice). location: one point, not live. An upload can be sent ' +
+    'once (422 FILE_ALREADY_USED). clientMsgId: made by the app; the same one again returns the first ' +
     'message (200). 409 CHAT_READ_ONLY: show the message as is. 409 CHAT_WAIT_FOR_REPLY: at most 5 ' +
     'messages in a direct chat until the other person replies. 30 messages a minute (429). Each ' +
     'member gets chat:message; members who do not have the chat open and have not muted it get the ' +
@@ -4573,7 +4576,50 @@ registry.registerPath({
   responses: {
     200: json(ChatMessage, 'Already sent'),
     201: json(ChatMessage, 'Sent'),
-    ...errors(400, 401, 404, 409, 429),
+    ...errors(400, 401, 404, 409, 422, 429),
+  },
+});
+const chatMessageId = { params: chatSchemas.messageParams };
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/chats/{id}/messages/{messageId}',
+  tags: CHAT_TAGS,
+  summary: 'Edit my text message (15 minutes)',
+  description:
+    'Not mine or deleted → 404. 422 MESSAGE_EDIT_EXPIRED, MESSAGE_NOT_EDITABLE (not a text). ' +
+    '409 CHAT_READ_ONLY. Members get chat:updated.' +
+    chatNote,
+  security: secured,
+  request: { ...chatMessageId, ...body(chatSchemas.editMessageBody) },
+  responses: { 200: json(ChatMessage, 'Edited'), ...errors(400, 401, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/chats/{id}/messages/{messageId}',
+  tags: CHAT_TAGS,
+  summary: 'Delete my message for everyone (1 hour)',
+  description:
+    'Text and file are erased; members get chat:updated with deletedAt. 422 MESSAGE_DELETE_EXPIRED.' +
+    chatNote,
+  security: secured,
+  request: chatMessageId,
+  responses: { ...noContent, ...errors(400, 401, 404, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/chats/{id}/messages/{messageId}/report',
+  tags: CHAT_TAGS,
+  summary: 'Report a message',
+  description:
+    'A moderator sees only this message. One report per person and message (again → 200 with the ' +
+    'first one). Own message → 422 CANNOT_REPORT_OWN. 20 reports an hour.' +
+    chatNote,
+  security: secured,
+  request: { ...chatMessageId, ...body(chatSchemas.reportBody) },
+  responses: {
+    200: json(z.object({ reportId: z.string().uuid() }), 'Already reported'),
+    201: json(z.object({ reportId: z.string().uuid() }), 'Reported'),
+    ...errors(400, 401, 404, 422, 429),
   },
 });
 registry.registerPath({
@@ -4600,6 +4646,52 @@ registry.registerPath({
   },
 });
 
+// --- Admin: user reports ---
+const AdminReport = registry.register('AdminReport', reportsSchemas.reportSchema);
+const AdminReportDetail = registry.register('AdminReportDetail', reportsSchemas.reportDetailSchema);
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/reports',
+  tags: ADMIN,
+  summary: 'User reports, newest first',
+  description:
+    'status defaults to open. No content in the list. SOS false alerts are under /v1/admin/sos.' +
+    modNote,
+  security: adminSecured,
+  request: { query: reportsSchemas.listReportsQuery },
+  responses: { 200: json(page(AdminReport), 'Reports'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/reports/{id}',
+  tags: ADMIN,
+  summary: 'One report with the reported item',
+  description:
+    'Only the reported message as it was when reported, never the chat around it. Audited ' +
+    '(report.view).' +
+    modNote,
+  security: adminSecured,
+  request: { params: reportsSchemas.reportParams },
+  responses: { 200: json(AdminReportDetail, 'Report'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/reports/{id}/resolve',
+  tags: ADMIN,
+  summary: 'Dismiss a report, or remove the reported item',
+  description:
+    'remove: deletes the message for everyone and closes all open reports on it. dismiss: closes ' +
+    'this one. Already resolved → 409 REPORT_ALREADY_RESOLVED. Audited. Accepts Idempotency-Key.' +
+    modNote,
+  security: adminSecured,
+  request: {
+    ...idempotencyHeader,
+    params: reportsSchemas.reportParams,
+    ...body(reportsSchemas.resolveReportBody),
+  },
+  responses: { 200: json(AdminReportDetail, 'Resolved'), ...adminErrors(400, 404, 409) },
+});
+
 export function buildOpenApiDocument() {
   return addSuspendedResponses(
     new OpenApiGeneratorV3(registry.definitions).generateDocument({
@@ -4617,7 +4709,8 @@ export function buildOpenApiDocument() {
           'SOS: `sos:incoming`, `sos:closed` (alerted advocates), `sos:status`, `sos:responder`, ' +
           '`sos:location`, `sos:ended`, `sos:call:ringing|answered|declined|ended`; ' +
           'consultations: `consultation:updated { consultationId, status }` (client + advocate; refetch the request); ' +
-          'chat: `chat:message` (a Message, to every member, also without joining), `chat:thread { threadId }` ' +
+          'chat: `chat:message` (a Message, to every member, also without joining), `chat:updated` (the same ' +
+          'Message after an edit or a delete: replace it by id), `chat:thread { threadId }` ' +
           '(refetch that chat), and after `chat:join`: `chat:read { threadId, userId, upToMessageId }`, ' +
           '`chat:typing { threadId, userId, typing }`; ' +
           '`admin:notification:new` (admin). Client: `chat:join { threadId }`, `sos:join { incidentId }` ' +

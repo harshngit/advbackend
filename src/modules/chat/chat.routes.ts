@@ -4,6 +4,7 @@ import { allow, authenticate, requireAuth } from '../../middleware/auth.js';
 import { idempotency } from '../../middleware/idempotency.js';
 import { validate, type RequestSchemas } from '../../middleware/validate.js';
 import * as s from './chat.schemas.js';
+import * as edit from './chat.edit.js';
 import * as chat from './chat.service.js';
 
 /**
@@ -19,6 +20,8 @@ const route = (schemas: RequestSchemas, ...rest: RequestHandler[]) => [
   ...rest,
 ];
 const byId = { params: s.threadParams };
+const byMessage = { params: s.messageParams };
+type MessageReq<B = unknown> = Request<{ id: string; messageId: string }, unknown, B>;
 type IdReq<B = unknown> = Request<{ id: string }, unknown, B>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const me = (req: Request<any, any, any>) => requireAuth(req as Request).userId;
@@ -80,6 +83,37 @@ chatsRouter.post(
     asyncHandler(async (req: IdReq<s.SendMessageBody>, res: Response) => {
       const out = await chat.sendMessage(me(req), req.params.id, req.body);
       sendResource(res, out.message, out.created ? 201 : 200);
+    }),
+  ),
+);
+chatsRouter.patch(
+  '/:id/messages/:messageId',
+  route(
+    { ...byMessage, body: s.editMessageBody },
+    asyncHandler(async (req: MessageReq<{ body: string }>, res: Response) => {
+      const { id, messageId } = req.params;
+      sendResource(res, await edit.editMessage(me(req), id, messageId, req.body.body));
+    }),
+  ),
+);
+chatsRouter.delete(
+  '/:id/messages/:messageId',
+  route(
+    byMessage,
+    asyncHandler(async (req: MessageReq, res: Response) => {
+      await edit.deleteMessage(me(req), req.params.id, req.params.messageId);
+      sendNoContent(res);
+    }),
+  ),
+);
+chatsRouter.post(
+  '/:id/messages/:messageId/report',
+  route(
+    { ...byMessage, body: s.reportBody },
+    asyncHandler(async (req: MessageReq<s.ReportBody>, res: Response) => {
+      const { id, messageId } = req.params;
+      const out = await edit.reportMessage(me(req), id, messageId, req.body);
+      sendResource(res, { reportId: out.reportId }, out.created ? 201 : 200);
     }),
   ),
 );

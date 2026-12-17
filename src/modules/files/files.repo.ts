@@ -180,6 +180,8 @@ export async function isAttached(db: Executor, fileId: string): Promise<boolean>
       or exists (select 1 from broadcasts where attachment_file_id = ${fileId}::uuid)
       -- Module 13: a note's voice, also while the note is deleted but still restorable.
       or exists (select 1 from notes where voice_file_id = ${fileId}::uuid)
+      -- Module 16: kept for an open report (cleared when it is resolved).
+      or exists (select 1 from reports where evidence_file_id = ${fileId}::uuid)
     ) as attached
   `.execute(db);
   return rows[0]?.attached ?? false;

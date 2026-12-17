@@ -59,6 +59,11 @@ export async function purgeAccounts(): Promise<{ purged: number; failed: number 
           .set({ deleted_at: new Date(), updated_at: new Date() })
           .where('owner_id', '=', id)
           .where('deleted_at', 'is', null)
+          // A file in an open report stays until a moderator decides (then it is released).
+          .where(
+            sql<boolean>`not exists (
+            select 1 from reports r where r.evidence_file_id = files.id)`,
+          )
           .execute();
         // SOS incidents they raised: an anonymous summary is kept 7 years (the rows cascade).
         const sosSummaries = await summarizeIncidentsOf(trx, id);
