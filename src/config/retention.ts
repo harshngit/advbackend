@@ -36,6 +36,8 @@ export const RETENTION = {
   closedJobsMonths: 24,
   /** Module 19: listings their poster deleted (the CVs go at once). */
   deletedJobsDays: 30,
+  /** Module 15d: ended open client requests (the leads and chats they created stay). */
+  endedOpenRequestsDays: 180,
   /** Module 16: chat uploads that were never sent, or whose message was deleted. */
   unusedChatFilesDays: 7,
   /** Module 16: push-only rows (chat; never shown, so never read): with their deliveries. */

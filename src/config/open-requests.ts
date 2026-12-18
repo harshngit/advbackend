@@ -15,4 +15,15 @@ export const OPEN_REQUESTS = {
   /** Per advocate, per minute. */
   readsPerMinute: 60,
   acceptsPerMinute: 10,
+  /** `open_request.nearby`: available advocates within radiusKm, nearest first. */
+  push: {
+    radiusKm: 10,
+    maxAdvocates: 50,
+    /** Per advocate: one per gapHours, perDay a day. */
+    gapHours: 2,
+    perDay: 3,
+    /** India time: none from quietFrom:00 to quietUntil:00. */
+    quietFrom: 21,
+    quietUntil: 8,
+  },
 } as const;

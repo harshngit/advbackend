@@ -5254,6 +5254,23 @@ for (const [method, path, summary, note, ok] of [
 }
 registry.registerPath({
   method: 'post',
+  path: '/v1/open-requests/{id}/report',
+  tags: OPENREQ_TAGS,
+  summary: 'Report a request (fake, spam…)',
+  description:
+    'One per advocate and request (again → 200 with the same reportId). A moderator who removes it ' +
+    'gives every advocate who accepted their credits back. At most 20 a day. Accepts Idempotency-Key.' +
+    advOnly,
+  security: secured,
+  request: { ...openReqId, ...idempotencyHeader, ...body(openReqSchemas.reportRequestBody) },
+  responses: {
+    201: json(z.object({ reportId: z.string().uuid(), created: z.boolean() }), 'Reported'),
+    200: json(z.object({ reportId: z.string().uuid(), created: z.boolean() }), 'Already reported'),
+    ...errors(400, 401, 403, 404, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
   path: '/v1/open-requests/{id}/accept',
   tags: OPENREQ_TAGS,
   summary: 'Accept: use credits, unlock the client, open the chat',

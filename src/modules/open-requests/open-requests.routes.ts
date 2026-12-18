@@ -7,6 +7,7 @@ import { idempotency } from '../../middleware/idempotency.js';
 import { validate, type RequestSchemas } from '../../middleware/validate.js';
 import * as advocate from './open-requests.advocate.js';
 import * as client from './open-requests.client.js';
+import * as reports from './open-requests.reports.js';
 import * as s from './open-requests.schemas.js';
 
 /**
@@ -157,6 +158,17 @@ openRequestsRouter.post(
     asyncHandler(async (req: Request, res: Response) => {
       await advocate.dismiss(me(req), idOf(req));
       sendNoContent(res);
+    }),
+  ),
+);
+openRequestsRouter.post(
+  '/:id/report',
+  forAdvocate(
+    { ...byId, body: s.reportRequestBody },
+    idempotency(),
+    asyncHandler(async (req: Request, res: Response) => {
+      const out = await reports.reportRequest(me(req), idOf(req), req.body as s.ReportRequestBody);
+      sendResource(res, out, out.created ? 201 : 200);
     }),
   ),
 );

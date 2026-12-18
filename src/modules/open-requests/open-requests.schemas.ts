@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { NEARBY } from '../../config/nearby.js';
 import { exactObject } from '../../lib/exactObject.js';
 import { latLngBody } from '../../lib/geo.js';
-import { requiredLine, requiredText } from '../../lib/plainText.js';
+import { plainTextField, requiredLine, requiredText } from '../../lib/plainText.js';
 import { advocateCard } from '../advocates/nearby.schemas.js';
 import { PREFERRED_MODES } from '../consultations/consultations.schemas.js';
 import { MATTER_TYPES } from '../leads/leads.schemas.js';
@@ -97,6 +97,12 @@ export const feedQuery = z
   })
   .strict();
 export type FeedQuery = z.infer<typeof feedQuery>;
+
+export const reportRequestBody = exactObject({
+  reason: z.enum(['fake', 'spam', 'offensive', 'other']),
+  note: plainTextField(500, 'Note').optional(),
+});
+export type ReportRequestBody = z.infer<typeof reportRequestBody>;
 
 export const acceptedQuery = z.object(page).strict();
 export type AcceptedQuery = z.infer<typeof acceptedQuery>;

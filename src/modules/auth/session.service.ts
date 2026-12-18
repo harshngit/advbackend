@@ -1,4 +1,5 @@
 import { db } from '../../db/kysely.js';
+import { closeForLeavingClient } from '../open-requests/open-requests.refunds.js';
 import { hexEquals, randomToken, sha256Hex } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { ACCESS_TOKEN_TTL_SEC, signAccessToken, type AdvStatus } from '../../lib/jwt.js';
@@ -291,6 +292,10 @@ export async function requestAccountDeletion(userId: string, reason: string | un
     return revokeAllSessions(trx, userId, 'account_deletion');
   });
   await afterRevokeAll(userId, revoked);
+  // Module 15d: the client's open requests close; advocates they never wrote to get credits back.
+  await closeForLeavingClient(userId).catch((err: unknown) =>
+    logger.error({ err, userId }, 'closing open requests failed'),
+  );
   logger.info({ userId, reason }, 'account deletion requested');
 }
 

@@ -94,6 +94,47 @@ export async function matchPoint(db: Executor, advocateId: string): Promise<LatL
   return row && row.lat !== null && row.lng !== null ? { lat: row.lat, lng: row.lng } : null;
 }
 
+/**
+ * Module 15d push: available, verified advocates near an open request whose practice areas fit
+ * (`other` fits everyone), not blocked either way, not already in contact, nearest first.
+ */
+export async function findRequestCandidates(
+  db: Executor,
+  f: { requestId: string; clientId: string; matterType: string; km: number; limit: number },
+): Promise<string[]> {
+  const rows = await db
+    .selectFrom('advocate_profiles as ap')
+    .innerJoin('users as u', 'u.id', 'ap.user_id')
+    .leftJoin('advocate_locations as al', 'al.advocate_id', 'ap.user_id')
+    .innerJoin('open_requests as r', (j) => j.on('r.id', '=', f.requestId))
+    .select('u.id')
+    .where('ap.status', '=', 'verified')
+    .where('ap.available', '=', true)
+    .where('u.status', '=', 'active')
+    .where('u.deleted_at', 'is', null)
+    .where('u.deletion_requested_at', 'is', null)
+    .where('u.id', '!=', f.clientId)
+    .where(sql<boolean>`ST_DWithin(${effectiveLocation}, r.location, ${f.km * 1000}::float8)`)
+    .$if(f.matterType !== 'other', (q) =>
+      q.where(sql<boolean>`ap.practice_areas @> array[${f.matterType}]::text[]`),
+    )
+    .where(notBlockedSql(f.clientId, 'u.id'))
+    .where(
+      sql<boolean>`not exists (select 1 from consultation_requests c
+        where c.client_id = ${f.clientId}::uuid and c.advocate_id = u.id
+          and c.status in ('pending', 'proposed', 'accepted'))`,
+    )
+    .where(
+      sql<boolean>`not exists (select 1 from open_request_advocates s
+        where s.request_id = r.id and s.advocate_id = u.id)`,
+    )
+    .orderBy(sql`ST_Distance(${effectiveLocation}, r.location)`)
+    .orderBy('u.id')
+    .limit(f.limit)
+    .execute();
+  return rows.map((r) => r.id);
+}
+
 export interface DirectoryRow {
   id: string;
   full_name: string | null;

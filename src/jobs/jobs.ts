@@ -8,6 +8,10 @@ import { deleteStaleLiveLocations } from '../modules/advocates/locations.repo.js
 import { countCareersToPurge, purgeCareers } from '../modules/careers/careers.retention.js';
 import { expireJobs } from '../modules/careers/careers.service.js';
 import { backfillStartingCredits, checkBalances } from '../modules/credits/credits.service.js';
+import {
+  countOpenRequestsToPurge,
+  purgeOpenRequests,
+} from '../modules/open-requests/open-requests.jobs.js';
 import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
 import { countLeadsToPurge, purgeLeads } from '../modules/leads/leads.repo.js';
 import { countNotesToPurge } from '../modules/my-notes/notes.repo.js';
@@ -149,6 +153,17 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     enabled: true,
     destructive: false,
     run: async () => ({ ...(await expireJobs()) }),
+  },
+  {
+    name: 'purge.open_requests',
+    description: `Erase open client requests ${RETENTION.endedOpenRequestsDays} days after they ended (their leads and chats stay)`,
+    schedule: { kind: 'daily', at: '03:50' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return countOpenRequestsToPurge();
+      return purgeOpenRequests();
+    },
   },
   {
     name: 'purge.careers',

@@ -66,6 +66,11 @@ export const ADMIN_NOTIFICATION_EVENTS = {
     enabled: true,
     text: () => ({ title: 'Job listing reported', body: null }),
   },
+  'open_request.reported': {
+    roles: ['super', 'moderator'],
+    enabled: true,
+    text: () => ({ title: 'Client request reported', body: null }),
+  },
   'premium.payment_issue': {
     roles: ['super'],
     enabled: false,

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Admin side of user reports (plans/16-chat.md). */
-export const REPORT_TARGETS = ['message', 'job'] as const;
+export const REPORT_TARGETS = ['message', 'job', 'open_request'] as const;
 
 export const reportParams = z.object({ id: z.string().uuid() });
 
@@ -76,5 +76,20 @@ export const reportDetailSchema = reportSchema.extend({
     })
     .nullable()
     .describe('targetType job: the listing as it is now (never applicants or CVs).'),
+  openRequest: z
+    .object({
+      id: z.string().uuid(),
+      matterType: z.string(),
+      description: z.string(),
+      areaText: z.string(),
+      status: z.enum(['open', 'full', 'closed', 'expired', 'removed']),
+      acceptCount: z.number().int(),
+      client: named,
+    })
+    .nullable()
+    .describe(
+      'targetType open_request: the request as it is now. remove = taken down as fake; every ' +
+        'advocate who accepted gets their credits back.',
+    ),
 });
 export type ReportDetail = z.infer<typeof reportDetailSchema>;

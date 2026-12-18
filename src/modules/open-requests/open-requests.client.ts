@@ -6,9 +6,11 @@ import { hasContactDetails } from '../../lib/contactDetails.js';
 import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { publish } from '../../realtime/publish.js';
+import { notify } from '../notifications/notify.js';
 import { findListed } from '../advocates/locations.repo.js';
 import { toCards } from '../advocates/nearby.service.js';
 import type { Executor } from '../auth/auth.repo.js';
+import { announceRefunds, refundTx } from './open-requests.refunds.js';
 import * as repo from './open-requests.repo.js';
 import type {
   CloseRequestBody,
@@ -265,8 +267,8 @@ export async function updateRequest(me: string, id: string, b: UpdateRequestBody
 
 /** POST /v1/open-requests/:id/close */
 export async function closeRequest(me: string, id: string, b: CloseRequestBody) {
-  await db.transaction().execute(async (trx) => {
-    await lockMine(trx, me, id);
+  const refunded = await db.transaction().execute(async (trx) => {
+    const row = await lockMine(trx, me, id);
     if (b.advocateId && (await repo.myState(trx, id, b.advocateId)) !== 'accepted') {
       throw AppError.businessRule(
         'ADVOCATE_NOT_IN_REQUEST',
@@ -284,7 +286,10 @@ export async function closeRequest(me: string, id: string, b: CloseRequestBody) 
       })
       .where('id', '=', id)
       .execute();
+    // Advocates the client never wrote to get their credits back.
+    return refundTx(trx, row, 'closed');
   });
+  await announceRefunds(id, refunded);
   await requestChanged(id, me, 'closed');
   return getMine(me, id);
 }
@@ -301,6 +306,13 @@ export async function expireRequests(): Promise<{ expired: number }> {
     .where('expires_at', '<=', sql<Date>`now()`)
     .returning(['id', 'client_id'])
     .execute();
-  for (const r of rows) await requestChanged(r.id, r.client_id, 'expired');
+  for (const r of rows) {
+    await requestChanged(r.id, r.client_id, 'expired');
+    await notify('open_request.expired', {
+      recipients: [r.client_id],
+      data: { requestId: r.id },
+      dedupeKey: `open_request.expired:${r.id}`,
+    });
+  }
   return { expired: rows.length };
 }

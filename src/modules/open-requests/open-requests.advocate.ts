@@ -13,6 +13,7 @@ import { changed as consultationChanged } from '../consultations/consultations.l
 import { balanceOf, creditsChanged, moveCredits } from '../credits/credits.service.js';
 import { avatarUrlFor } from '../files/files.service.js';
 import { insertClientAppLead, syncConsultationLead } from '../leads/leads.service.js';
+import { notify } from '../notifications/notify.js';
 import {
   requestChanged,
   requestConflict,
@@ -372,6 +373,12 @@ export async function accept(me: string, id: string, body: AcceptBody) {
     for (const u of [done.clientId, me]) {
       publish(`user:${u}`, 'chat:thread', { threadId: done.threadId });
     }
+    // Only this push for an accept (not also consultation.accepted).
+    await notify('open_request.accepted', {
+      recipients: [done.clientId],
+      data: { requestId: id, threadId: done.threadId },
+      dedupeKey: `open_request.accepted:${id}:${me}`,
+    });
   }
   return { request: (await view(me, id)) as UnlockedRequest, created: done !== null };
 }

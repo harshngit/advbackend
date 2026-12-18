@@ -5,7 +5,7 @@ import { releaseFile } from '../files/files.service.js';
 /** User reports (table `reports`). SOS false alerts keep their own flow (Module 11). */
 export interface NewReport {
   reporterId: string;
-  targetType: 'message' | 'job';
+  targetType: 'message' | 'job' | 'open_request';
   targetId: string;
   reason: string;
   note: string | null;

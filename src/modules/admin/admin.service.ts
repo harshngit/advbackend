@@ -1,4 +1,6 @@
 import { RETENTION } from '../../config/retention.js';
+import { logger } from '../../lib/logger.js';
+import { closeForLeavingClient } from '../open-requests/open-requests.refunds.js';
 import { db } from '../../db/kysely.js';
 import { getCourtItem } from '../courts/courts.service.js';
 import { AppError } from '../../lib/errors.js';
@@ -576,6 +578,9 @@ async function deleteAccount(
     return { outcome: 'deleted' as const, sessionIds };
   });
   if (result.outcome === 'deleted') {
+    await closeForLeavingClient(userId).catch((err: unknown) =>
+      logger.error({ err, userId }, 'closing open requests failed'),
+    );
     await afterRevokeAll(userId, result.sessionIds);
     // Email only (not built yet): logged.
     void notify('account.deleted', { data: { userId } });

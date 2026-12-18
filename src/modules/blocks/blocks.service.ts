@@ -1,7 +1,9 @@
 import { db } from '../../db/kysely.js';
 import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
+import { logger } from '../../lib/logger.js';
 import { avatarUrlFor } from '../files/files.service.js';
+import { refundOnBlock } from '../open-requests/open-requests.refunds.js';
 import type { BlockItem, ListBlocksQuery } from './blocks.schemas.js';
 
 /**
@@ -38,6 +40,12 @@ export async function block(
       .where('blocker_id', '=', me)
       .where('blocked_id', '=', target)
       .executeTakeFirstOrThrow());
+  // Module 15d: a client blocking an advocate before writing → that advocate's credits back.
+  if (inserted) {
+    await refundOnBlock(me, target).catch((err: unknown) =>
+      logger.error({ err, userId: me }, 'open request refund on block failed'),
+    );
+  }
   return {
     created: inserted !== undefined,
     item: {

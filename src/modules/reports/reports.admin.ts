@@ -7,6 +7,11 @@ import { insertAudit } from '../audit/audit.repo.js';
 import { removeJobTx, tellRemoved } from '../careers/careers.admin.js';
 import { announceById, eraseMessage } from '../chat/chat.edit.js';
 import { signedFile } from '../files/files.service.js';
+import {
+  announceRemoved,
+  removeRequestTx,
+  reportedRequest,
+} from '../open-requests/open-requests.reports.js';
 import { releaseUnlessReported } from './reports.repo.js';
 import {
   REPORT_TARGETS,
@@ -126,11 +131,12 @@ async function reportedJob(id: string): Promise<ReportDetail['job']> {
 async function detail(id: string): Promise<ReportDetail> {
   const r = await reports().where('r.id', '=', id).executeTakeFirst();
   if (!r) throw notFound();
-  const job = r.target_type === 'job';
+  const t = r.target_type;
   return {
     ...toReport(r),
-    message: job ? null : await reportedMessage(r),
-    job: job ? await reportedJob(r.target_id) : null,
+    message: t === 'message' ? await reportedMessage(r) : null,
+    job: t === 'job' ? await reportedJob(r.target_id) : null,
+    openRequest: t === 'open_request' ? await reportedRequest(r.target_id) : null,
   };
 }
 
@@ -199,7 +205,10 @@ export async function resolveReport(
       .execute();
     let threadId: string | null = null;
     let poster: string | null = null;
-    if (body.action === 'remove' && r.target_type === 'job') {
+    let request: Awaited<ReturnType<typeof removeRequestTx>> = null;
+    if (body.action === 'remove' && r.target_type === 'open_request') {
+      request = await removeRequestTx(trx, r.target_id, body.note || 'Reported by users.', actor);
+    } else if (body.action === 'remove' && r.target_type === 'job') {
       poster = await removeJobTx(trx, r.target_id, body.note || 'Reported by users.', actor);
     } else if (body.action === 'remove') {
       const m = await trx
@@ -226,8 +235,9 @@ export async function resolveReport(
       ip: actor.ip,
       meta: { targetType: r.target_type, targetId: r.target_id, reports: closing.length },
     });
-    return { threadId, poster, targetId: r.target_id };
+    return { threadId, poster, request, targetId: r.target_id };
   });
+  if (removed.request) await announceRemoved(removed.request);
   if (removed.threadId) await announceById(removed.threadId, removed.targetId);
   if (removed.poster) await tellRemoved(removed.poster, removed.targetId);
   return detail(id);
