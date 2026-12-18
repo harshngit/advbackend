@@ -327,6 +327,7 @@ export interface ConsultationRequests {
   expires_at: Timestamp | null;
   id: Generated<string>;
   matter_type: string;
+  open_request_id: string | null;
   place: string | null;
   preferred_at: Timestamp | null;
   preferred_mode: string;
@@ -631,6 +632,7 @@ export interface Leads {
   id: Generated<string>;
   matter_type: string | null;
   name: string;
+  open_request_id: string | null;
   phone_e164: string | null;
   received_at: Generated<Timestamp>;
   referred_from_lead_id: string | null;
@@ -790,6 +792,40 @@ export interface NotificationSettings {
   show_details_on_lock_screen: Generated<boolean>;
   updated_at: Generated<Timestamp>;
   user_id: string;
+}
+
+export interface OpenRequestAdvocates {
+  accepted_at: Timestamp | null;
+  advocate_id: string;
+  consultation_id: string | null;
+  created_at: Generated<Timestamp>;
+  credits_paid: number | null;
+  refunded_at: Timestamp | null;
+  request_id: string;
+  state: string;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface OpenRequests {
+  accept_count: Generated<number>;
+  area_text: string;
+  chosen_advocate_id: string | null;
+  client_id: string;
+  closed_reason: string | null;
+  cost_credits: number;
+  created_at: Generated<Timestamp>;
+  description: string;
+  ended_at: Timestamp | null;
+  expires_at: Timestamp;
+  id: Generated<string>;
+  location: string;
+  matter_type: string;
+  max_accepts: number;
+  notified_at: Timestamp | null;
+  preferred_mode: string;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  urgency: string;
 }
 
 export interface OtpRequests {
@@ -1222,6 +1258,8 @@ export interface DB {
   notification_prefs: NotificationPrefs;
   notification_settings: NotificationSettings;
   notifications: Notifications;
+  open_request_advocates: OpenRequestAdvocates;
+  open_requests: OpenRequests;
   otp_requests: OtpRequests;
   post_comments: PostComments;
   post_likes: PostLikes;

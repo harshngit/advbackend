@@ -91,6 +91,7 @@ export function toLead(row: repo.LeadRow): Lead {
     source: row.source as Lead['source'],
     sourceDetail: row.source_detail,
     enquiry: row.enquiry,
+    openRequestId: row.open_request_id,
     stage,
     nextStep: nextStep({ stage, followUpAt, consultationAt, closedReason }),
     feeQuotedPaise: row.fee_quoted_paise === null ? null : Number(row.fee_quoted_paise),
@@ -216,6 +217,7 @@ export async function listLeads(advocateId: string, query: ListLeadsQuery) {
     pattern: query.q ? containsPattern(query.q) : undefined,
     phonePattern: digits.length >= 4 ? containsPattern(digits) : undefined,
     source: query.source,
+    origin: query.origin,
     matterType: query.matterType,
     after,
     limit: query.limit,
@@ -444,6 +446,9 @@ export async function insertClientAppLead(
     matterType: string;
     enquiry: string | null;
     consultationId: string;
+    /** Module 15d: the open request this advocate accepted. */
+    openRequestId?: string;
+    area?: string;
   },
 ): Promise<string> {
   const leadId = await repo.insertLead(trx, {
@@ -452,18 +457,23 @@ export async function insertClientAppLead(
     phone_e164: null,
     email: null,
     matter_type: v.matterType,
-    area: null,
+    area: v.area ?? null,
     source: 'client_app',
     source_detail: null,
     enquiry: v.enquiry,
     client_user_id: v.clientId,
     consultation_request_id: v.consultationId,
+    open_request_id: v.openRequestId ?? null,
   });
   await repo.insertActivity(trx, {
     lead_id: leadId,
     actor_id: v.clientId,
     kind: 'created',
-    data: { source: 'client_app', consultationId: v.consultationId },
+    data: {
+      source: 'client_app',
+      consultationId: v.consultationId,
+      ...(v.openRequestId && { openRequestId: v.openRequestId }),
+    },
   });
   return leadId;
 }

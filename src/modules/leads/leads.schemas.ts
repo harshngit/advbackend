@@ -79,6 +79,8 @@ export const listLeadsQuery = z
     stage: z.enum(['open', 'all', ...LEAD_STAGES]).optional(),
     q: z.string().trim().min(2).max(80).optional(),
     source: z.enum(LEAD_SOURCES).optional(),
+    /** Leads from the client app: asked me directly, or an open request I accepted (15d). */
+    origin: z.enum(['direct', 'open_request']).optional(),
     matterType: z.enum(MATTER_TYPES).optional(),
     /** `true` = "Recently deleted": deleted in the last 30 days, newest delete first. */
     deleted: z
@@ -163,6 +165,11 @@ export const leadSchema = z.object({
   source: z.enum(LEAD_SOURCES),
   sourceDetail: z.string().nullable(),
   enquiry: z.string().nullable(),
+  openRequestId: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe('Set when it came from an open client request the advocate accepted.'),
   stage: z.enum(LEAD_STAGES),
   nextStep: z.string(),
   feeQuotedPaise: z.number().int().nullable(),

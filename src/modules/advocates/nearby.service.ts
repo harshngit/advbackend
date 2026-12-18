@@ -102,7 +102,7 @@ export async function putAvailability(userId: string, body: PutAvailabilityBody)
 // Directory
 // ---------------------------------------------------------------------------
 
-async function toCards(rows: repo.DirectoryRow[]): Promise<AdvocateCard[]> {
+export async function toCards(rows: repo.DirectoryRow[]): Promise<AdvocateCard[]> {
   const courtIds = [...new Set(rows.map((r) => r.primary_court_id).filter((id) => id !== null))];
   const courts = new Map(
     (await findCourtItemRows(db, courtIds)).map((c) => [c.id, toCourtItem(c)]),

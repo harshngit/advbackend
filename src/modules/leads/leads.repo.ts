@@ -25,6 +25,7 @@ export async function insertLead(
     referred_from_lead_id?: string | null;
     client_user_id?: string | null;
     consultation_request_id?: string | null;
+    open_request_id?: string | null;
   },
 ): Promise<string> {
   const row = await db.insertInto('leads').values(values).returning('id').executeTakeFirstOrThrow();
@@ -112,6 +113,7 @@ export interface LeadListFilters {
   /** ILIKE pattern on the phone digits (set when q has 4+ digits). */
   phonePattern?: string;
   source?: string;
+  origin?: 'direct' | 'open_request';
   matterType?: string;
   /** "Recently deleted": deleted within the restore window, newest delete first. */
   deleted?: boolean;
@@ -128,6 +130,11 @@ export async function listLeads(db: Executor, f: LeadListFilters): Promise<LeadR
     : q.where('deleted_at', 'is', null);
   if (f.stages) q = q.where('stage', 'in', f.stages);
   if (f.source) q = q.where('source', '=', f.source);
+  if (f.origin) {
+    q = q
+      .where('source', '=', 'client_app')
+      .where('open_request_id', f.origin === 'direct' ? 'is' : 'is not', null);
+  }
   if (f.matterType) q = q.where('matter_type', '=', f.matterType);
   if (f.pattern) {
     const p = f.pattern;

@@ -33,6 +33,7 @@ import * as meSchemas from '../modules/me/me.schemas.js';
 import * as notifAdmin from '../modules/notifications/notifications.admin.js';
 import * as notifSchemas from '../modules/notifications/notifications.schemas.js';
 import * as creditsSchemas from '../modules/credits/credits.schemas.js';
+import * as openReqSchemas from '../modules/open-requests/open-requests.schemas.js';
 import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
 
@@ -5095,6 +5096,182 @@ registry.registerPath({
   responses: { 200: json(AdminCredits, 'Credits'), ...adminErrors(400, 404, 409) },
 });
 
+// ---------------------------------------------------------------------------
+// Module 15d: Open client requests (/v1/open-requests) — plans/15d-open-requests.md
+// ---------------------------------------------------------------------------
+const OPENREQ_TAGS = ['Open requests'];
+const MyOpenRequest = registry.register('MyOpenRequest', openReqSchemas.myRequest);
+const MyOpenRequestDetail = registry.register(
+  'MyOpenRequestDetail',
+  openReqSchemas.myRequestDetail,
+);
+const OpenRequestCard = registry.register('OpenRequestCard', openReqSchemas.requestCard);
+const UnlockedRequest = registry.register('UnlockedRequest', openReqSchemas.unlockedRequest);
+const OpenRequestFeed = registry.register('OpenRequestFeed', openReqSchemas.feedResponse);
+const OpenRequestHome = registry.register('OpenRequestHome', openReqSchemas.homeResponse);
+const openReqId = { params: openReqSchemas.requestParams };
+const orClientOnly = ' Clients only (advocates → 403).';
+const advOnly = ' Verified advocates only (else 403 ADVOCATE_NOT_VERIFIED; clients 403).';
+registry.registerPath({
+  method: 'post',
+  path: '/v1/open-requests',
+  tags: OPENREQ_TAGS,
+  summary: 'Ask for an advocate',
+  description:
+    'Live at once for verified advocates nearby. Open for 24 hours (today), 3 days (this_week) or ' +
+    '7 days (flexible). lat / lng are rounded to about 1 km before saving and never shown. A phone ' +
+    'number, email or link in the text → 422 CONTACT_IN_TEXT. At most 2 open and 3 new a day (429 ' +
+    'OPEN_REQUEST_LIMIT_REACHED, details.scope open | day). After 2 requests removed by a moderator ' +
+    '→ 403 OPEN_REQUESTS_PAUSED with details.until. Accepts Idempotency-Key.' +
+    orClientOnly,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(openReqSchemas.createRequestBody) },
+  responses: { 201: json(MyOpenRequestDetail, 'Posted'), ...errors(400, 401, 403, 422, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/open-requests/mine',
+  tags: OPENREQ_TAGS,
+  summary: 'My requests',
+  description: 'Newest first. status: active, ended or all.' + orClientOnly,
+  security: secured,
+  request: { query: openReqSchemas.mineQuery },
+  responses: { 200: json(page(MyOpenRequest), 'Requests'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/open-requests/mine/{id}',
+  tags: OPENREQ_TAGS,
+  summary: 'One of my requests, with the advocates who accepted',
+  description:
+    'Each has a chatThreadId: the client can chat with every one of them.' + orClientOnly,
+  security: secured,
+  request: openReqId,
+  responses: { 200: json(MyOpenRequestDetail, 'Request'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/open-requests/{id}',
+  tags: OPENREQ_TAGS,
+  summary: 'Change my request',
+  description: 'Until the first advocate accepts; then 409 OPEN_REQUEST_LOCKED.' + orClientOnly,
+  security: secured,
+  request: { ...openReqId, ...body(openReqSchemas.updateRequestBody) },
+  responses: { 200: json(MyOpenRequestDetail, 'Saved'), ...errors(400, 401, 403, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/open-requests/{id}/close',
+  tags: OPENREQ_TAGS,
+  summary: 'Close my request',
+  description:
+    'advocateId is optional, only with found_advocate, and must have accepted (else 422 ' +
+    'ADVOCATE_NOT_IN_REQUEST). The chats stay open.' +
+    orClientOnly,
+  security: secured,
+  request: { ...openReqId, ...body(openReqSchemas.closeRequestBody) },
+  responses: { 200: json(MyOpenRequestDetail, 'Closed'), ...errors(400, 401, 403, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/open-requests/feed',
+  tags: OPENREQ_TAGS,
+  summary: 'Open client requests near me',
+  description:
+    'Matched from my live location (sharing on, under 30 minutes old), else my chamber; with neither, ' +
+    'locationNeeded is true. matterType: several, comma separated. Ones I accepted or dismissed, full ' +
+    'ones and clients I already talk to are left out. hidden=true lists only what I hid.' +
+    advOnly,
+  security: secured,
+  request: { query: openReqSchemas.feedQuery },
+  responses: { 200: json(OpenRequestFeed, 'Requests'), ...errors(400, 401, 403, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/open-requests/home',
+  tags: OPENREQ_TAGS,
+  summary: 'Home carousel',
+  description: 'The newest 10 within 10 km, how many there are, and my credits.' + advOnly,
+  security: secured,
+  responses: { 200: json(OpenRequestHome, 'Carousel'), ...errors(401, 403, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/open-requests/accepted',
+  tags: OPENREQ_TAGS,
+  summary: 'Requests I accepted',
+  description: 'Latest first, also after they ended.' + advOnly,
+  security: secured,
+  request: { query: openReqSchemas.acceptedQuery },
+  responses: { 200: json(page(UnlockedRequest), 'Accepted'), ...errors(400, 401, 403, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/open-requests/{id}',
+  tags: OPENREQ_TAGS,
+  summary: 'One request',
+  description:
+    'Before accepting: no client name, no exact place. After accepting: also client, chatThreadId, ' +
+    'leadId and consultationId. Never a phone or email. Not open for me any more → 404.' +
+    advOnly,
+  security: secured,
+  request: openReqId,
+  responses: {
+    200: json(z.union([OpenRequestCard, UnlockedRequest]), 'Request'),
+    ...errors(400, 401, 403, 404, 429),
+  },
+});
+for (const [method, path, summary, note, ok] of [
+  [
+    'post',
+    'hide',
+    'Hide a request',
+    'Leaves the main list; still listed with hidden=true and can still be accepted.',
+    200,
+  ],
+  ['delete', 'hide', 'Unhide a request', 'Back in the main list.', 200],
+  [
+    'post',
+    'dismiss',
+    'Not interested',
+    'Gone for good: 404 from now on, it can’t be accepted.',
+    204,
+  ],
+] as const) {
+  registry.registerPath({
+    method,
+    path: `/v1/open-requests/{id}/${path}`,
+    tags: OPENREQ_TAGS,
+    summary,
+    description: note + ' Already accepted → 409 OPEN_REQUEST_STATE_CONFLICT.' + advOnly,
+    security: secured,
+    request: openReqId,
+    responses: {
+      ...(ok === 200 ? { 200: json(OpenRequestCard, 'Saved') } : { 204: { description: 'Done' } }),
+      ...errors(400, 401, 403, 404, 409),
+    },
+  });
+}
+registry.registerPath({
+  method: 'post',
+  path: '/v1/open-requests/{id}/accept',
+  tags: OPENREQ_TAGS,
+  summary: 'Accept: use credits, unlock the client, open the chat',
+  description:
+    'credits = the costCredits the app showed. One step: credits used, client unlocked, lead and ' +
+    'chat created. Accepting again costs nothing (200). 409: OPEN_REQUEST_FULL (3 already accepted, ' +
+    'not charged), CREDITS_INSUFFICIENT, PRICE_CHANGED, ALREADY_IN_CONTACT, ' +
+    'OPEN_REQUEST_STATE_CONFLICT (ended). Accepts Idempotency-Key.' +
+    advOnly,
+  security: secured,
+  request: { ...openReqId, ...idempotencyHeader, ...body(openReqSchemas.acceptBody) },
+  responses: {
+    201: json(UnlockedRequest, 'Accepted'),
+    200: json(UnlockedRequest, 'Already accepted'),
+    ...errors(400, 401, 403, 404, 409, 429),
+  },
+});
+
 export function buildOpenApiDocument() {
   return addSuspendedResponses(
     new OpenApiGeneratorV3(registry.definitions).generateDocument({
@@ -5116,6 +5293,8 @@ export function buildOpenApiDocument() {
           'Message after an edit or a delete: replace it by id), `chat:thread { threadId }` ' +
           '(refetch that chat), and after `chat:join`: `chat:read { threadId, userId, upToMessageId }`, ' +
           '`chat:typing { threadId, userId, typing }`; ' +
+          'open requests: `open_request:updated { requestId, status }` (the client and the advocates who ' +
+          'accepted); `me:changed { fields: ["credits"] }` (the advocate’s credits changed); ' +
           'careers: `jobs:updated { jobId }` (to the poster: approved, rejected, removed, expired, or an ' +
           'application came in / was withdrawn), `application:updated { applicationId, jobId, status }` (to ' +
           'the applicant); ' +

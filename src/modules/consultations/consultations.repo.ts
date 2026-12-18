@@ -168,13 +168,17 @@ export async function countOpen(db: Executor, clientId: string): Promise<number>
   return Number(row.n);
 }
 
-/** Requests made since `since`, oldest first (the first one tells when a slot frees up). */
+/**
+ * Requests made since `since`, oldest first (the first one tells when a slot frees up). Those an
+ * accepted open request created (Module 15d) are not the client's own and don't count.
+ */
 export async function createdSince(db: Executor, clientId: string, since: Date) {
   return db
     .selectFrom('consultation_requests')
     .select(['created_at'])
     .where('client_id', '=', clientId)
     .where('created_at', '>', since)
+    .where('open_request_id', 'is', null)
     .orderBy('created_at', 'asc')
     .execute();
 }

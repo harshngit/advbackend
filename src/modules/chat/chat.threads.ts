@@ -51,6 +51,7 @@ export const pairKey = (clientId: string, advocateId: string) => `${clientId}:${
 export async function openConsultationThread(
   trx: Executor,
   c: { consultationId: string; clientId: string; advocateId: string },
+  line = 'Consultation accepted',
 ): Promise<string> {
   const key = pairKey(c.clientId, c.advocateId);
   await trx
@@ -78,7 +79,7 @@ export async function openConsultationThread(
     .set({ chat_thread_id: id })
     .where('id', '=', c.consultationId)
     .execute();
-  await systemMessage(trx, id, 'Consultation accepted');
+  await systemMessage(trx, id, line);
   return id;
 }
 

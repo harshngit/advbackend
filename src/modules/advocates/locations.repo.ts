@@ -7,7 +7,7 @@ import type { Executor } from '../auth/auth.repo.js';
 /**
  * Advocate locations (plans/14-nearby.md). PostGIS only: live rows in `advocate_locations`,
  * chamber points on `advocate_profiles`. No coordinates ever leave this file except through
- * `findSosCandidates`, which Module 11 uses server-side only.
+ * `findSosCandidates` (Module 11) and `matchPoint` (Module 15d), both used server-side only.
  */
 
 const freshCutoff = (minutes: number = NEARBY.liveFreshMinutes) =>
@@ -79,6 +79,20 @@ const effectiveLocation = sql<string | null>`case
 /** Distance bucket: 1 = within 0.5 km, 2 = within 1 km, ... (distanceKm = bucket × 0.5). */
 const bucketOf = (from: RawBuilder<string>) =>
   sql<number>`greatest(1, ceil(ST_Distance(${effectiveLocation}, ${from}) / ${NEARBY.roundStepKm * 1000}::float8))::int`;
+
+/** My own effective point, to match open client requests (never sent to anyone). */
+export async function matchPoint(db: Executor, advocateId: string): Promise<LatLng | null> {
+  const row = await db
+    .selectFrom('advocate_profiles as ap')
+    .leftJoin('advocate_locations as al', 'al.advocate_id', 'ap.user_id')
+    .select([
+      sql<number | null>`ST_Y((${effectiveLocation})::geometry)`.as('lat'),
+      sql<number | null>`ST_X((${effectiveLocation})::geometry)`.as('lng'),
+    ])
+    .where('ap.user_id', '=', advocateId)
+    .executeTakeFirst();
+  return row && row.lat !== null && row.lng !== null ? { lat: row.lat, lng: row.lng } : null;
+}
 
 export interface DirectoryRow {
   id: string;
@@ -254,9 +268,8 @@ export interface SearchFilter extends DirectoryFilters {
 
 /** GET /v1/advocates/search: every verified advocate (available or not), by name. */
 export async function search(db: Executor, f: SearchFilter) {
-  const filtered = withFilters(directory(db, f.me, f.from), f).$if(
-    f.available !== undefined,
-    (q) => q.where('ap.available', '=', f.available!),
+  const filtered = withFilters(directory(db, f.me, f.from), f).$if(f.available !== undefined, (q) =>
+    q.where('ap.available', '=', f.available!),
   );
   return byName(db, filtered, f);
 }
