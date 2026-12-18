@@ -12,6 +12,7 @@ import {
   removeRequestTx,
   reportedRequest,
 } from '../open-requests/open-requests.reports.js';
+import { announceProxyRemoved, removeProxyTx, reportedProxy } from '../proxy/proxy.service.js';
 import { releaseUnlessReported } from './reports.repo.js';
 import {
   REPORT_TARGETS,
@@ -137,6 +138,7 @@ async function detail(id: string): Promise<ReportDetail> {
     message: t === 'message' ? await reportedMessage(r) : null,
     job: t === 'job' ? await reportedJob(r.target_id) : null,
     openRequest: t === 'open_request' ? await reportedRequest(r.target_id) : null,
+    proxyRequest: t === 'proxy_request' ? await reportedProxy(r.target_id) : null,
   };
 }
 
@@ -206,7 +208,10 @@ export async function resolveReport(
     let threadId: string | null = null;
     let poster: string | null = null;
     let request: Awaited<ReturnType<typeof removeRequestTx>> = null;
-    if (body.action === 'remove' && r.target_type === 'open_request') {
+    let proxy: Awaited<ReturnType<typeof removeProxyTx>> = null;
+    if (body.action === 'remove' && r.target_type === 'proxy_request') {
+      proxy = await removeProxyTx(trx, r.target_id);
+    } else if (body.action === 'remove' && r.target_type === 'open_request') {
       request = await removeRequestTx(trx, r.target_id, body.note || 'Reported by users.', actor);
     } else if (body.action === 'remove' && r.target_type === 'job') {
       poster = await removeJobTx(trx, r.target_id, body.note || 'Reported by users.', actor);
@@ -235,8 +240,9 @@ export async function resolveReport(
       ip: actor.ip,
       meta: { targetType: r.target_type, targetId: r.target_id, reports: closing.length },
     });
-    return { threadId, poster, request, targetId: r.target_id };
+    return { threadId, poster, request, proxy, targetId: r.target_id };
   });
+  if (removed.proxy) await announceProxyRemoved(removed.proxy);
   if (removed.request) await announceRemoved(removed.request);
   if (removed.threadId) await announceById(removed.threadId, removed.targetId);
   if (removed.poster) await tellRemoved(removed.poster, removed.targetId);

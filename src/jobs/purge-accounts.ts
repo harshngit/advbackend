@@ -7,6 +7,7 @@ import type { Executor } from '../modules/auth/auth.repo.js';
 import { eraseCvsOfPoster } from '../modules/careers/careers.applications.js';
 import { repairGroupOwners } from '../modules/chat/chat.groups.js';
 import { deleteEmptyThreads, eraseMessagesOf } from '../modules/chat/chat.threads.js';
+import { releaseAcceptedBy } from '../modules/proxy/proxy.service.js';
 import { summarizeIncidentsOf } from '../modules/sos/sos.retention.js';
 
 /**
@@ -90,6 +91,8 @@ async function eraseAccount(
   const sosSummaries = await summarizeIncidentsOf(trx, id);
   // CVs other people sent to their job listings (the listings cascade with the user).
   await eraseCvsOfPoster(trx, id);
+  // Proxy requests they accepted reopen (or count as done); theirs go with the user row.
+  await releaseAcceptedBy(trx, id);
   const threads = await eraseMessagesOf(trx, id);
   await trx.deleteFrom('users').where('id', '=', id).execute();
   const emptyThreads = await deleteEmptyThreads(trx, threads);

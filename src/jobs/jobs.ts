@@ -25,6 +25,7 @@ import { PENDING_MAX_AGE_HOURS, runFileCleanup } from '../modules/files/files.cl
 import { runVerificationOverdue } from '../modules/notifications/admin-notify.js';
 import { runCourtSyncJob } from '../modules/courts/sync/run.js';
 import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
+import { countProxyToPurge, purgeProxy } from '../modules/proxy/proxy.service.js';
 import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
 import {
   countConsultationsToPurge,
@@ -163,6 +164,17 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     run: async (mode) => {
       if (mode === 'report') return countOpenRequestsToPurge();
       return purgeOpenRequests();
+    },
+  },
+  {
+    name: 'purge.proxy',
+    description: 'Erase proxy requests 180 days after their hearing time once they ended',
+    schedule: { kind: 'daily', at: '03:55' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return countProxyToPurge();
+      return purgeProxy();
     },
   },
   {

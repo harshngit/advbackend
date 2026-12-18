@@ -445,6 +445,7 @@ export interface DiaryEvents {
   kind: string;
   note: string | null;
   place: string | null;
+  proxy_request_id: string | null;
   remind_before_min: Generated<number[]>;
   starts_at: Timestamp;
   title: string;
@@ -907,18 +908,27 @@ export interface ProxyRequests {
   accepted_by: string | null;
   cancelled_at: Timestamp | null;
   case_id: string | null;
+  case_no_enc: string | null;
+  case_title_enc: string | null;
+  case_type: string | null;
   completed_at: Timestamp | null;
   court_id: string;
+  courtroom: string | null;
   created_at: Generated<Timestamp>;
   fee_paise: Int8 | null;
+  hearing_id: string | null;
   id: Generated<string>;
   instructions: string | null;
   item_no: number | null;
   kind: string;
   matter: string;
   needed_at: Timestamp;
+  no_show_at: Timestamp | null;
   notified_count: Generated<number>;
+  released_count: Generated<number>;
+  removed_at: Timestamp | null;
   requested_by: string;
+  stage: string | null;
   status: Generated<string>;
   updated_at: Generated<Timestamp>;
 }

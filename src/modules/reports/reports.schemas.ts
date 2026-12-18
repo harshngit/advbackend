@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 /** Admin side of user reports (plans/16-chat.md). */
-export const REPORT_TARGETS = ['message', 'job', 'open_request'] as const;
+export const REPORT_TARGETS = ['message', 'job', 'open_request', 'proxy_request'] as const;
 
 export const reportParams = z.object({ id: z.string().uuid() });
 
@@ -90,6 +90,23 @@ export const reportDetailSchema = reportSchema.extend({
     .describe(
       'targetType open_request: the request as it is now. remove = taken down as fake; every ' +
         'advocate who accepted gets their credits back.',
+    ),
+  proxyRequest: z
+    .object({
+      id: z.string().uuid(),
+      status: z.enum(['open', 'accepted', 'completed', 'cancelled', 'expired', 'no_show']),
+      kind: z.enum(['pass_over', 'appearance', 'mention']),
+      neededAt: z.string().datetime(),
+      court: z.object({ id: z.string().uuid(), name: z.string() }),
+      stage: z.string().nullable(),
+      matter: z.string(),
+      feePaise: z.number().int().nullable(),
+      requester: named,
+    })
+    .nullable()
+    .describe(
+      'targetType proxy_request: what a matching advocate sees before accepting (never the case ' +
+        'details or instructions). remove = cancelled; both sides told.',
     ),
 });
 export type ReportDetail = z.infer<typeof reportDetailSchema>;

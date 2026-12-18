@@ -24,6 +24,7 @@ import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
 import * as careersSchemas from '../modules/careers/careers.schemas.js';
 import * as chatSchemas from '../modules/chat/chat.schemas.js';
+import * as proxySchemas from '../modules/proxy/proxy.schemas.js';
 import * as clientSchemas from '../modules/client/client.schemas.js';
 import * as consultationsSchemas from '../modules/consultations/consultations.schemas.js';
 import * as leadsSchemas from '../modules/leads/leads.schemas.js';
@@ -4699,6 +4700,154 @@ registry.registerPath({
   request: chatId,
   responses: { ...noContent, ...errors(400, 401, 403, 404) },
 });
+// --- Module 18a: proxy counsel -------------------------------------------------------------
+const PROXY_TAGS = ['Proxy counsel'];
+const proxyId = { params: proxySchemas.proxyParams };
+const proxyNote =
+  ' Verified advocates only (client 403, unverified 403 ADVOCATE_NOT_VERIFIED). Not visible → 404.';
+const ProxyItem = registry.register('ProxyRequest', proxySchemas.proxySchema);
+registry.registerPath({
+  method: 'get',
+  path: '/v1/proxy-requests',
+  tags: PROXY_TAGS,
+  summary: 'Proxy requests: near (open ones I can take) or mine',
+  description:
+    'scope=near: open requests whose court matches me (my primary court, within 10 km of the ' +
+    'court, or the same district when the court has no point), not blocked either way; soonest ' +
+    'first. locationNeeded: true when I have neither a primary court nor a location. scope=mine: ' +
+    'requested or accepted by me (role=), newest first. Before accepting, details is null (no case ' +
+    'number, title, courtroom, item or instructions).' +
+    proxyNote,
+  security: secured,
+  request: { query: proxySchemas.listProxyQuery },
+  responses: {
+    200: json(
+      z.object({
+        items: z.array(ProxyItem),
+        nextCursor: z.string().nullable(),
+        locationNeeded: z.boolean(),
+      }),
+      'Proxy requests',
+    ),
+    ...errors(400, 401, 403),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/proxy-requests',
+  tags: PROXY_TAGS,
+  summary: 'Request a proxy (from a hearing or by hand)',
+  description:
+    'hearingId (one of my hearings) prefills court, date (11:00 India time unless neededAt is ' +
+    'sent), stage, case type, courtroom, item no. and, with shareCaseDetails (default true), the ' +
+    'case number and title (encrypted; shown to the responder only after accepting). Otherwise ' +
+    'courtId and neededAt are required. neededAt: 30 min to 60 days ahead (422 ' +
+    'NEEDED_AT_OUT_OF_RANGE). Case without a court → 422 CASE_HAS_NO_COURT. Max 10 running (422 ' +
+    'TOO_MANY_PROXY_REQUESTS), 10 a day (429). feePaise: display only, null = mutual favour. ' +
+    'Matching available advocates (max 30) get push proxy.nearby (generic). Accepts ' +
+    'Idempotency-Key.' +
+    proxyNote,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(proxySchemas.createProxyBody) },
+  responses: { 201: json(ProxyItem, 'New request'), ...errors(400, 401, 403, 404, 422, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/proxy-requests/{id}',
+  tags: PROXY_TAGS,
+  summary: 'One proxy request',
+  description:
+    'Requester and responder see details (case number, title, courtroom, item, instructions, ' +
+    'chatThreadId); a matching advocate sees the open request without details.' +
+    proxyNote,
+  security: secured,
+  request: proxyId,
+  responses: { 200: json(ProxyItem, 'Proxy request'), ...errors(401, 403, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/proxy-requests/{id}',
+  tags: PROXY_TAGS,
+  summary: 'Edit an open request (requester)',
+  description: 'Only while open (409 PROXY_NOT_OPEN: release it first).' + proxyNote,
+  security: secured,
+  request: { ...proxyId, ...body(proxySchemas.patchProxyBody) },
+  responses: { 200: json(ProxyItem, 'Proxy request'), ...errors(400, 401, 403, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/proxy-requests/{id}/accept',
+  tags: PROXY_TAGS,
+  summary: 'Accept (first accept wins)',
+  description:
+    'Row-locked: a second accept → 409 PROXY_TAKEN; not open → 409 PROXY_NOT_OPEN; own → 422 ' +
+    'CANNOT_ACCEPT_OWN. Adds a diary appointment with a reminder 60 min before, opens (or reuses) ' +
+    'the direct chat with the requester with a system line, pushes proxy.accepted to the requester, ' +
+    'socket proxy:updated { id, status } to both. 10 a day (429). Accepts Idempotency-Key.' +
+    proxyNote,
+  security: secured,
+  request: { ...proxyId, ...idempotencyHeader },
+  responses: { 200: json(ProxyItem, 'Accepted'), ...errors(401, 403, 404, 409, 422, 429) },
+});
+for (const [path, summary, description] of [
+  [
+    'release',
+    'Release the responder (requester): back to open',
+    'Accepted and before its time. The responder’s diary entry and reminder go; they get push ' +
+      'proxy.updated; the request is pushed again to matching advocates not told before. 5 a day.',
+  ],
+  [
+    'withdraw',
+    'Withdraw (responder): back to open',
+    'Until 2 h before (409 TOO_LATE_TO_WITHDRAW). Diary entry and reminder go; the requester gets ' +
+      'proxy.updated. 5 a day.',
+  ],
+  [
+    'cancel',
+    'Cancel (requester)',
+    'Open or accepted, before its time. The responder’s diary entry and reminder go; the chat stays.',
+  ],
+  [
+    'complete',
+    'Mark done (requester)',
+    'Accepted, after its time. Otherwise done automatically 48 h after.',
+  ],
+  [
+    'no-show',
+    'Mark not attended (requester)',
+    'Accepted, within 48 h after its time. Recorded only (no rating, no penalty).',
+  ],
+] as const) {
+  registry.registerPath({
+    method: 'post',
+    path: `/v1/proxy-requests/{id}/${path}`,
+    tags: PROXY_TAGS,
+    summary,
+    description: `${description} Wrong state → 409 PROXY_STATE; not yours → 404.${proxyNote}`,
+    security: secured,
+    request: proxyId,
+    responses: { 200: json(ProxyItem, 'Proxy request'), ...errors(401, 403, 404, 409, 429) },
+  });
+}
+registry.registerPath({
+  method: 'post',
+  path: '/v1/proxy-requests/{id}/report',
+  tags: PROXY_TAGS,
+  summary: 'Report a proxy request',
+  description:
+    'Anyone who can see it except the requester (422 CANNOT_REPORT_OWN). Reasons include ' +
+    'solicitation. Moderators see only the pre-accept fields. Reporting again returns the first ' +
+    'report (200). 20 a day.' +
+    proxyNote,
+  security: secured,
+  request: { ...proxyId, ...body(proxySchemas.reportProxyBody) },
+  responses: {
+    201: json(z.object({ reportId: z.string().uuid() }), 'Reported'),
+    200: json(z.object({ reportId: z.string().uuid() }), 'Already reported'),
+    ...errors(400, 401, 403, 404, 422, 429),
+  },
+});
+
 const chatMessageId = { params: chatSchemas.messageParams };
 registry.registerPath({
   method: 'patch',

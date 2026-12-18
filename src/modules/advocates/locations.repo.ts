@@ -355,3 +355,54 @@ export async function findSosCandidates(
     .limit(f.limit)
     .execute();
 }
+
+/**
+ * Module 18a: does the advocate (aliases `ap`, `al`) match a proxy request's court (alias `c`,
+ * request alias `r`)? Primary court = that court, OR their point within `km` of the court, OR the
+ * same district when the court has no point.
+ */
+export function proxyMatchSql(km: number): RawBuilder<boolean> {
+  return sql<boolean>`(ap.primary_court_id = r.court_id
+    or (c.location is not null and ST_DWithin(${effectiveLocation}, c.location, ${km * 1000}::float8))
+    or (c.location is null and c.district is not null and c.district =
+        (select pc.district from courts pc where pc.id = ap.primary_court_id)))`;
+}
+
+/** Whole km from the advocate's point to the court (null if either is unknown). */
+export const proxyDistanceSql = sql<number | null>`case
+  when c.location is null or ${effectiveLocation} is null then null
+  else round(ST_Distance(${effectiveLocation}, c.location) / 1000)::int end`;
+
+/**
+ * Module 18a push: verified, available advocates matching a proxy request's court, not the
+ * requester, not blocked either way (nor of the other test/real world); primary-court matches
+ * first, then nearest.
+ */
+export async function findProxyCandidates(
+  db: Executor,
+  f: { requestId: string; requester: string; km: number; limit: number },
+): Promise<string[]> {
+  const rows = await db
+    .selectFrom('advocate_profiles as ap')
+    .innerJoin('users as u', 'u.id', 'ap.user_id')
+    .leftJoin('advocate_locations as al', 'al.advocate_id', 'ap.user_id')
+    .innerJoin('proxy_requests as r', (j) => j.on('r.id', '=', f.requestId))
+    .innerJoin('courts as c', 'c.id', 'r.court_id')
+    .select('u.id')
+    .where('ap.status', '=', 'verified')
+    .where('ap.available', '=', true)
+    .where('u.status', '=', 'active')
+    .where('u.deleted_at', 'is', null)
+    .where('u.deletion_requested_at', 'is', null)
+    .where('u.id', '!=', f.requester)
+    .where(notBlockedSql(f.requester, 'u.id'))
+    .where(proxyMatchSql(f.km))
+    .orderBy(
+      sql`case when ap.primary_court_id = r.court_id then 0
+        else coalesce(ST_Distance(${effectiveLocation}, c.location), 1e12) end`,
+    )
+    .orderBy('u.id')
+    .limit(f.limit)
+    .execute();
+  return rows.map((r) => r.id);
+}

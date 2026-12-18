@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { runProxyTick } from '../modules/proxy/proxy.service.js';
 import { env } from '../config/env.js';
 import { db } from '../db/kysely.js';
 import { logger } from '../lib/logger.js';
@@ -101,6 +102,13 @@ export async function consultationsTick() {
   );
 }
 
+/** Proxy requests (Module 18a), every 5 min: expiry at the hearing time, auto-complete. */
+export async function proxyTick() {
+  return withLock('proxy', 4 * 60_000, () =>
+    recorded('proxy', async () => ({ ...(await runProxyTick()) })),
+  );
+}
+
 /** Open client requests (Module 15d), every 5 min. */
 export async function openRequestsTick() {
   return withLock('open-requests', 4 * 60_000, () =>
@@ -171,6 +179,7 @@ export function startRunner(): void {
   every(SOS_STALE_MS, 'sos-stale', sosStaleTick);
   every(CONSULTATIONS_EVERY_MS, 'consultations', consultationsTick);
   every(OPEN_REQUESTS_EVERY_MS, 'open-requests', openRequestsTick);
+  every(OPEN_REQUESTS_EVERY_MS, 'proxy', proxyTick);
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {
     running = remindersTick().catch((err: unknown) =>
