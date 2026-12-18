@@ -25,6 +25,7 @@ import { PENDING_MAX_AGE_HOURS, runFileCleanup } from '../modules/files/files.cl
 import { runVerificationOverdue } from '../modules/notifications/admin-notify.js';
 import { runCourtSyncJob } from '../modules/courts/sync/run.js';
 import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
+import { countFeedToPurge, purgeFeed } from '../modules/feed/feed.service.js';
 import { countProxyToPurge, purgeProxy } from '../modules/proxy/proxy.service.js';
 import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
 import {
@@ -175,6 +176,19 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     run: async (mode) => {
       if (mode === 'report') return countProxyToPurge();
       return purgeProxy();
+    },
+  },
+  {
+    name: 'purge.feed',
+    description:
+      'Erase posts / comments 30 days after their author deleted them (180 days after a moderator ' +
+      'removed them), sent digest items after 7 days, declined connections after 30 days',
+    schedule: { kind: 'daily', at: '04:05' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return countFeedToPurge();
+      return purgeFeed();
     },
   },
   {

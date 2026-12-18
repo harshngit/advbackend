@@ -24,6 +24,7 @@ import * as enrolSchemas from '../modules/enrolment/enrolment.schemas.js';
 import * as filesSchemas from '../modules/files/files.schemas.js';
 import * as careersSchemas from '../modules/careers/careers.schemas.js';
 import * as chatSchemas from '../modules/chat/chat.schemas.js';
+import * as feedSchemas from '../modules/feed/feed.schemas.js';
 import * as proxySchemas from '../modules/proxy/proxy.schemas.js';
 import * as clientSchemas from '../modules/client/client.schemas.js';
 import * as consultationsSchemas from '../modules/consultations/consultations.schemas.js';
@@ -4846,6 +4847,182 @@ registry.registerPath({
     200: json(z.object({ reportId: z.string().uuid() }), 'Already reported'),
     ...errors(400, 401, 403, 404, 422, 429),
   },
+});
+
+// --- Module 18b: network feed ------------------------------------------------------------------
+const FEED_TAGS = ['Network feed'];
+const feedId = { params: feedSchemas.idParams };
+const feedGateNote =
+  ' FEED_MODE: off → 404; test → test accounts only (others 404); on → everyone. Clients 403.';
+const feedRead = ' Any advocate (verified or not).' + feedGateNote;
+const feedAct = ' Verified advocates only (403 ADVOCATE_NOT_VERIFIED).' + feedGateNote;
+const PostItem = registry.register('Post', feedSchemas.postSchema);
+const CommentItem = registry.register('PostComment', feedSchemas.commentSchema);
+const PersonItem = registry.register('NetworkPerson', feedSchemas.personSchema);
+const listOf = (item: z.ZodTypeAny, d: string) =>
+  json(z.object({ items: z.array(item), nextCursor: z.string().nullable() }), d);
+const reported = {
+  201: json(z.object({ reportId: z.string().uuid() }), 'Reported'),
+  200: json(z.object({ reportId: z.string().uuid() }), 'Already reported'),
+};
+registry.registerPath({
+  method: 'get',
+  path: '/v1/feed',
+  tags: FEED_TAGS,
+  summary: 'Feed: for_you / following / district_court, newest first',
+  description:
+    'for_you: every visible post. following: people I follow. district_court: posts made from ' +
+    "courts in my primary court's district (empty without a primary court). ?tag= filters. Blocked " +
+    'either way and the other world (test / real) are left out. Hidden posts show only to their ' +
+    'author (underReview).' +
+    feedRead,
+  security: secured,
+  request: { query: feedSchemas.feedQuery },
+  responses: { 200: listOf(PostItem, 'Posts'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/feed/guidelines',
+  tags: FEED_TAGS,
+  summary: 'Community guidelines (placeholder text) + the version I accepted',
+  description: feedRead,
+  security: secured,
+  responses: {
+    200: json(feedSchemas.guidelinesSchema, 'Guidelines'),
+    ...errors(401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/posts',
+  tags: FEED_TAGS,
+  summary: 'Post (text, up to 4 photos, tags)',
+  description:
+    'No editing, no reposts. body ≤ 3,000 or at least one photo (post_media upload of mine; ' +
+    'videos → 403 PREMIUM_REQUIRED). The first post (and the first after the guidelines change) ' +
+    'needs guidelinesAccepted: true, else 422 GUIDELINES_NOT_ACCEPTED { version }. Refused (422): ' +
+    'CONTACT_DETAILS_NOT_ALLOWED (phone, email), ID_NUMBERS_NOT_ALLOWED (Aadhaar, PAN), ' +
+    'LANGUAGE_NOT_ALLOWED, FEES_NOT_ALLOWED_IN_POSTS. 10 a day (429). Stored as plain text. ' +
+    'Accepts Idempotency-Key.' +
+    feedAct,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(feedSchemas.createPostBody) },
+  responses: { 201: json(PostItem, 'New post'), ...errors(400, 401, 403, 404, 409, 422, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/posts/{id}',
+  tags: FEED_TAGS,
+  summary: 'One post',
+  description: 'Not visible (blocked, deleted, removed, hidden unless mine) → 404.' + feedRead,
+  security: secured,
+  request: feedId,
+  responses: { 200: json(PostItem, 'Post'), ...errors(401, 403, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/posts/{id}',
+  tags: FEED_TAGS,
+  summary: 'Delete my post',
+  description: 'Author only (else 404).' + feedAct,
+  security: secured,
+  request: feedId,
+  responses: { ...noContent, ...errors(401, 403, 404) },
+});
+for (const [method, path, summary, description] of [
+  ['post', 'like', 'Like (idempotent)', 'Published posts only. 200 a hour (429).'],
+  ['delete', 'like', 'Unlike (idempotent)', ''],
+  ['post', 'save', 'Save (idempotent)', ''],
+  ['delete', 'save', 'Unsave (idempotent)', ''],
+] as const) {
+  registry.registerPath({
+    method,
+    path: `/v1/posts/{id}/${path}`,
+    tags: FEED_TAGS,
+    summary,
+    description: description + feedAct,
+    security: secured,
+    request: feedId,
+    responses: { ...noContent, ...errors(401, 403, 404, 429) },
+  });
+}
+registry.registerPath({
+  method: 'get',
+  path: '/v1/posts/{id}/likes',
+  tags: FEED_TAGS,
+  summary: 'Who liked it (newest first; blocked people left out)',
+  description: feedRead,
+  security: secured,
+  request: { ...feedId, query: feedSchemas.pageQuery },
+  responses: { 200: listOf(PersonItem, 'People'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/posts/{id}/comments',
+  tags: FEED_TAGS,
+  summary: 'Comments (flat, oldest first)',
+  description: 'Comments by people blocked either way are left out.' + feedRead,
+  security: secured,
+  request: { ...feedId, query: feedSchemas.pageQuery },
+  responses: { 200: listOf(CommentItem, 'Comments'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/posts/{id}/comments',
+  tags: FEED_TAGS,
+  summary: 'Comment',
+  description:
+    'Text ≤ 1,000. Same 422 checks as posts. 30 an hour (429). The post author gets the hourly ' +
+    'network.comments digest. Accepts Idempotency-Key.' +
+    feedAct,
+  security: secured,
+  request: { ...feedId, ...idempotencyHeader, ...body(feedSchemas.createCommentBody) },
+  responses: { 201: json(CommentItem, 'New comment'), ...errors(400, 401, 403, 404, 422, 429) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/comments/{id}',
+  tags: FEED_TAGS,
+  summary: 'Delete a comment (mine, or one on my post)',
+  description: feedAct,
+  security: secured,
+  request: feedId,
+  responses: { ...noContent, ...errors(401, 403, 404) },
+});
+for (const what of ['posts', 'comments'] as const) {
+  registry.registerPath({
+    method: 'post',
+    path: `/v1/${what}/{id}/report`,
+    tags: FEED_TAGS,
+    summary: `Report a ${what.slice(0, -1)}`,
+    description:
+      'Reasons: spam, abuse, harassment, misinformation, solicitation, other. Own → 422 ' +
+      'CANNOT_REPORT_OWN. 3 different reporters hide it until a moderator decides. 20 a day.' +
+      feedAct,
+    security: secured,
+    request: { ...feedId, ...body(feedSchemas.reportBody) },
+    responses: { ...reported, ...errors(400, 401, 403, 404, 422, 429) },
+  });
+}
+registry.registerPath({
+  method: 'get',
+  path: '/v1/users/{id}/posts',
+  tags: FEED_TAGS,
+  summary: "An advocate's posts (profile tab)",
+  description: 'Blocked either way or not an advocate → 404.' + feedRead,
+  security: secured,
+  request: { ...feedId, query: feedSchemas.pageQuery },
+  responses: { 200: listOf(PostItem, 'Posts'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/me/saved-posts',
+  tags: FEED_TAGS,
+  summary: 'My saved posts (newest save first)',
+  description: feedAct,
+  security: secured,
+  request: { query: feedSchemas.pageQuery },
+  responses: { 200: listOf(PostItem, 'Posts'), ...errors(400, 401, 403, 404) },
 });
 
 const chatMessageId = { params: chatSchemas.messageParams };

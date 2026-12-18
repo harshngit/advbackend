@@ -2,6 +2,13 @@ import { Router } from 'express';
 import { adminRouter } from './modules/admin/admin.routes.js';
 import { advocateMeRouter, advocatesRouter } from './modules/advocates/advocates.routes.js';
 import { blocksMeRouter, usersRouter } from './modules/blocks/blocks.routes.js';
+import {
+  commentsRouter,
+  feedRouter,
+  postsRouter,
+  savedPostsRouter,
+  userPostsRouter,
+} from './modules/feed/feed.routes.js';
 import { authRouter, jwksRouter, meAuthRouter } from './modules/auth/auth.routes.js';
 import { casesRouter } from './modules/cases/cases.routes.js';
 import {
@@ -39,7 +46,9 @@ apiRouter.use('/auth', authRouter);
 apiRouter.use('/me', meRouter);
 apiRouter.use('/me', meAuthRouter);
 apiRouter.use('/me/blocks', blocksMeRouter);
+apiRouter.use('/me/saved-posts', savedPostsRouter);
 apiRouter.use('/users', usersRouter);
+apiRouter.use('/users', userPostsRouter);
 apiRouter.use('/files', filesRouter);
 apiRouter.use('/advocates/me/verification', enrolmentRouter);
 apiRouter.use('/advocates/me/digital-id', myDigitalIdRouter);
@@ -62,6 +71,10 @@ apiRouter.use('/bookmarks', bookmarksRouter);
 apiRouter.use('/bar-directory', barDirectoryRouter);
 apiRouter.use('/chats', chatsRouter);
 apiRouter.use('/proxy-requests', proxyRouter);
+// Module 18b: network feed (FEED_MODE gates every route).
+apiRouter.use('/feed', feedRouter);
+apiRouter.use('/posts', postsRouter);
+apiRouter.use('/comments', commentsRouter);
 apiRouter.use('/jobs', jobsRouter);
 apiRouter.use('/resume', resumeRouter);
 apiRouter.use('/advocates', advocateResumeRouter);

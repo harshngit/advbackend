@@ -1,7 +1,14 @@
 import { z } from 'zod';
 
 /** Admin side of user reports (plans/16-chat.md). */
-export const REPORT_TARGETS = ['message', 'job', 'open_request', 'proxy_request'] as const;
+export const REPORT_TARGETS = [
+  'message',
+  'job',
+  'open_request',
+  'proxy_request',
+  'post',
+  'comment',
+] as const;
 
 export const reportParams = z.object({ id: z.string().uuid() });
 
@@ -108,5 +115,39 @@ export const reportDetailSchema = reportSchema.extend({
       'targetType proxy_request: what a matching advocate sees before accepting (never the case ' +
         'details or instructions). remove = cancelled; both sides told.',
     ),
+  post: z
+    .object({
+      id: z.string().uuid(),
+      body: z.string().nullable(),
+      tags: z.array(z.string()),
+      media: z.array(
+        z.object({
+          fileId: z.string().uuid(),
+          url: z.string().nullable(),
+          expiresAt: z.string().datetime().nullable(),
+        }),
+      ),
+      status: z.enum(['published', 'hidden', 'removed']),
+      deleted: z.boolean().describe('Deleted by its author.'),
+      author: named,
+      createdAt: z.string().datetime(),
+    })
+    .nullable()
+    .describe(
+      'targetType post: only the post (never the feed around it). hidden = 3 different users ' +
+        'reported it. remove = taken down (author told); dismiss = published again.',
+    ),
+  comment: z
+    .object({
+      id: z.string().uuid(),
+      postId: z.string().uuid(),
+      body: z.string(),
+      status: z.enum(['published', 'hidden', 'removed']),
+      deleted: z.boolean(),
+      author: named,
+      createdAt: z.string().datetime(),
+    })
+    .nullable()
+    .describe('targetType comment: only the comment. Same remove / dismiss as a post.'),
 });
 export type ReportDetail = z.infer<typeof reportDetailSchema>;

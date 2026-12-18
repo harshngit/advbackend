@@ -118,6 +118,19 @@ const schema = z
       .enum(['true', 'false', '1', '0'])
       .default('true')
       .transform((v) => v === 'true' || v === '1'),
+    // Module 18b/18c network feed: off (default; every feed / follow / connection route 404),
+    // test (only test accounts), on (everyone). Anything else = off, with a warning.
+    FEED_MODE: z
+      .string()
+      .optional()
+      .transform((v): 'off' | 'test' | 'on' => {
+        const mode = v?.trim().toLowerCase() ?? '';
+        if (mode === 'test' || mode === 'on' || mode === 'off') return mode;
+        if (mode !== '') {
+          process.emitWarning(`FEED_MODE "${v}" is not off | test | on: the feed stays off.`);
+        }
+        return 'off';
+      }),
     PURGE_MODE: z
       .string()
       .optional()

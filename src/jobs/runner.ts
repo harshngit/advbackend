@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { runNetworkDigest } from '../modules/feed/feed.service.js';
 import { runProxyTick } from '../modules/proxy/proxy.service.js';
 import { env } from '../config/env.js';
 import { db } from '../db/kysely.js';
@@ -109,6 +110,13 @@ export async function proxyTick() {
   );
 }
 
+/** Network digest (Module 18b), hourly: one push per type per user, counts only. */
+export async function networkDigestTick() {
+  return withLock('network-digest', 10 * 60_000, () =>
+    recorded('network.digest', async () => ({ ...(await runNetworkDigest()) })),
+  );
+}
+
 /** Open client requests (Module 15d), every 5 min. */
 export async function openRequestsTick() {
   return withLock('open-requests', 4 * 60_000, () =>
@@ -180,6 +188,7 @@ export function startRunner(): void {
   every(CONSULTATIONS_EVERY_MS, 'consultations', consultationsTick);
   every(OPEN_REQUESTS_EVERY_MS, 'open-requests', openRequestsTick);
   every(OPEN_REQUESTS_EVERY_MS, 'proxy', proxyTick);
+  every(60 * 60_000, 'network-digest', networkDigestTick);
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {
     running = remindersTick().catch((err: unknown) =>

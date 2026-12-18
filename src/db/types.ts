@@ -91,6 +91,8 @@ export interface AdvocateProfiles {
   created_at: Generated<Timestamp>;
   enrolment_no: string | null;
   enrolment_year: number | null;
+  feed_guidelines_accepted_at: Timestamp | null;
+  feed_guidelines_version: string | null;
   location_sharing: Generated<boolean>;
   open_to_work: Generated<boolean>;
   practice_areas: Generated<string[]>;
@@ -741,6 +743,16 @@ export interface Messages {
   updated_at: Generated<Timestamp>;
 }
 
+export interface NetworkDigestItems {
+  actor_id: string | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  post_id: string | null;
+  sent_at: Timestamp | null;
+  type: string;
+  user_id: string;
+}
+
 export interface Notes {
   body: Generated<string>;
   case_id: string | null;
@@ -868,8 +880,10 @@ export interface PostComments {
   body: string;
   created_at: Generated<Timestamp>;
   deleted_at: Timestamp | null;
+  hidden_at: Timestamp | null;
   id: Generated<string>;
   post_id: string;
+  removed_at: Timestamp | null;
   status: Generated<string>;
   updated_at: Generated<Timestamp>;
 }
@@ -887,10 +901,12 @@ export interface Posts {
   court_id: string | null;
   created_at: Generated<Timestamp>;
   deleted_at: Timestamp | null;
+  hidden_at: Timestamp | null;
   id: Generated<string>;
   is_video: Generated<boolean>;
   like_count: Generated<number>;
   media_file_ids: Generated<string[]>;
+  removed_at: Timestamp | null;
   status: Generated<string>;
   tags: Generated<string[]>;
   updated_at: Generated<Timestamp>;
@@ -1284,6 +1300,7 @@ export interface DB {
   limitation_calcs: LimitationCalcs;
   limitation_rules: LimitationRules;
   messages: Messages;
+  network_digest_items: NetworkDigestItems;
   notes: Notes;
   notification_deliveries: NotificationDeliveries;
   notification_prefs: NotificationPrefs;

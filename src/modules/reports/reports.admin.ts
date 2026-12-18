@@ -6,6 +6,13 @@ import { AppError } from '../../lib/errors.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import { removeJobTx, tellRemoved } from '../careers/careers.admin.js';
 import { announceById, eraseMessage } from '../chat/chat.edit.js';
+import {
+  announceContentRemoved,
+  removeContentTx,
+  reportedComment,
+  reportedPost,
+  restoreContentTx,
+} from '../feed/feed.service.js';
 import { signedFile } from '../files/files.service.js';
 import {
   announceRemoved,
@@ -139,6 +146,8 @@ async function detail(id: string): Promise<ReportDetail> {
     job: t === 'job' ? await reportedJob(r.target_id) : null,
     openRequest: t === 'open_request' ? await reportedRequest(r.target_id) : null,
     proxyRequest: t === 'proxy_request' ? await reportedProxy(r.target_id) : null,
+    post: t === 'post' ? await reportedPost(r.target_id) : null,
+    comment: t === 'comment' ? await reportedComment(r.target_id) : null,
   };
 }
 
@@ -178,8 +187,10 @@ export async function resolveReport(
     if (r.status !== 'open') {
       throw AppError.conflict('REPORT_ALREADY_RESOLVED', 'This report is already resolved.');
     }
+    // Posts / comments: one decision closes every open report on it (hidden ones come back).
+    const feedTarget = r.target_type === 'post' || r.target_type === 'comment';
     const closing =
-      body.action === 'remove'
+      body.action === 'remove' || feedTarget
         ? await trx
             .selectFrom('reports')
             .select(['id', 'evidence_file_id'])
@@ -209,7 +220,12 @@ export async function resolveReport(
     let poster: string | null = null;
     let request: Awaited<ReturnType<typeof removeRequestTx>> = null;
     let proxy: Awaited<ReturnType<typeof removeProxyTx>> = null;
-    if (body.action === 'remove' && r.target_type === 'proxy_request') {
+    let content: Awaited<ReturnType<typeof removeContentTx>> = null;
+    if (feedTarget) {
+      const type = r.target_type as 'post' | 'comment';
+      if (body.action === 'remove') content = await removeContentTx(trx, type, r.target_id, actor);
+      else await restoreContentTx(trx, type, r.target_id, actor);
+    } else if (body.action === 'remove' && r.target_type === 'proxy_request') {
       proxy = await removeProxyTx(trx, r.target_id);
     } else if (body.action === 'remove' && r.target_type === 'open_request') {
       request = await removeRequestTx(trx, r.target_id, body.note || 'Reported by users.', actor);
@@ -240,8 +256,9 @@ export async function resolveReport(
       ip: actor.ip,
       meta: { targetType: r.target_type, targetId: r.target_id, reports: closing.length },
     });
-    return { threadId, poster, request, proxy, targetId: r.target_id };
+    return { threadId, poster, request, proxy, content, targetId: r.target_id };
   });
+  if (removed.content) await announceContentRemoved(removed.content);
   if (removed.proxy) await announceProxyRemoved(removed.proxy);
   if (removed.request) await announceRemoved(removed.request);
   if (removed.threadId) await announceById(removed.threadId, removed.targetId);
