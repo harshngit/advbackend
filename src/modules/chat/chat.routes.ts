@@ -5,6 +5,7 @@ import { idempotency } from '../../middleware/idempotency.js';
 import { validate, type RequestSchemas } from '../../middleware/validate.js';
 import * as s from './chat.schemas.js';
 import * as edit from './chat.edit.js';
+import * as groups from './chat.groups.js';
 import * as chat from './chat.service.js';
 
 /**
@@ -133,6 +134,90 @@ chatsRouter.put(
     { ...byId, body: s.muteBody },
     asyncHandler(async (req: IdReq<{ until: string | null }>, res: Response) => {
       sendResource(res, await chat.muteThread(me(req), req.params.id, req.body.until));
+    }),
+  ),
+);
+
+// --- Module 16c: advocate group chats (clients → 403; not a member → 404) ---------------------
+const groupRoute = (schemas: RequestSchemas, ...rest: RequestHandler[]) => [
+  authenticate(),
+  allow(['advocate']),
+  validate(schemas),
+  ...rest,
+];
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const caller = (req: Request<any, any, any>): chat.Caller => {
+  const auth = requireAuth(req as Request);
+  return { userId: auth.userId, role: 'advocate', verified: auth.advStatus === 'verified' };
+};
+type MemberReq<B = unknown> = Request<{ id: string; userId: string }, unknown, B>;
+const byMember = { params: s.memberParams };
+
+chatsRouter.post(
+  '/groups',
+  groupRoute(
+    { body: s.createGroupBody },
+    idempotency(),
+    asyncHandler(async (req: Request, res: Response) => {
+      sendResource(res, await groups.createGroup(caller(req), req.body as s.CreateGroupBody), 201);
+    }),
+  ),
+);
+chatsRouter.patch(
+  '/:id/group',
+  groupRoute(
+    { ...byId, body: s.updateGroupBody },
+    asyncHandler(async (req: IdReq<s.UpdateGroupBody>, res: Response) => {
+      sendResource(res, await groups.updateGroup(caller(req), req.params.id, req.body));
+    }),
+  ),
+);
+chatsRouter.post(
+  '/:id/members',
+  groupRoute(
+    { ...byId, body: s.addMembersBody },
+    asyncHandler(async (req: IdReq<{ userIds: string[] }>, res: Response) => {
+      sendResource(res, await groups.addMembers(caller(req), req.params.id, req.body.userIds));
+    }),
+  ),
+);
+chatsRouter.delete(
+  '/:id/members/:userId',
+  groupRoute(
+    byMember,
+    asyncHandler(async (req: MemberReq, res: Response) => {
+      await groups.removeMember(caller(req), req.params.id, req.params.userId);
+      sendNoContent(res);
+    }),
+  ),
+);
+chatsRouter.put(
+  '/:id/members/:userId/role',
+  groupRoute(
+    { ...byMember, body: s.roleBody },
+    asyncHandler(async (req: MemberReq<{ role: 'admin' | 'member' }>, res: Response) => {
+      const { id, userId } = req.params;
+      sendResource(res, await groups.setRole(caller(req), id, userId, req.body.role));
+    }),
+  ),
+);
+chatsRouter.post(
+  '/:id/leave',
+  groupRoute(
+    byId,
+    asyncHandler(async (req: IdReq, res: Response) => {
+      await groups.leaveGroup(caller(req), req.params.id);
+      sendNoContent(res);
+    }),
+  ),
+);
+chatsRouter.delete(
+  '/:id',
+  groupRoute(
+    byId,
+    asyncHandler(async (req: IdReq, res: Response) => {
+      await groups.deleteGroup(caller(req), req.params.id);
+      sendNoContent(res);
     }),
   ),
 );

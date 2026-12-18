@@ -280,11 +280,13 @@ export interface ChatThreads {
   consultation_id: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
+  description: string | null;
   direct_key: string | null;
   id: Generated<string>;
   kind: string;
   last_message_at: Timestamp | null;
   pair_key: string | null;
+  photo_file_id: string | null;
   sos_incident_id: string | null;
   title: string | null;
   updated_at: Generated<Timestamp>;

@@ -28,7 +28,7 @@ const unusedFiles = () =>
   db
     .selectFrom('files as f')
     .select('f.id')
-    .where('f.purpose', 'in', ['chat', 'chat_voice'])
+    .where('f.purpose', 'in', ['chat', 'chat_voice', 'chat_group_photo'])
     .where('f.upload_status', '=', 'uploaded')
     .where('f.deleted_at', 'is', null)
     .where(
@@ -37,6 +37,7 @@ const unusedFiles = () =>
       sql<Date>`now() - make_interval(days => ${RETENTION.unusedChatFilesDays})`,
     )
     .where(sql<boolean>`not exists (select 1 from messages m where m.file_id = f.id)`)
+    .where(sql<boolean>`not exists (select 1 from chat_threads t where t.photo_file_id = f.id)`)
     .where(sql<boolean>`not exists (select 1 from reports r where r.evidence_file_id = f.id)`);
 
 export async function countChatToPurge() {

@@ -5,6 +5,7 @@ import { logger } from '../lib/logger.js';
 import { insertAudit } from '../modules/audit/audit.repo.js';
 import type { Executor } from '../modules/auth/auth.repo.js';
 import { eraseCvsOfPoster } from '../modules/careers/careers.applications.js';
+import { repairGroupOwners } from '../modules/chat/chat.groups.js';
 import { deleteEmptyThreads, eraseMessagesOf } from '../modules/chat/chat.threads.js';
 import { summarizeIncidentsOf } from '../modules/sos/sos.retention.js';
 
@@ -73,6 +74,7 @@ export async function purgeAccounts(): Promise<{ purged: number; failed: number 
         const threads = await eraseMessagesOf(trx, id);
         await trx.deleteFrom('users').where('id', '=', id).execute();
         const emptyThreads = await deleteEmptyThreads(trx, threads);
+        await repairGroupOwners(trx, threads);
         await insertAudit(trx, {
           actorType: 'system',
           actorId: null,

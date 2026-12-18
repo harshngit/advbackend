@@ -2,7 +2,7 @@ import type { UserRole } from '../../lib/jwt.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { canReadApplicationCv } from '../careers/careers.applications.js';
 import { clientCanReadDocumentFile } from '../cases/case-access.js';
-import { canReadMessageFile } from '../chat/chat.repo.js';
+import { canReadGroupPhoto, canReadMessageFile } from '../chat/chat.repo.js';
 import { isPublishedUpdateFile } from '../library/library.service.js';
 import type { FileRow } from './files.repo.js';
 import { PURPOSES, type PurposeRule } from './purposes.js';
@@ -34,6 +34,9 @@ const RULES: ReadRule[] = [
     reader.role === 'client' &&
     file.purpose === 'document' &&
     clientCanReadDocumentFile(db, reader.userId, file.id),
+  // Module 16c: a group's photo, for its current members.
+  (db, reader, file) =>
+    file.purpose === 'chat_group_photo' && canReadGroupPhoto(db, reader.userId, file.id),
   // Members of a chat with a message (not deleted) that uses it.
   (db, reader, file) =>
     (file.purpose === 'chat' || file.purpose === 'chat_voice') &&

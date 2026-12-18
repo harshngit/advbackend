@@ -16,6 +16,10 @@ export const CHAT = {
   /** Socket `chat:typing`: the same state is relayed at most once per this many ms. */
   typingMinMs: 3000,
   typingFlipMinMs: 300,
+  /** Module 16c groups: members (owner included), new groups per advocate per 24 h, adds per call. */
+  groupMaxMembers: 50,
+  groupsPerDay: 5,
+  groupAddPerRequest: 20,
 } as const;
 
 /** One neutral answer for every reason (ended SOS, block, other account gone or suspended). */

@@ -33,6 +33,12 @@ export interface ThreadRow {
   lm_mime: string | null;
   lm_created_at: Date | string | null;
   unread: number;
+  /** Groups (16c). */
+  g_title: string | null;
+  g_description: string | null;
+  g_photo_file_id: string | null;
+  my_role: 'owner' | 'admin' | 'member';
+  member_count: number;
 }
 
 /**
@@ -63,7 +69,8 @@ export async function findThreads(
     with mine as (
       select t.id, t.kind, t.created_by, t.sos_incident_id, t.last_message_at,
              coalesce(t.last_message_at, t.created_at) as sort_ts,
-             m.last_read_message_id, m.muted_until, m.left_at,
+             m.last_read_message_id, m.muted_until, m.left_at, m.role as my_role,
+             t.title as g_title, t.description as g_description, t.photo_file_id as g_photo_file_id,
              i.code as sos_code,
              coalesce(i.status in ('active', 'responding'), false) as sos_live
         from chat_members m
@@ -72,6 +79,9 @@ export async function findThreads(
        where m.user_id = ${me}::uuid ${which} ${ofKind}
     )
     select mine.id, mine.kind, mine.created_by, mine.sos_incident_id, mine.sos_code, mine.sos_live,
+           mine.my_role, mine.g_title, mine.g_description, mine.g_photo_file_id,
+           (case when mine.kind = 'group' then (select count(*)::int from chat_members gm
+              where gm.thread_id = mine.id and gm.left_at is null) else 0 end) as member_count,
            cr.id as consultation_id,
            mine.last_read_message_id, mine.muted_until, mine.left_at, mine.last_message_at,
            mine.sort_ts::text as sort_at,
@@ -131,6 +141,7 @@ export interface MemberRow {
   last_read_message_id: string | null;
   muted_until: Date | string | null;
   left_at: Date | string | null;
+  group_role: 'owner' | 'admin' | 'member';
 }
 
 export async function listMembers(db: Executor, threadId: string): Promise<MemberRow[]> {
@@ -146,6 +157,7 @@ export async function listMembers(db: Executor, threadId: string): Promise<Membe
       'm.last_read_message_id',
       'm.muted_until',
       'm.left_at',
+      'm.role as group_role',
     ])
     .where('m.thread_id', '=', threadId)
     .orderBy('m.joined_at')
@@ -254,4 +266,18 @@ export async function moveReadPointer(
     )
     .executeTakeFirst();
   return Number(res.numUpdatedRows) > 0;
+}
+
+/** Module 16c: current members of a group can open its photo. */
+export async function canReadGroupPhoto(db: Executor, userId: string, fileId: string) {
+  const row = await db
+    .selectFrom('chat_threads as t')
+    .innerJoin('chat_members as m', 'm.thread_id', 't.id')
+    .select('t.id')
+    .where('t.photo_file_id', '=', fileId)
+    .where('m.user_id', '=', userId)
+    .where('m.left_at', 'is', null)
+    .limit(1)
+    .executeTakeFirst();
+  return row !== undefined;
 }

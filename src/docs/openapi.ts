@@ -4585,6 +4585,114 @@ registry.registerPath({
     ...errors(400, 401, 404, 409, 422, 429),
   },
 });
+// ---------------------------------------------------------------------------------------------
+// Module 16c: advocate group chats (plans/16-chat.md)
+// ---------------------------------------------------------------------------------------------
+const groupNote =
+  ' Advocates only (client → 403). Not a member of the group (or not a group) → 404.';
+const groupRoleNote = ' Not allowed for your role → 403 GROUP_ROLE_REQUIRED.';
+const groupMember = { params: chatSchemas.memberParams };
+registry.registerPath({
+  method: 'post',
+  path: '/v1/chats/groups',
+  tags: CHAT_TAGS,
+  summary: 'Create a group (16c)',
+  description:
+    'Verified advocates only (403 ADVOCATE_NOT_VERIFIED). memberIds: 1–20 verified advocates; you ' +
+    "become the owner. Max 50 members (422 GROUP_FULL). Anyone who can't be added (not a " +
+    'verified advocate, unavailable, or blocked either way) → 422 MEMBERS_NOT_AVAILABLE ' +
+    '{ userIds } without saying why. 5 new groups in 24 h (429 GROUP_LIMIT_REACHED, details ' +
+    '{ limit, retryAt }). photoFileId: an upload with purpose chat_group_photo. A system line ' +
+    '"… created the group" is added. Members get socket chat:group. Accepts Idempotency-Key.' +
+    groupNote,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(chatSchemas.createGroupBody) },
+  responses: { 201: json(ChatThreadDetail, 'New group'), ...errors(400, 401, 403, 422, 429) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/chats/{id}/group',
+  tags: CHAT_TAGS,
+  summary: 'Edit name, description or photo (owner / admin)',
+  description:
+    'A new name or photo adds a system line. photoFileId null removes the photo. Members get ' +
+    'socket chat:group.' +
+    groupRoleNote +
+    groupNote,
+  security: secured,
+  request: { ...chatId, ...body(chatSchemas.updateGroupBody) },
+  responses: { 200: json(ChatThreadDetail, 'Group'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/chats/{id}/members',
+  tags: CHAT_TAGS,
+  summary: 'Add members (owner / admin)',
+  description:
+    'userIds: 1–20 verified advocates; already in → skipped. Same rules as create (422 ' +
+    'MEMBERS_NOT_AVAILABLE, 422 GROUP_FULL at 50). A system line per person. New members see ' +
+    'messages from when they were added on, as well as earlier ones.' +
+    groupRoleNote +
+    groupNote,
+  security: secured,
+  request: { ...chatId, ...body(chatSchemas.addMembersBody) },
+  responses: { 200: json(ChatThreadDetail, 'Group'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/chats/{id}/members/{userId}',
+  tags: CHAT_TAGS,
+  summary: 'Remove a member (owner: anyone; admin: members)',
+  description:
+    'The removed person loses the chat at once: 404 on it and its messages and files, no more ' +
+    'pushes or socket events (they get chat:group { removed: true }). Your own id = leave.' +
+    groupRoleNote +
+    groupNote,
+  security: secured,
+  request: groupMember,
+  responses: { ...noContent, ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/chats/{id}/members/{userId}/role',
+  tags: CHAT_TAGS,
+  summary: 'Make or remove an admin (owner only)',
+  description:
+    "role: admin | member. The owner's role can't be changed (422 CANNOT_CHANGE_OWNER). A system " +
+    'line is added.' +
+    groupRoleNote +
+    groupNote,
+  security: secured,
+  request: { ...groupMember, ...body(chatSchemas.roleBody) },
+  responses: { 200: json(ChatThreadDetail, 'Group'), ...errors(400, 401, 403, 404, 422) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/chats/{id}/leave',
+  tags: CHAT_TAGS,
+  summary: 'Leave a group',
+  description:
+    'You lose the chat at once (404 afterwards). The owner leaving makes the oldest admin the ' +
+    'owner, else the oldest member. The last one leaving deletes the group.' +
+    groupNote,
+  security: secured,
+  request: chatId,
+  responses: { ...noContent, ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/chats/{id}',
+  tags: CHAT_TAGS,
+  summary: 'Delete a group (owner only)',
+  description:
+    'Deleted for everyone with its messages; members get chat:group { removed: true }. Audited. ' +
+    'Only groups can be deleted (other chats → 404).' +
+    groupRoleNote +
+    groupNote,
+  security: secured,
+  request: chatId,
+  responses: { ...noContent, ...errors(400, 401, 403, 404) },
+});
 const chatMessageId = { params: chatSchemas.messageParams };
 registry.registerPath({
   method: 'patch',
@@ -4605,7 +4713,9 @@ registry.registerPath({
   tags: CHAT_TAGS,
   summary: 'Delete my message for everyone (1 hour)',
   description:
-    'Text and file are erased; members get chat:updated with deletedAt. 422 MESSAGE_DELETE_EXPIRED.' +
+    'Text and file are erased; members get chat:updated with deletedAt. 422 MESSAGE_DELETE_EXPIRED. ' +
+    "In a group (16c) the owner or an admin can also delete anyone's message, any time " +
+    '(deletedReason group_admin; audited).' +
     chatNote,
   security: secured,
   request: chatMessageId,

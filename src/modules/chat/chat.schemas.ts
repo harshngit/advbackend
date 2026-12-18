@@ -127,9 +127,12 @@ export const messageSchema = z.object({
   editedAt: z.string().datetime().nullable(),
   deletedAt: z.string().datetime().nullable(),
   deletedReason: z
-    .enum(['sender', 'account_deleted', 'moderator'])
+    .enum(['sender', 'account_deleted', 'moderator', 'group_admin'])
     .nullable()
-    .describe('account_deleted → show "Deleted user · message removed".'),
+    .describe(
+      'account_deleted → show "Deleted user · message removed". group_admin: an owner or admin ' +
+        'of the group deleted it (16c).',
+    ),
   createdAt: z.string().datetime(),
   clientMsgId: z.string().nullable().describe('Own messages only.'),
   readBy: z
@@ -163,6 +166,14 @@ export const threadSchema = z.object({
   readOnly: z.boolean(),
   blockedByMe: z.boolean(),
   pinned: z.boolean().describe('An SOS that is still active.'),
+  group: z
+    .object({
+      description: z.string().nullable(),
+      memberCount: z.number().int(),
+      myRole: z.enum(['owner', 'admin', 'member']),
+    })
+    .nullable()
+    .describe('Group chats only (16c); title / avatarUrl are the group name and photo.'),
 });
 export type Thread = z.infer<typeof threadSchema>;
 
@@ -171,7 +182,49 @@ export const threadDetailSchema = threadSchema.extend({
     person.extend({
       lastReadMessageId: z.string().uuid().nullable(),
       left: z.boolean(),
+      groupRole: z
+        .enum(['owner', 'admin', 'member'])
+        .nullable()
+        .describe('Group chats only (16c).'),
     }),
   ),
 });
 export type ThreadDetail = z.infer<typeof threadDetailSchema>;
+
+// --- Module 16c: groups ------------------------------------------------------------------------
+const groupTitle = z
+  .string()
+  .transform(normalizePlainText)
+  .pipe(z.string().min(1, 'Give the group a name.').max(80));
+const groupDescription = plainTextField(500, 'Description').nullable();
+const userIds = z
+  .array(z.string().uuid())
+  .min(1)
+  .max(CHAT.groupAddPerRequest, `Add at most ${CHAT.groupAddPerRequest} people at a time.`);
+
+export const createGroupBody = z
+  .object({
+    title: groupTitle,
+    description: groupDescription.optional(),
+    /** A finished upload of mine with purpose chat_group_photo (an image). */
+    photoFileId: z.string().uuid().optional(),
+    /** Verified advocates (not me), at most 20. */
+    memberIds: userIds,
+  })
+  .strict();
+export type CreateGroupBody = z.infer<typeof createGroupBody>;
+
+export const updateGroupBody = z
+  .object({
+    title: groupTitle.optional(),
+    description: groupDescription.optional(),
+    /** null removes the photo. */
+    photoFileId: z.string().uuid().nullable().optional(),
+  })
+  .strict()
+  .refine((b) => Object.keys(b).length > 0, { message: 'Send at least one field.' });
+export type UpdateGroupBody = z.infer<typeof updateGroupBody>;
+
+export const addMembersBody = z.object({ userIds }).strict();
+export const memberParams = threadParams.extend({ userId: z.string().uuid() });
+export const roleBody = z.object({ role: z.enum(['admin', 'member']) }).strict();

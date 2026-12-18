@@ -47,6 +47,13 @@ export const PURPOSES = {
     countsTowardQuota: false,
     bucket: 'main',
   },
+  /** Module 16c: a group chat's photo; read by the group's members (files/access.ts). */
+  chat_group_photo: {
+    mimes: each(IMAGES, { maxBytes: 5 * MB }),
+    uploaders: ['advocate'],
+    countsTowardQuota: false,
+    bucket: 'main',
+  },
   avatar: {
     mimes: each(IMAGES, { maxBytes: 5 * MB }),
     uploaders: 'any',

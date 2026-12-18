@@ -55,6 +55,8 @@ export function bodyOf(row: { body: string | null; body_encrypted: boolean | nul
 export function isReadOnly(r: repo.ThreadRow): boolean {
   if (r.left_at !== null || r.me_suspended) return true;
   if (r.kind === 'sos') return !r.sos_live;
+  // Groups: blocks don't stop a group; members who leave are gone (no row).
+  if (r.kind === 'group') return false;
   return r.other_gone || r.blocked;
 }
 
@@ -74,16 +76,25 @@ function previewOf(r: repo.ThreadRow): string {
 
 function titleOf(r: repo.ThreadRow): string {
   if (r.kind === 'sos') return 'SOS';
+  if (r.kind === 'group') return r.g_title ?? 'Group';
   return r.other_id === null ? 'Deleted user' : (r.other_name ?? 'Advo360 user');
 }
 
 async function toThread(r: repo.ThreadRow): Promise<Thread> {
-  const photo = await avatarUrlFor(r.other_avatar_file_id);
+  const isGroup = r.kind === 'group';
+  const photo = await avatarUrlFor(isGroup ? r.g_photo_file_id : r.other_avatar_file_id);
   return {
     id: r.id,
     kind: r.kind,
     title: titleOf(r),
-    subtitle: r.kind === 'sos' ? r.sos_code : r.kind === 'consultation' ? 'Consultation' : null,
+    subtitle:
+      r.kind === 'sos'
+        ? r.sos_code
+        : r.kind === 'consultation'
+          ? 'Consultation'
+          : isGroup
+            ? `${r.member_count} members`
+            : null,
     avatarUrl: photo,
     sosIncidentId: r.sos_incident_id,
     consultationId: r.consultation_id,
@@ -108,13 +119,17 @@ async function toThread(r: repo.ThreadRow): Promise<Thread> {
     readOnly: isReadOnly(r),
     blockedByMe: r.blocked_by_me,
     pinned: r.sos_live,
+    group: isGroup
+      ? { description: r.g_description, memberCount: r.member_count, myRole: r.my_role }
+      : null,
   };
 }
 
 function deletedReason(row: repo.MessageRow): Message['deletedReason'] {
   if (row.deleted_at === null) return null;
   if (row.sender_id === null) return 'account_deleted';
-  return row.deleted_by === row.sender_id ? 'sender' : 'moderator';
+  if (row.deleted_by === row.sender_id) return 'sender';
+  return row.deleted_by === null ? 'moderator' : 'group_admin';
 }
 
 /** `others`: the other current members (for read receipts on the viewer's own messages). */
@@ -201,6 +216,7 @@ export async function getThread(me: string, id: string): Promise<ThreadDetail> {
         role: m.role,
         lastReadMessageId: m.last_read_message_id,
         left: m.left_at !== null,
+        groupRole: row.kind === 'group' ? m.group_role : null,
       })),
     ),
   };

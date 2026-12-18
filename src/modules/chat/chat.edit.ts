@@ -4,7 +4,9 @@ import { AppError } from '../../lib/errors.js';
 import { enforce } from '../../lib/rateLimit.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { notifyAdmins } from '../notifications/admin-notify.js';
+import { insertAudit } from '../audit/audit.repo.js';
 import { insertReport, releaseUnlessReported } from '../reports/reports.repo.js';
+import { canModerate } from './chat.groups.js';
 import { CHAT } from './chat.config.js';
 import * as repo from './chat.repo.js';
 import type { Message, ReportBody } from './chat.schemas.js';
@@ -106,7 +108,22 @@ export async function deleteMessage(
     await repo.lockThread(trx, threadId);
     await loadThread(trx, me, threadId);
     const m = await repo.findMessage(trx, threadId, messageId);
-    if (!m || m.sender_id !== me) throw messageNotFound();
+    if (!m || m.kind === 'system') throw messageNotFound();
+    if (m.sender_id !== me) {
+      // Module 16c: the owner or an admin of a group removes any message in it (audited).
+      if (!(await canModerate(trx, me, threadId))) throw messageNotFound();
+      if (m.deleted_at !== null) return null;
+      await eraseMessage(trx, m, me);
+      await insertAudit(trx, {
+        actorType: 'user',
+        actorId: me,
+        action: 'chat.group_message_delete',
+        targetType: 'message',
+        targetId: m.id,
+        meta: { threadId, senderId: m.sender_id },
+      });
+      return (await repo.findMessage(trx, threadId, messageId))!;
+    }
     if (m.deleted_at !== null) return null;
     if (olderThan(m, CHAT.deleteWindowMs)) {
       throw AppError.businessRule(

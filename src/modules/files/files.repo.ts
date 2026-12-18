@@ -173,6 +173,8 @@ export async function isAttached(db: Executor, fileId: string): Promise<boolean>
       or exists (select 1 from sos_incidents where report_file_id = ${fileId}::uuid)
       or exists (select 1 from documents where file_id = ${fileId}::uuid and deleted_at is null)
       or exists (select 1 from messages where file_id = ${fileId}::uuid)
+      -- Module 16c: a group chat's photo.
+      or exists (select 1 from chat_threads where photo_file_id = ${fileId}::uuid)
       or exists (select 1 from posts where ${fileId}::uuid = any(media_file_ids))
       or exists (select 1 from job_applications where resume_file_id = ${fileId}::uuid)
       or exists (select 1 from resumes where file_id = ${fileId}::uuid)
