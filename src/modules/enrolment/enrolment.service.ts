@@ -5,6 +5,7 @@ import type { AdvStatus } from '../../lib/jwt.js';
 import { isUniqueViolation } from '../auth/auth.errors.js';
 import { refreshAuthState } from '../auth/auth.cache.js';
 import * as authRepo from '../auth/auth.repo.js';
+import { grantStartingCredits } from '../credits/credits.service.js';
 import * as digitalIds from '../digital-id/digital-id.service.js';
 import * as filesRepo from '../files/files.repo.js';
 import { assertOwnFile } from '../files/files.service.js';
@@ -542,6 +543,8 @@ export async function approve(
         status: 'verified',
         verified_at: now,
       });
+      // Module 15d: 5 starting credits, once per enrolment number.
+      await grantStartingCredits(trx, submission.advocate_id, details.enrolmentNo);
       const issued = await digitalIds.issueOnApproval(trx, {
         advocateId: submission.advocate_id,
         councilCode: details.stateBarCouncil,

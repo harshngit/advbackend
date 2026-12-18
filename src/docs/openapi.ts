@@ -32,6 +32,7 @@ import * as limitationSchemas from '../modules/limitation/limitation.schemas.js'
 import * as meSchemas from '../modules/me/me.schemas.js';
 import * as notifAdmin from '../modules/notifications/notifications.admin.js';
 import * as notifSchemas from '../modules/notifications/notifications.schemas.js';
+import * as creditsSchemas from '../modules/credits/credits.schemas.js';
 import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
 
@@ -5037,6 +5038,62 @@ for (const [action, summary] of [
     responses: { 200: json(AdminJobDetail, 'Saved'), ...adminErrors(400, 404, 409) },
   });
 }
+
+// ---------------------------------------------------------------------------
+// Module 15d: Credits (/v1/credits) — plans/15d-open-requests.md
+// ---------------------------------------------------------------------------
+const CREDITS_TAGS = ['Credits'];
+const CreditWallet = registry.register('CreditWallet', creditsSchemas.walletSchema);
+const CreditLedgerItem = registry.register('CreditLedgerItem', creditsSchemas.ledgerItem);
+const AdminCredits = registry.register('AdminCredits', creditsSchemas.adminCredits);
+const creditsNote = ' Verified advocates (else 403 ADVOCATE_NOT_VERIFIED; clients 403).';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/credits',
+  tags: CREDITS_TAGS,
+  summary: 'My credits',
+  description:
+    'Credits are used to accept open client requests. Every advocate gets 5 when they are verified ' +
+    '(once per enrolment number). They cannot be bought: show no price and no buy button.' +
+    creditsNote,
+  security: secured,
+  responses: { 200: json(CreditWallet, 'Wallet'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/credits/ledger',
+  tags: CREDITS_TAGS,
+  summary: 'My credit history',
+  description: 'Newest first.' + creditsNote,
+  security: secured,
+  request: { query: creditsSchemas.ledgerQuery },
+  responses: { 200: json(page(CreditLedgerItem), 'History'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/advocates/{id}/credits',
+  tags: ADMIN,
+  summary: 'An advocate’s credits',
+  description: 'Balance and history with notes, newest first. super only. Audited.',
+  security: adminSecured,
+  request: { params: creditsSchemas.adjustParams, query: creditsSchemas.ledgerQuery },
+  responses: { 200: json(AdminCredits, 'Credits'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/advocates/{id}/credits',
+  tags: ADMIN,
+  summary: 'Add or take away credits',
+  description:
+    'super only. Idempotency-Key is required. Below zero → 409 CREDITS_INSUFFICIENT. Audited.',
+  security: adminSecured,
+  request: {
+    params: creditsSchemas.adjustParams,
+    ...idempotencyHeader,
+    ...body(creditsSchemas.adjustBody),
+  },
+  responses: { 200: json(AdminCredits, 'Credits'), ...adminErrors(400, 404, 409) },
+});
 
 export function buildOpenApiDocument() {
   return addSuspendedResponses(

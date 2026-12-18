@@ -412,6 +412,26 @@ export interface Courts {
   website_url: string | null;
 }
 
+export interface CreditAccounts {
+  advocate_id: string;
+  balance: Generated<number>;
+  created_at: Generated<Timestamp>;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface CreditLedger {
+  advocate_id: string;
+  balance_after: number;
+  created_at: Generated<Timestamp>;
+  delta: number;
+  id: Generated<string>;
+  kind: string;
+  note: string | null;
+  op_key: string;
+  ref_id: string | null;
+  ref_type: string | null;
+}
+
 export interface DiaryEvents {
   advocate_id: string;
   case_id: string | null;
@@ -1177,6 +1197,8 @@ export interface DB {
   court_holidays: CourtHolidays;
   court_requests: CourtRequests;
   courts: Courts;
+  credit_accounts: CreditAccounts;
+  credit_ledger: CreditLedger;
   diary_events: DiaryEvents;
   digital_ids: DigitalIds;
   display_board_snapshots: DisplayBoardSnapshots;

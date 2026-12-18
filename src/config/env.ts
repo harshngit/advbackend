@@ -98,6 +98,8 @@ const schema = z
     // Video call provider for SOS calls: `none` (default: call control only, videoAvailable false).
     // A real provider (Agora / LiveKit / Jitsi) is one file in src/lib/providers/video-*.ts.
     VIDEO_PROVIDER: optionalString,
+    /** Only `log` exists: no payments, never grants credits (src/lib/providers/payments.ts). */
+    PAYMENTS_PROVIDER: optionalString,
     // SMS and email are not built yet. Any value set here is ignored with a startup warning.
     SMS_PROVIDER: optionalString,
     SMS_PRIMARY_PROVIDER: optionalString,

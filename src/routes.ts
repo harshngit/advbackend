@@ -11,6 +11,7 @@ import {
   resumeRouter,
 } from './modules/careers/careers.routes.js';
 import { chatsRouter } from './modules/chat/chat.routes.js';
+import { creditsRouter } from './modules/credits/credits.routes.js';
 import { courtRequestsRouter } from './modules/courts/court-requests.routes.js';
 import { courtsRouter, holidaysRouter } from './modules/courts/courts.routes.js';
 import { myDigitalIdRouter, publicVerifyRouter } from './modules/digital-id/digital-id.routes.js';
@@ -50,6 +51,7 @@ apiRouter.use('/limitation', limitationRouter);
 apiRouter.use('/leads', leadsRouter);
 apiRouter.use('/consultations', consultationsRouter);
 apiRouter.use('/client', clientRouter);
+apiRouter.use('/credits', creditsRouter);
 apiRouter.use('/chats', chatsRouter);
 apiRouter.use('/jobs', jobsRouter);
 apiRouter.use('/resume', resumeRouter);

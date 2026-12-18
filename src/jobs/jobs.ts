@@ -7,6 +7,7 @@ import { NEARBY } from '../config/nearby.js';
 import { deleteStaleLiveLocations } from '../modules/advocates/locations.repo.js';
 import { countCareersToPurge, purgeCareers } from '../modules/careers/careers.retention.js';
 import { expireJobs } from '../modules/careers/careers.service.js';
+import { backfillStartingCredits, checkBalances } from '../modules/credits/credits.service.js';
 import { purgeDeletedCases } from '../modules/cases/cases.repo.js';
 import { countLeadsToPurge, purgeLeads } from '../modules/leads/leads.repo.js';
 import { countNotesToPurge } from '../modules/my-notes/notes.repo.js';
@@ -123,6 +124,23 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
       if (mode === 'report') return { wouldDelete: await countConsultationsToPurge() };
       return { deleted: await purgeEndedConsultations() };
     },
+  },
+  {
+    name: 'credits.starting',
+    description:
+      'Give starting credits to advocates verified before credits existed (once per number)',
+    schedule: { kind: 'daily', at: '02:50' },
+    enabled: true,
+    destructive: false,
+    run: async () => ({ ...(await backfillStartingCredits()) }),
+  },
+  {
+    name: 'credits.check',
+    description: 'Compare every credit balance with the sum of its ledger (reports, never repairs)',
+    schedule: { kind: 'daily', at: '02:55' },
+    enabled: true,
+    destructive: false,
+    run: async () => ({ ...(await checkBalances()) }),
   },
   {
     name: 'jobs.expire',
