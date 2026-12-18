@@ -34,6 +34,7 @@ import * as notifAdmin from '../modules/notifications/notifications.admin.js';
 import * as notifSchemas from '../modules/notifications/notifications.schemas.js';
 import * as creditsSchemas from '../modules/credits/credits.schemas.js';
 import * as openReqSchemas from '../modules/open-requests/open-requests.schemas.js';
+import * as barDirSchemas from '../modules/bar-directory/bar-directory.schemas.js';
 import * as librarySchemas from '../modules/library/library.schemas.js';
 import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
@@ -5489,6 +5490,39 @@ registry.registerPath({
     ),
     ...adminErrors(400, 404, 409, 422),
   },
+});
+
+// ---------------------------------------------------------------------------
+// Module 20b: Bar directory by court (Digital Diary) — plans/20-library.md
+// ---------------------------------------------------------------------------
+const BAR_TAGS = ['Bar directory'];
+const DirectoryCourt = registry.register('DirectoryCourt', barDirSchemas.directoryCourt);
+const DirectoryAdvocate = registry.register('DirectoryAdvocate', barDirSchemas.directoryAdvocate);
+const barNote =
+  ' Advocates only (client → 403). Lists app-verified advocates by their primary court; blocked ' +
+  'either way, suspended or being deleted → left out; you are included. Public card fields only ' +
+  '(never phone, email, address or enrolment number).';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/bar-directory/courts',
+  tags: BAR_TAGS,
+  summary: 'Courts with listed advocates',
+  description: 'Your own primary court first (first page), then A → Z.' + barNote,
+  security: secured,
+  request: { query: barDirSchemas.courtsQuery },
+  responses: { 200: json(page(DirectoryCourt), 'Courts'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/bar-directory/courts/{courtId}/advocates',
+  tags: BAR_TAGS,
+  summary: "A court's advocates",
+  description:
+    'A → Z, no ranking. distanceKm is always null here. Open a card with GET /v1/advocates/{id}.' +
+    barNote,
+  security: secured,
+  request: { params: barDirSchemas.courtParams, query: barDirSchemas.advocatesQuery },
+  responses: { 200: json(page(DirectoryAdvocate), 'Advocates'), ...errors(400, 401, 403, 404) },
 });
 
 export function buildOpenApiDocument() {
