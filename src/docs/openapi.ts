@@ -25,6 +25,7 @@ import * as filesSchemas from '../modules/files/files.schemas.js';
 import * as careersSchemas from '../modules/careers/careers.schemas.js';
 import * as chatSchemas from '../modules/chat/chat.schemas.js';
 import * as feedSchemas from '../modules/feed/feed.schemas.js';
+import * as networkSchemas from '../modules/network/network.schemas.js';
 import * as proxySchemas from '../modules/proxy/proxy.schemas.js';
 import * as clientSchemas from '../modules/client/client.schemas.js';
 import * as consultationsSchemas from '../modules/consultations/consultations.schemas.js';
@@ -984,7 +985,7 @@ const AdvocateProfile = registry.register(
       .object({
         cases: z.number().int(),
         sosResponded: z.number().int(),
-        connections: z.number().int(),
+        connections: z.number().int().describe('Accepted connections (Module 18c).'),
       })
       .openapi({
         description:
@@ -5023,6 +5024,127 @@ registry.registerPath({
   security: secured,
   request: { query: feedSchemas.pageQuery },
   responses: { 200: listOf(PostItem, 'Posts'), ...errors(400, 401, 403, 404) },
+});
+
+// --- Module 18c: follows, connections, suggestions ----------------------------------------------
+const NET_TAGS = ['Network connections'];
+const ConnectionItem = registry.register('Connection', networkSchemas.connectionSchema);
+const netReach =
+  ' The other person must be a verified advocate I can see (blocked either way, the other world ' +
+  'or not found → 404).';
+for (const [method, summary, description] of [
+  [
+    'post',
+    'Follow (idempotent)',
+    'One-way, no approval. Yourself → 422 CANNOT_FOLLOW_SELF. 50 a day (429). They get the ' +
+      'hourly network.follow digest (count only).' +
+      netReach,
+  ],
+  ['delete', 'Unfollow (idempotent)', ''],
+] as const) {
+  registry.registerPath({
+    method,
+    path: '/v1/users/{id}/follow',
+    tags: NET_TAGS,
+    summary,
+    description: description + feedAct,
+    security: secured,
+    request: feedId,
+    responses: { ...noContent, ...errors(401, 403, 404, 422, 429) },
+  });
+}
+for (const which of ['followers', 'following'] as const) {
+  registry.registerPath({
+    method: 'get',
+    path: `/v1/users/{id}/${which}`,
+    tags: NET_TAGS,
+    summary: `An advocate's ${which} (newest first)`,
+    description: 'People blocked either way are left out.' + feedRead,
+    security: secured,
+    request: { ...feedId, query: networkSchemas.pageQuery },
+    responses: { 200: listOf(PersonItem, 'People'), ...errors(400, 401, 403, 404) },
+  });
+}
+registry.registerPath({
+  method: 'get',
+  path: '/v1/connections',
+  tags: NET_TAGS,
+  summary: 'My connections: accepted / incoming / outgoing requests',
+  description:
+    'accepted: newest first by accept time. incoming / outgoing: pending requests.' + feedAct,
+  security: secured,
+  request: { query: networkSchemas.listConnectionsQuery },
+  responses: { 200: listOf(ConnectionItem, 'Connections'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/connections',
+  tags: NET_TAGS,
+  summary: 'Ask to connect',
+  description:
+    '201 pending; they get push network.connection_request (generic). 409 ALREADY_CONNECTED / ' +
+    'REQUEST_PENDING { connectionId, direction }; 422 RECENTLY_DECLINED { retryAt } (30 days), ' +
+    'TOO_MANY_PENDING_REQUESTS (200), CANNOT_CONNECT_SELF; 30 a day (429). Socket ' +
+    'connection:updated { id, status } to both. Accepts Idempotency-Key.' +
+    netReach +
+    feedAct,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(networkSchemas.connectBody) },
+  responses: {
+    201: json(ConnectionItem, 'Pending request'),
+    ...errors(400, 401, 403, 404, 409, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/connections/{id}/accept',
+  tags: NET_TAGS,
+  summary: 'Accept (the person asked)',
+  description:
+    'Connected, and both now follow each other. stats.connections counts it. The asker gets push ' +
+    'network.connection_accepted (generic).' +
+    feedAct,
+  security: secured,
+  request: feedId,
+  responses: { 200: json(ConnectionItem, 'Connected'), ...errors(401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/connections/{id}/decline',
+  tags: NET_TAGS,
+  summary: 'Decline (the person asked)',
+  description: 'No push. The asker can ask again after 30 days.' + feedAct,
+  security: secured,
+  request: feedId,
+  responses: {
+    200: json(z.object({ id: z.string().uuid(), status: z.literal('declined') }), 'Declined'),
+    ...errors(401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/connections/{id}',
+  tags: NET_TAGS,
+  summary: 'Withdraw / ignore a request, or remove a connection',
+  description: 'Either side. Removing a connection does not unfollow.' + feedAct,
+  security: secured,
+  request: feedId,
+  responses: { ...noContent, ...errors(401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/connections/suggestions',
+  tags: NET_TAGS,
+  summary: 'Advocates near your courts (max 20)',
+  description:
+    'Verified advocates with my primary court or in its district; not connected or requested; most ' +
+    'mutual connections first, then name. Empty without a primary court.' +
+    feedAct,
+  security: secured,
+  responses: {
+    200: json(z.object({ items: z.array(networkSchemas.suggestionSchema) }), 'Suggestions'),
+    ...errors(401, 403, 404),
+  },
 });
 
 const chatMessageId = { params: chatSchemas.messageParams };

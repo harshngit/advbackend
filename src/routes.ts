@@ -9,6 +9,7 @@ import {
   savedPostsRouter,
   userPostsRouter,
 } from './modules/feed/feed.routes.js';
+import { connectionsRouter, followsRouter } from './modules/network/network.routes.js';
 import { authRouter, jwksRouter, meAuthRouter } from './modules/auth/auth.routes.js';
 import { casesRouter } from './modules/cases/cases.routes.js';
 import {
@@ -49,6 +50,7 @@ apiRouter.use('/me/blocks', blocksMeRouter);
 apiRouter.use('/me/saved-posts', savedPostsRouter);
 apiRouter.use('/users', usersRouter);
 apiRouter.use('/users', userPostsRouter);
+apiRouter.use('/users', followsRouter);
 apiRouter.use('/files', filesRouter);
 apiRouter.use('/advocates/me/verification', enrolmentRouter);
 apiRouter.use('/advocates/me/digital-id', myDigitalIdRouter);
@@ -75,6 +77,8 @@ apiRouter.use('/proxy-requests', proxyRouter);
 apiRouter.use('/feed', feedRouter);
 apiRouter.use('/posts', postsRouter);
 apiRouter.use('/comments', commentsRouter);
+// Module 18c: follows + connections (same FEED_MODE gate).
+apiRouter.use('/connections', connectionsRouter);
 apiRouter.use('/jobs', jobsRouter);
 apiRouter.use('/resume', resumeRouter);
 apiRouter.use('/advocates', advocateResumeRouter);

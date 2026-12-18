@@ -1,4 +1,5 @@
 import { db } from '../../db/kysely.js';
+import { countConnections } from '../network/network.service.js';
 import { AppError } from '../../lib/errors.js';
 import type { AdvStatus } from '../../lib/jwt.js';
 import type { PracticeArea } from '../../config/practice-areas.js';
@@ -94,7 +95,7 @@ export async function getMyProfile(userId: string): Promise<AdvocateProfile> {
     stats: {
       cases: await countOpenCases(userId), // live, not disposed
       sosResponded: (await countSosResponded(db, [userId])).get(userId) ?? 0,
-      connections: 0, // TODO(network module): count accepted connections
+      connections: await countConnections(db, userId), // accepted connections (Module 18c)
     },
   };
 }
