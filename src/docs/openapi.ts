@@ -3246,7 +3246,8 @@ registry.registerPath({
   summary: 'Client home',
   description:
     'nextHearing (earliest open hearing from today on a visible, not-disposed case; reachBy is always ' +
-    'null), advocates of my visible cases (chatThreadId null until Module 16), shared documents ' +
+    'null), advocates of my visible cases (chatThreadId: the consultation chat thread with that advocate, ' +
+    'null if there is none yet), shared documents ' +
     '(count + latest 5), openRequests (pending + proposed consultation requests).' +
     clientViewNote,
   security: secured,

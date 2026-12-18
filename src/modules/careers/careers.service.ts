@@ -205,6 +205,7 @@ async function assertCourt(trx: Executor, courtId: string | null | undefined) {
   }
 }
 
+/** Awaited, so the alert exists when the request returns; a failure never fails the request. */
 const tellModerators = (jobId: string) =>
   notifyAdmins('job.submitted', { data: { jobId } }).catch(() => 0);
 
@@ -233,7 +234,7 @@ export async function createJob(me: string, b: CreateJobBody): Promise<JobDetail
       .executeTakeFirstOrThrow();
     return row.id;
   });
-  void tellModerators(id);
+  await tellModerators(id);
   return getJob(me, id);
 }
 
@@ -295,7 +296,7 @@ export async function updateJob(me: string, id: string, b: UpdateJobBody): Promi
       .execute();
     return review;
   });
-  if (resubmitted) void tellModerators(id);
+  if (resubmitted) await tellModerators(id);
   return getJob(me, id);
 }
 
@@ -340,7 +341,7 @@ export async function reopenJob(me: string, id: string, applyBy: string | null |
       .where('id', '=', id)
       .execute();
   });
-  void tellModerators(id);
+  await tellModerators(id);
   return getJob(me, id);
 }
 
