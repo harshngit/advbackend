@@ -1,0 +1,169 @@
+import { Router, type Request, type Response } from 'express';
+import { asyncHandler, sendList, sendNoContent, sendResource } from '../../lib/http.js';
+import { allowAdmin, authenticateAdmin, requireAdmin } from '../../middleware/adminAuth.js';
+import { allow, authenticate, requireAuth } from '../../middleware/auth.js';
+import { idempotency } from '../../middleware/idempotency.js';
+import { validate } from '../../middleware/validate.js';
+import * as s from './library.schemas.js';
+import * as lib from './library.service.js';
+
+/** Mounted at /v1/updates and /v1/bookmarks (Module 20a). Any signed-in app user. */
+export const updatesRouter = Router();
+export const bookmarksRouter = Router();
+const anyUser = [authenticate(), allow(['client', 'advocate'])];
+const me = (req: Request) => requireAuth(req).userId;
+
+updatesRouter.get(
+  '/',
+  ...anyUser,
+  validate({ query: s.listUpdatesQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await lib.listUpdates(me(req), req.query as unknown as s.ListUpdatesQuery);
+    sendList(res, out.items, out.nextCursor);
+  }),
+);
+updatesRouter.get(
+  '/home',
+  ...anyUser,
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await lib.listUpdates(me(req), { limit: 3 });
+    sendResource(res, { items: out.items });
+  }),
+);
+updatesRouter.get(
+  '/:id',
+  ...anyUser,
+  validate({ params: s.idParams }),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(res, await lib.getUpdate(me(req), req.params.id!)),
+  ),
+);
+
+bookmarksRouter.get(
+  '/',
+  ...anyUser,
+  validate({ query: s.bookmarksQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await lib.listBookmarks(me(req), req.query as unknown as s.BookmarksQuery);
+    sendList(res, out.items, out.nextCursor);
+  }),
+);
+bookmarksRouter.post(
+  '/',
+  ...anyUser,
+  validate({ body: s.bookmarkBody }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await lib.addBookmark(me(req), req.body as s.BookmarkBody);
+    sendResource(res, out.item, out.created ? 201 : 200);
+  }),
+);
+bookmarksRouter.delete(
+  '/',
+  ...anyUser,
+  validate({ body: s.bookmarkBody }),
+  asyncHandler(async (req: Request, res: Response) => {
+    await lib.removeBookmark(me(req), req.body as s.BookmarkBody);
+    sendNoContent(res);
+  }),
+);
+
+/** Mounted by the admin router at /v1/admin: moderator + super, audited. */
+export const adminLibraryRouter = Router();
+const editors = [authenticateAdmin(), allowAdmin(['moderator', 'super'])];
+const actor = (req: Request) => ({ adminId: requireAdmin(req).adminId, ip: req.ip ?? null });
+const byId = { params: s.idParams };
+
+adminLibraryRouter.get(
+  '/updates',
+  ...editors,
+  validate({ query: s.adminUpdatesQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await lib.adminList(req.query as unknown as s.AdminUpdatesQuery);
+    sendList(res, out.items, out.nextCursor);
+  }),
+);
+adminLibraryRouter.post(
+  '/updates',
+  ...editors,
+  validate({ body: s.createUpdateBody }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(res, await lib.createUpdate(req.body as s.CreateUpdateBody, actor(req)), 201),
+  ),
+);
+adminLibraryRouter.get(
+  '/updates/:id',
+  ...editors,
+  validate(byId),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(res, await lib.adminGet(req.params.id!)),
+  ),
+);
+adminLibraryRouter.patch(
+  '/updates/:id',
+  ...editors,
+  validate({ ...byId, body: s.updateUpdateBody }),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(
+      res,
+      await lib.editUpdate(req.params.id!, req.body as s.UpdateUpdateBody, actor(req)),
+    ),
+  ),
+);
+adminLibraryRouter.delete(
+  '/updates/:id',
+  ...editors,
+  validate(byId),
+  asyncHandler(async (req: Request, res: Response) => {
+    await lib.deleteUpdate(req.params.id!, actor(req));
+    sendNoContent(res);
+  }),
+);
+adminLibraryRouter.get(
+  '/updates/:id/revisions',
+  ...editors,
+  validate(byId),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(res, { items: await lib.listRevisions(req.params.id!) }),
+  ),
+);
+adminLibraryRouter.post(
+  '/updates/:id/publish',
+  ...editors,
+  validate({ ...byId, body: s.publishBody }),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(
+      res,
+      await lib.publishUpdate(req.params.id!, req.body as s.PublishBody, actor(req)),
+    ),
+  ),
+);
+for (const [path, to] of [
+  ['archive', 'archived'],
+  ['unpublish', 'draft'],
+] as const) {
+  adminLibraryRouter.post(
+    `/updates/:id/${path}`,
+    ...editors,
+    validate(byId),
+    asyncHandler(async (req: Request, res: Response) =>
+      sendResource(res, await lib.setStatus(req.params.id!, to, actor(req))),
+    ),
+  );
+}
+adminLibraryRouter.post(
+  '/files/uploads',
+  ...editors,
+  validate({ body: s.adminUploadBody }),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(res, await lib.createAdminUpload(req.body as s.AdminUploadBody, actor(req)), 201),
+  ),
+);
+adminLibraryRouter.post(
+  '/files/:id/complete',
+  ...editors,
+  validate(byId),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(res, await lib.completeAdminUpload(req.params.id!)),
+  ),
+);

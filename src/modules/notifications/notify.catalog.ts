@@ -47,6 +47,8 @@ export interface EventSpec {
   roles: readonly Role[];
   /** false = the user can't turn it off (SOS, account and verification messages). */
   prefsEditable: boolean;
+  /** Push before the user chose: on unless this says false (legal updates: off until turned on). */
+  defaultPush?: boolean;
   /** Emitted today (the rest are defined for later modules). */
   live: boolean;
   deepLink: (data: NotifyData) => string | null;
@@ -833,6 +835,21 @@ export const NOTIFICATION_EVENTS = {
     deepLink: () => link('credits'),
     inAppText: same({ title: 'Credits returned', body: null }),
     pushText: same({ title: 'Credits returned', body: 'Open Advo360 to see your credits.' }),
+  },
+  'updates.new': {
+    recipients: 'users who turned it on',
+    channels: ['push'],
+    priority: 'low',
+    inApp: true,
+    label: 'New legal updates',
+    group: 'social',
+    roles: ['advocate', 'client'],
+    prefsEditable: true,
+    defaultPush: false,
+    live: true,
+    deepLink: (d) => (d.updateId ? link(`updates/${str(d.updateId)}`) : null),
+    inAppText: same({ title: 'New legal update', body: null }),
+    pushText: same({ title: 'New legal update', body: 'Open Advo360 to read it.' }),
   },
   'chat.message': {
     recipients: 'thread members',

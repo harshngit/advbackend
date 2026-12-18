@@ -231,7 +231,11 @@ describe('reports', () => {
     const list = await admin('/v1/admin/reports?targetType=open_request');
     expect(list.body.items).toHaveLength(1);
     const detail = await admin(`/v1/admin/reports/${r.body.reportId}`);
-    expect(detail.body.openRequest).toMatchObject({ id, status: 'open', acceptCount: 2 });
+    expect(detail.body.openRequest).toMatchObject({
+      id,
+      status: 'open',
+      acceptCount: 2,
+    });
     const done = await admin(`/v1/admin/reports/${r.body.reportId}/resolve`, {
       action: 'remove',
       note: 'Fake',

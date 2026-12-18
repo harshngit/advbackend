@@ -695,7 +695,12 @@ describe('routes /v1/notifications', () => {
       editable: false,
       push: true,
     });
-    expect(res.body.items.every((i: { push: boolean }) => i.push)).toBe(true);
+    // every type starts on, except legal-update pushes (Module 20a: off until turned on)
+    expect(
+      res.body.items
+        .filter((i: { type: string }) => i.type !== 'updates.new')
+        .every((i: { push: boolean }) => i.push),
+    ).toBe(true);
 
     const client = await user('client');
     const clientTypes = (await client.get('/v1/notifications/prefs')).body.items.map(
@@ -731,9 +736,9 @@ describe('routes /v1/notifications', () => {
     );
     // b's prefs are untouched
     expect(
-      (await client.get('/v1/notifications/prefs')).body.items.every(
-        (i: { push: boolean }) => i.push,
-      ),
+      (await client.get('/v1/notifications/prefs')).body.items
+        .filter((i: { type: string }) => i.type !== 'updates.new')
+        .every((i: { push: boolean }) => i.push),
     ).toBe(true);
   });
 });

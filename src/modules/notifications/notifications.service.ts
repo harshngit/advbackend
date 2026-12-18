@@ -66,7 +66,7 @@ export async function getPrefs(userId: string, role: UserRole) {
         type,
         label: spec.label,
         group: spec.group,
-        push: spec.prefsEditable ? (saved.get(type) ?? true) : true,
+        push: spec.prefsEditable ? (saved.get(type) ?? spec.defaultPush ?? true) : true,
         editable: spec.prefsEditable,
       };
     }),

@@ -648,14 +648,31 @@ export interface LegalUpdates {
   category: string;
   court: string | null;
   created_at: Generated<Timestamp>;
+  created_by: string | null;
   excerpt: string | null;
+  file_id: string | null;
   id: Generated<string>;
+  notified_at: Timestamp | null;
+  notify: Generated<boolean>;
   published_at: Timestamp | null;
   read_mins: number | null;
   source: string;
+  source_url: string | null;
   status: Generated<string>;
   title: string;
   updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+  version: Generated<number>;
+}
+
+export interface LibraryRevisions {
+  admin_id: string | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  snapshot: Json;
+  target_id: string;
+  target_type: string;
+  version: number;
 }
 
 export interface LimitationCalcs {
@@ -1250,6 +1267,7 @@ export interface DB {
   lead_activities: LeadActivities;
   leads: Leads;
   legal_updates: LegalUpdates;
+  library_revisions: LibraryRevisions;
   limitation_calcs: LimitationCalcs;
   limitation_rules: LimitationRules;
   messages: Messages;

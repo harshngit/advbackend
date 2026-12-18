@@ -75,7 +75,7 @@ async function userWantsPush(userId: string, event: string, spec: EventSpec): Pr
     .where('user_id', '=', userId)
     .where('type', '=', event)
     .executeTakeFirst();
-  return pref?.push ?? true;
+  return pref?.push ?? spec.defaultPush ?? true;
 }
 
 async function showDetails(userId: string): Promise<boolean> {

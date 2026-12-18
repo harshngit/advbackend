@@ -34,6 +34,7 @@ import * as notifAdmin from '../modules/notifications/notifications.admin.js';
 import * as notifSchemas from '../modules/notifications/notifications.schemas.js';
 import * as creditsSchemas from '../modules/credits/credits.schemas.js';
 import * as openReqSchemas from '../modules/open-requests/open-requests.schemas.js';
+import * as librarySchemas from '../modules/library/library.schemas.js';
 import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
 
@@ -5286,6 +5287,207 @@ registry.registerPath({
     201: json(UnlockedRequest, 'Accepted'),
     200: json(UnlockedRequest, 'Already accepted'),
     ...errors(400, 401, 403, 404, 409, 429),
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Module 20a: Legal updates + bookmarks — plans/20-library.md (reduced scope)
+// ---------------------------------------------------------------------------
+const LIB_TAGS = ['Legal updates'];
+const UpdateCard = registry.register('LegalUpdateCard', librarySchemas.updateCard);
+const UpdateDetail = registry.register('LegalUpdate', librarySchemas.updateDetail);
+const AdminLegalUpdate = registry.register('AdminLegalUpdate', librarySchemas.adminUpdate);
+const BookmarkItem = registry.register('Bookmark', librarySchemas.bookmarkItem);
+const libId = { params: librarySchemas.idParams };
+const anyApp = ' Any signed-in app user.';
+const libEditorNote = ' moderator or super (verifier → 403). Audited.';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/updates',
+  tags: LIB_TAGS,
+  summary: 'Legal updates',
+  description: 'Published, newest first. q searches title, excerpt and court.' + anyApp,
+  security: secured,
+  request: { query: librarySchemas.listUpdatesQuery },
+  responses: { 200: json(page(UpdateCard), 'Updates'), ...errors(400, 401) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/updates/home',
+  tags: LIB_TAGS,
+  summary: 'The newest 3, for the home page',
+  description: 'See all: GET /v1/updates.' + anyApp,
+  security: secured,
+  responses: { 200: json(z.object({ items: z.array(UpdateCard) }), 'Updates'), ...errors(401) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/updates/{id}',
+  tags: LIB_TAGS,
+  summary: 'One legal update',
+  description: 'bodyMd is Markdown (no HTML). A draft or archived one → 404.' + anyApp,
+  security: secured,
+  request: libId,
+  responses: { 200: json(UpdateDetail, 'Update'), ...errors(400, 401, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/bookmarks',
+  tags: LIB_TAGS,
+  summary: 'My saved items',
+  description: 'Newest first. Items no longer published are left out.' + anyApp,
+  security: secured,
+  request: { query: librarySchemas.bookmarksQuery },
+  responses: { 200: json(page(BookmarkItem), 'Saved'), ...errors(400, 401) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/bookmarks',
+  tags: LIB_TAGS,
+  summary: 'Save an item',
+  description: 'targetType legal_update. Saved already → 200.' + anyApp,
+  security: secured,
+  request: body(librarySchemas.bookmarkBody),
+  responses: {
+    201: json(BookmarkItem, 'Saved'),
+    200: json(BookmarkItem, 'Already saved'),
+    ...errors(400, 401, 404),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/bookmarks',
+  tags: LIB_TAGS,
+  summary: 'Remove a saved item',
+  description: 'Same body as saving.' + anyApp,
+  security: secured,
+  request: body(librarySchemas.bookmarkBody),
+  responses: { 204: { description: 'Removed' }, ...errors(400, 401, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/updates',
+  tags: ADMIN,
+  summary: 'Legal updates (every status)',
+  description: 'Newest first.' + libEditorNote,
+  security: adminSecured,
+  request: { query: librarySchemas.adminUpdatesQuery },
+  responses: { 200: json(page(AdminLegalUpdate), 'Updates'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/updates',
+  tags: ADMIN,
+  summary: 'New legal update (draft)',
+  description:
+    'Our own words only: no copied articles, no scraping. Markdown without HTML; links https. ' +
+    'fileId: a PDF from /v1/admin/files/uploads. Accepts Idempotency-Key.' +
+    libEditorNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(librarySchemas.createUpdateBody) },
+  responses: { 201: json(AdminLegalUpdate, 'Draft'), ...adminErrors(400, 422) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/updates/{id}',
+  tags: ADMIN,
+  summary: 'One legal update',
+  description: libEditorNote.trim(),
+  security: adminSecured,
+  request: libId,
+  responses: { 200: json(AdminLegalUpdate, 'Update'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/admin/updates/{id}',
+  tags: ADMIN,
+  summary: 'Edit (a new version)',
+  description:
+    'Send the version you edited; another save meanwhile → 409 VERSION_CONFLICT. The old content ' +
+    'is kept (GET …/revisions).' +
+    libEditorNote,
+  security: adminSecured,
+  request: { ...libId, ...body(librarySchemas.updateUpdateBody) },
+  responses: { 200: json(AdminLegalUpdate, 'Saved'), ...adminErrors(400, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/admin/updates/{id}',
+  tags: ADMIN,
+  summary: 'Delete a draft or archived update',
+  description:
+    'Published → 409 (archive first). Its bookmarks, revisions and PDF go too.' + libEditorNote,
+  security: adminSecured,
+  request: libId,
+  responses: { 204: { description: 'Deleted' }, ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/updates/{id}/revisions',
+  tags: ADMIN,
+  summary: 'Earlier versions',
+  description: 'Newest first, the content as it was before each edit.' + libEditorNote,
+  security: adminSecured,
+  request: libId,
+  responses: {
+    200: json(z.object({ items: z.array(librarySchemas.revision) }), 'Revisions'),
+    ...adminErrors(400, 404),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/updates/{id}/publish',
+  tags: ADMIN,
+  summary: 'Publish',
+  description:
+    'originalContent must be true (our own words). notify (default true): push "New legal update" ' +
+    'to users who turned it on, at most one a day each. Already published → 409.' +
+    libEditorNote,
+  security: adminSecured,
+  request: { ...libId, ...body(librarySchemas.publishBody) },
+  responses: { 200: json(AdminLegalUpdate, 'Published'), ...adminErrors(400, 404, 409) },
+});
+for (const [path, summary] of [
+  ['archive', 'Archive (hidden in the app)'],
+  ['unpublish', 'Back to draft'],
+] as const) {
+  registry.registerPath({
+    method: 'post',
+    path: `/v1/admin/updates/{id}/${path}`,
+    tags: ADMIN,
+    summary,
+    description: libEditorNote.trim(),
+    security: adminSecured,
+    request: libId,
+    responses: { 200: json(AdminLegalUpdate, 'Saved'), ...adminErrors(400, 404) },
+  });
+}
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/files/uploads',
+  tags: ADMIN,
+  summary: 'Upload a PDF for a legal update',
+  description:
+    'PUT the bytes to uploadUrl, then POST /v1/admin/files/{id}/complete, then use fileId.' +
+    libEditorNote,
+  security: adminSecured,
+  request: body(librarySchemas.adminUploadBody),
+  responses: { 201: json(librarySchemas.uploadTicket, 'Ticket'), ...adminErrors(400, 503) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/files/{id}/complete',
+  tags: ADMIN,
+  summary: 'Confirm the PDF upload',
+  description: libEditorNote.trim(),
+  security: adminSecured,
+  request: libId,
+  responses: {
+    200: json(
+      z.object({ id: z.string().uuid(), sizeBytes: z.number().int(), sha256: z.string() }),
+      'Done',
+    ),
+    ...adminErrors(400, 404, 409, 422),
   },
 });
 

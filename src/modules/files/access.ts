@@ -3,6 +3,7 @@ import type { Executor } from '../auth/auth.repo.js';
 import { canReadApplicationCv } from '../careers/careers.applications.js';
 import { clientCanReadDocumentFile } from '../cases/case-access.js';
 import { canReadMessageFile } from '../chat/chat.repo.js';
+import { isPublishedUpdateFile } from '../library/library.service.js';
 import type { FileRow } from './files.repo.js';
 import { PURPOSES, type PurposeRule } from './purposes.js';
 
@@ -20,6 +21,8 @@ export interface FileReader {
 type ReadRule = (db: Executor, reader: FileReader, file: FileRow) => Promise<boolean> | boolean;
 
 const RULES: ReadRule[] = [
+  // Module 20a: the PDF of a published legal update, for every signed-in user.
+  (db, _reader, file) => file.purpose === 'legal_update' && isPublishedUpdateFile(db, file.id),
   // The uploader.
   (_db, reader, file) => file.owner_id === reader.userId,
   // Purposes any signed-in user may see once uploaded (profile photos).

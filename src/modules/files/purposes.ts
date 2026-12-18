@@ -40,6 +40,13 @@ const each = (types: readonly string[], rule: MimeRule): Record<string, MimeRule
 const generalFiles = each([...IMAGES, PDF, DOCX], { maxBytes: 25 * MB });
 
 export const PURPOSES = {
+  /** Module 20a: PDFs of legal updates, uploaded by admins only (/v1/admin/files/uploads). */
+  legal_update: {
+    mimes: { [PDF]: { maxBytes: 20 * MB } },
+    uploaders: 'system',
+    countsTowardQuota: false,
+    bucket: 'main',
+  },
   avatar: {
     mimes: each(IMAGES, { maxBytes: 5 * MB }),
     uploaders: 'any',
