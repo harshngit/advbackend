@@ -1084,7 +1084,7 @@ describe('admin notifications', () => {
 
   it('future admin events are disabled (no rows)', async () => {
     await createTestAdmin(['super', 'moderator']);
-    expect(await deliverAdminEvent('content.reported')).toBe(0);
+    expect(await deliverAdminEvent('premium.payment_issue')).toBe(0);
     expect(await db.selectFrom('admin_notifications').select('id').execute()).toHaveLength(0);
     // Switched on with the courts framework.
     expect(await deliverAdminEvent('court_request.new')).toBe(1);

@@ -3,6 +3,7 @@ import { encrypt } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { enforce } from '../../lib/rateLimit.js';
 import type { Executor } from '../auth/auth.repo.js';
+import { notifyAdmins } from '../notifications/admin-notify.js';
 import { insertReport, releaseUnlessReported } from '../reports/reports.repo.js';
 import { CHAT } from './chat.config.js';
 import * as repo from './chat.repo.js';
@@ -151,5 +152,12 @@ export async function reportMessage(
       evidenceFileId: m.file_id,
     });
   });
+  if (out.created) {
+    // Moderators: a generic line only, never the message itself.
+    await notifyAdmins('content.reported', {
+      data: { reportId: out.id, targetType: 'message' },
+      dedupeKey: `content.reported:${out.id}`,
+    });
+  }
   return { reportId: out.id, created: out.created };
 }

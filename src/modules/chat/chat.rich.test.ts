@@ -282,6 +282,28 @@ describe('reports', () => {
       .where('action', '=', action)
       .execute();
 
+  it('a report alerts moderators and supers (generic text, no message content), once', async () => {
+    const { c, a, threadId } = await scene();
+    const mod = await signedInAdmin(app, ['moderator']);
+    const sup = await signedInAdmin(app, ['super'], 'Sup');
+    const ver = await signedInAdmin(app, ['verifier'], 'Ver');
+    const m = await sent(a, threadId, { kind: 'text', body: 'Secret abusive words' });
+    const r = await report(c, threadId, m.id, { reason: 'abuse', note: 'Rude note' });
+    expect(r.status).toBe(201);
+    expect((await report(c, threadId, m.id)).status).toBe(200);
+    for (const who of [mod, sup]) {
+      const bell = await asAdmin(who).get('/v1/admin/notifications');
+      const mine = bell.body.items.filter((i: { type: string }) => i.type === 'content.reported');
+      expect(mine).toHaveLength(1);
+      expect(mine[0]).toMatchObject({ title: 'Content reported', body: null });
+      const text = JSON.stringify(bell.body);
+      expect(text).not.toContain('Secret');
+      expect(text).not.toContain('Rude note');
+    }
+    const vb = await asAdmin(ver).get('/v1/admin/notifications');
+    expect(JSON.stringify(vb.body)).not.toContain('content.reported');
+  });
+
   it('the moderator sees only the reported message; the view is audited; dismiss clears the copy', async () => {
     const { c, a, threadId } = await scene();
     const mod = await signedInAdmin(app, ['moderator']);

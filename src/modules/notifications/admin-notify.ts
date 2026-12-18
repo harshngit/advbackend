@@ -52,8 +52,8 @@ export const ADMIN_NOTIFICATION_EVENTS = {
     text: (c) => ({ title: 'Category A SOS unanswered for 10 minutes', body: c.code ?? null }),
   },
   'content.reported': {
-    roles: ['moderator'],
-    enabled: false,
+    roles: ['super', 'moderator'],
+    enabled: true,
     text: () => ({ title: 'Content reported', body: null }),
   },
   'job.submitted': {
