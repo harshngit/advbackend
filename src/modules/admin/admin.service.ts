@@ -457,6 +457,8 @@ export interface AdminUserItem {
   city: string | null;
   status: 'active' | 'suspended' | 'deleted';
   deletionRequestedAt: string | null;
+  /** A QA test account (server script only); matched only with other test accounts. */
+  isTestAccount: boolean;
   /** Set when an admin deleted the account; restorable until `restorableUntil`. */
   deletedAt: string | null;
   restorableUntil: string | null;
@@ -487,6 +489,7 @@ function toUserItem(r: UserRow): AdminUserItem {
     city: r.city,
     status: r.status as AdminUserItem['status'],
     deletionRequestedAt: iso(r.deletion_requested_at),
+    isTestAccount: r.is_test_account,
     deletedAt: iso(r.deleted_at),
     restorableUntil: r.deleted_at ? iso(restoreDeadline(r.deleted_at)) : null,
     advocate:

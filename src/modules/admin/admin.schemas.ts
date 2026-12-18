@@ -87,6 +87,8 @@ export const usersQuery = z
     status: z.enum(['active', 'suspended', 'deleted']).optional(),
     advocateStatus: z.enum(ADVOCATE_STATUSES).optional(),
     deletionRequested: boolQuery.optional(),
+    /** true: only test accounts (made by the server script); false: only real ones. */
+    testAccount: boolQuery.optional(),
     q: z.string().trim().min(1).max(100).optional(),
     cursor,
     limit,

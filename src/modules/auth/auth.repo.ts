@@ -110,6 +110,8 @@ export async function insertUser(
     email?: string | null;
     emailVerified?: boolean;
     passwordHash?: string | null;
+    /** Only the server script test-account-create sets this; no API route ever does. */
+    isTestAccount?: boolean;
   },
 ): Promise<string> {
   const now = new Date();
@@ -123,6 +125,7 @@ export async function insertUser(
       email: values.email ?? null,
       email_verified_at: values.emailVerified ? now : null,
       password_hash: values.passwordHash ?? null,
+      ...(values.isTestAccount && { is_test_account: true }),
     })
     .returning('id')
     .executeTakeFirstOrThrow();

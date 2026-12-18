@@ -30,6 +30,10 @@
     "admin:create:prod": "node dist/scripts/admin-create.js",
     "admin:reset-password": "tsx src/scripts/admin-reset-password.ts",
     "admin:reset-password:prod": "node dist/scripts/admin-reset-password.js",
+    "test-account:create": "tsx src/scripts/test-account-create.ts",
+    "test-account:create:prod": "node dist/scripts/test-account-create.js",
+    "test-account:delete": "tsx src/scripts/test-account-delete.ts",
+    "test-account:delete:prod": "node dist/scripts/test-account-delete.js",
     "db:codegen": "kysely-codegen --dialect postgres --date-parser string --include-pattern public.* --exclude-pattern public.{spatial_ref_sys,geography_columns,geometry_columns,schema_migrations} --out-file src/db/types.ts",
     "db:setup": "npm run migrate && npm run seed && npm run db:codegen",
     "test:docker": "docker compose run --rm test"

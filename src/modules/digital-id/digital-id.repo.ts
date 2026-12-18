@@ -66,22 +66,26 @@ export async function updateDigitalId(
 
 /** Everything the public verify page needs, by QR token. */
 export async function findPublicByQrToken(db: Executor, qrToken: string) {
-  return db
-    .selectFrom('digital_ids as d')
-    .innerJoin('advocate_profiles as p', 'p.user_id', 'd.advocate_id')
-    .innerJoin('users as u', 'u.id', 'd.advocate_id')
-    .select([
-      'd.id_number',
-      'd.issued_at',
-      'd.revoked_at',
-      'd.photo_file_id',
-      'p.status',
-      'p.roll_name',
-      'p.enrolment_no',
-      'p.state_bar_council',
-      'p.verified_at',
-      'u.full_name',
-    ])
-    .where('d.qr_token', '=', qrToken)
-    .executeTakeFirst();
+  return (
+    db
+      .selectFrom('digital_ids as d')
+      .innerJoin('advocate_profiles as p', 'p.user_id', 'd.advocate_id')
+      .innerJoin('users as u', 'u.id', 'd.advocate_id')
+      .select([
+        'd.id_number',
+        'd.issued_at',
+        'd.revoked_at',
+        'd.photo_file_id',
+        'p.status',
+        'p.roll_name',
+        'p.enrolment_no',
+        'p.state_bar_council',
+        'p.verified_at',
+        'u.full_name',
+      ])
+      .where('d.qr_token', '=', qrToken)
+      // No sign-in here, so the viewer counts as real: test accounts are never shown.
+      .where('u.is_test_account', '=', false)
+      .executeTakeFirst()
+  );
 }

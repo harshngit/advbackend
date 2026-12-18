@@ -128,6 +128,7 @@ export async function listUsers(
     status?: string;
     advocateStatus?: string;
     deletionRequested?: boolean;
+    testAccount?: boolean;
     q?: string;
     after?: { at: string; id: string };
     limit: number;
@@ -148,6 +149,7 @@ export async function listUsers(
       'u.deletion_requested_at',
       'u.deleted_at',
       'u.created_at',
+      'u.is_test_account',
       'p.status as advocate_status',
       'p.enrolment_no',
       'p.state_bar_council',
@@ -172,6 +174,7 @@ export async function listUsers(
   if (f.deletionRequested !== undefined) {
     q = q.where('u.deletion_requested_at', f.deletionRequested ? 'is not' : 'is', null);
   }
+  if (f.testAccount !== undefined) q = q.where('u.is_test_account', '=', f.testAccount);
   if (f.q) {
     const pattern = containsPattern(f.q);
     const digits = f.q.replace(/\D/g, '');

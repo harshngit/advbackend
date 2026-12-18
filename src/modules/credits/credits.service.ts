@@ -105,6 +105,13 @@ export async function grantStartingCredits(
   advocateId: string,
   enrolmentNo: string,
 ): Promise<boolean> {
+  // Test accounts never get starting credits.
+  const who = await trx
+    .selectFrom('users')
+    .select('is_test_account')
+    .where('id', '=', advocateId)
+    .executeTakeFirst();
+  if (who?.is_test_account) return false;
   const balance = await moveCredits(trx, {
     advocateId,
     delta: CREDITS.starting,
@@ -127,6 +134,7 @@ export async function backfillStartingCredits(): Promise<{ wallets: number; give
     .where('p.status', '=', 'verified')
     .where('p.enrolment_no', 'is not', null)
     .where('u.deleted_at', 'is', null)
+    .where('u.is_test_account', '=', false)
     .where('c.advocate_id', 'is', null)
     .limit(1000)
     .execute();

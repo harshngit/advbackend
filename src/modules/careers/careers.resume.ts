@@ -127,6 +127,7 @@ export async function byLink(slug: string): Promise<PublicResume> {
     .select(['r.file_id', 'u.full_name', 'p.roll_name', 'p.status'])
     .select(['p.enrolment_year', 'p.practice_areas'])
     .where('r.share_slug', '=', slug)
+    .where('u.is_test_account', '=', false) // public page: never a test account
     .where('r.visibility', '=', 'everyone')
     .where('u.status', '=', 'active')
     .where('u.deleted_at', 'is', null)

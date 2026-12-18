@@ -1194,6 +1194,7 @@ export interface Users {
   email_verified_at: Timestamp | null;
   full_name: string | null;
   id: Generated<string>;
+  is_test_account: Generated<boolean>;
   languages: Generated<string[]>;
   last_location: string | null;
   password_hash: string | null;

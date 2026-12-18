@@ -1522,6 +1522,11 @@ const AdminUserItem = registry.register(
     deletionRequestedAt: z.string().datetime().nullable().openapi({
       description: 'Set when the account was marked for deletion (by the user or an admin).',
     }),
+    isTestAccount: z.boolean().openapi({
+      description:
+        'A QA test account, made only by the server script test-account-create. Matched only with ' +
+        'other test accounts; never gets starting credits.',
+    }),
     deletedAt: z
       .string()
       .datetime()
@@ -1552,7 +1557,7 @@ registry.registerPath({
   summary: 'List app users (clients and advocates)',
   description:
     'Newest first (page with nextCursor). Filters: role, status, advocateStatus, deletionRequested ' +
-    '(true/false), q (name, email, phone digits or enrolment number). Read-only; every call is audited ' +
+    '(true/false), testAccount (true/false), q (name, email, phone digits or enrolment number). Read-only; every call is audited ' +
     '(user.list). Any admin role.' +
     adminNote,
   security: adminSecured,

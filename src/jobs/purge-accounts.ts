@@ -56,33 +56,7 @@ export async function purgeAccounts(): Promise<{ purged: number; failed: number 
           .forUpdate()
           .executeTakeFirst();
         if (!user) return false;
-        await trx
-          .updateTable('files')
-          .set({ deleted_at: new Date(), updated_at: new Date() })
-          .where('owner_id', '=', id)
-          .where('deleted_at', 'is', null)
-          // A file in an open report stays until a moderator decides (then it is released).
-          .where(
-            sql<boolean>`not exists (
-            select 1 from reports r where r.evidence_file_id = files.id)`,
-          )
-          .execute();
-        // SOS incidents they raised: an anonymous summary is kept 7 years (the rows cascade).
-        const sosSummaries = await summarizeIncidentsOf(trx, id);
-        // CVs other people sent to their job listings (the listings cascade with the user).
-        await eraseCvsOfPoster(trx, id);
-        const threads = await eraseMessagesOf(trx, id);
-        await trx.deleteFrom('users').where('id', '=', id).execute();
-        const emptyThreads = await deleteEmptyThreads(trx, threads);
-        await repairGroupOwners(trx, threads);
-        await insertAudit(trx, {
-          actorType: 'system',
-          actorId: null,
-          action: 'user.purged',
-          targetType: 'user',
-          targetId: id,
-          meta: { role: user.role, days, sosSummaries, emptyThreads },
-        });
+        await eraseAccount(trx, user, { days });
         return true;
       });
       if (done) purged += 1;
@@ -92,4 +66,59 @@ export async function purgeAccounts(): Promise<{ purged: number; failed: number 
     }
   }
   return { purged, failed };
+}
+
+/** Erases one account (in the caller's transaction) exactly like the 30-day purge. */
+async function eraseAccount(
+  trx: Executor,
+  user: { id: string; role: string },
+  meta: Record<string, unknown>,
+): Promise<void> {
+  const id = user.id;
+  await trx
+    .updateTable('files')
+    .set({ deleted_at: new Date(), updated_at: new Date() })
+    .where('owner_id', '=', id)
+    .where('deleted_at', 'is', null)
+    // A file in an open report stays until a moderator decides (then it is released).
+    .where(
+      sql<boolean>`not exists (
+        select 1 from reports r where r.evidence_file_id = files.id)`,
+    )
+    .execute();
+  // SOS incidents they raised: an anonymous summary is kept 7 years (the rows cascade).
+  const sosSummaries = await summarizeIncidentsOf(trx, id);
+  // CVs other people sent to their job listings (the listings cascade with the user).
+  await eraseCvsOfPoster(trx, id);
+  const threads = await eraseMessagesOf(trx, id);
+  await trx.deleteFrom('users').where('id', '=', id).execute();
+  const emptyThreads = await deleteEmptyThreads(trx, threads);
+  await repairGroupOwners(trx, threads);
+  await insertAudit(trx, {
+    actorType: 'system',
+    actorId: null,
+    action: 'user.purged',
+    targetType: 'user',
+    targetId: id,
+    meta: { role: user.role, ...meta, sosSummaries, emptyThreads },
+  });
+}
+
+/**
+ * Script `test-account-delete`: erases TEST accounts at once (no 30-day wait), one transaction
+ * each. A real account is never touched (the flag is checked under the row lock).
+ */
+export async function purgeTestAccount(id: string): Promise<boolean> {
+  return db.transaction().execute(async (trx) => {
+    const user = await trx
+      .selectFrom('users')
+      .select(['id', 'role'])
+      .where('id', '=', id)
+      .where('is_test_account', '=', true)
+      .forUpdate()
+      .executeTakeFirst();
+    if (!user) return false;
+    await eraseAccount(trx, user, { testAccount: true });
+    return true;
+  });
 }
