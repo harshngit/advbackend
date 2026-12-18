@@ -212,11 +212,21 @@ export function attachRealtime(httpServer: http.Server): RealtimeHandle {
 
   return {
     io,
+    /**
+     * Shutdown in order, awaiting each step: (1) the sockets, the engine and the HTTP server;
+     * (2) the Redis adapter (it unsubscribes, so Redis must still be open); (3) the Redis
+     * clients with QUIT, which waits for replies already in flight. Dropping the connections
+     * first made pending adapter commands reject with "Connection is closed".
+     */
     close: async () => {
       setRealtimeServer(null);
+      io.local.disconnectSockets(true);
       await new Promise<void>((resolve) => io.close(() => resolve()));
-      pub.disconnect();
-      sub.disconnect();
+      const adapter = io.of('/').adapter as unknown as { close?: () => unknown };
+      await Promise.resolve()
+        .then(() => adapter.close?.())
+        .catch(() => undefined);
+      await Promise.allSettled([pub.quit(), sub.quit()]);
     },
   };
 }

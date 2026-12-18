@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { signedInAdmin } from '../../tests/helpers/admin.js';
 import { signUpWithGoogle } from '../../tests/helpers/auth.js';
 import { resetState } from '../../tests/helpers/db.js';
+import { stopRealtime } from '../../tests/helpers/realtime.js';
 import { createApp } from '../app.js';
 import { db } from '../db/kysely.js';
 import { signAccessToken, verifyAccessToken } from '../lib/jwt.js';
@@ -33,8 +34,7 @@ async function startInstance(): Promise<Instance> {
   return { server, rt, url: `http://127.0.0.1:${port}` };
 }
 async function stopInstance(i: Instance) {
-  await i.rt.close();
-  await new Promise<void>((r) => i.server.close(() => r()));
+  await stopRealtime(i.rt, i.server);
 }
 
 let main: Instance;
@@ -45,6 +45,7 @@ beforeAll(async () => {
   main = await startInstance();
 });
 afterAll(async () => {
+  for (const c of clients.splice(0)) c.disconnect();
   await stopInstance(main);
   setPushProviderForTests(null);
 });

@@ -8,6 +8,7 @@ import { signedInAdmin } from '../../../tests/helpers/admin.js';
 import { bearer } from '../../../tests/helpers/auth.js';
 import { resetState } from '../../../tests/helpers/db.js';
 import { call, person, responder, type Person } from '../../../tests/helpers/people.js';
+import { stopRealtime } from '../../../tests/helpers/realtime.js';
 import { createApp } from '../../app.js';
 import { db } from '../../db/kysely.js';
 import { setPushProviderForTests } from '../../lib/providers/index.js';
@@ -29,9 +30,7 @@ beforeAll(async () => {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(async () => {
-  await pause(300);
-  await rt.close();
-  await new Promise<void>((r) => server.close(() => r()));
+  await stopRealtime(rt, server, sockets);
   setPushProviderForTests(null);
 });
 beforeEach(async () => {

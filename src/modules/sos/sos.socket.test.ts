@@ -4,6 +4,7 @@ import { io as connect, type Socket as ClientSocket } from 'socket.io-client';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { resetState } from '../../../tests/helpers/db.js';
 import { call, northKm, person, PUNE, responder } from '../../../tests/helpers/people.js';
+import { stopRealtime } from '../../../tests/helpers/realtime.js';
 import { createApp } from '../../app.js';
 import type { PushMessage } from '../../lib/providers/types.js';
 import { setPushProviderForTests } from '../../lib/providers/index.js';
@@ -31,8 +32,7 @@ beforeAll(async () => {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
 afterAll(async () => {
-  await rt.close();
-  await new Promise<void>((r) => server.close(() => r()));
+  await stopRealtime(rt, server, sockets);
   setPushProviderForTests(null);
 });
 beforeEach(async () => {
