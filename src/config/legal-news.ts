@@ -37,7 +37,13 @@ export const LEGAL_NEWS = {
     { key: 'supreme_court', q: '"Supreme Court" India', category: 'supreme_court' },
     { key: 'bombay_hc', q: '"Bombay High Court"', category: 'high_courts' },
     { key: 'amendment', q: 'India law amendment', category: 'amendments' },
-    { key: 'maharashtra', q: 'Maharashtra legal', category: 'legal_news' },
+    // Exact phrases: NewsData matches loose words broadly ("Maharashtra legal" gave market / politics
+    // items). Checked on the free key 22 Dec 2026.
+    {
+      key: 'maharashtra',
+      q: '"Maharashtra court" OR "Bombay High Court order"',
+      category: 'legal_news',
+    },
     { key: 'judgment', q: 'India court judgment', category: 'legal_news' },
   ] satisfies NewsSearch[],
   /** Sources found to be noise after the dry run (host names, without www.). */

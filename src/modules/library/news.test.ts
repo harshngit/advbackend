@@ -206,6 +206,15 @@ describe('legal news: cleaning', () => {
     expect(guessCategory('Delhi High Court on bail', s)).toBe('high_courts');
     expect(guessCategory('Parliament passes amendment', s)).toBe('amendments');
     expect(guessCategory('Lawyers protest in Pune', s)).toBe('legal_news');
+    // 5 searches (≈40 credits/day at 8 runs); Maharashtra uses exact phrases
+    expect(LEGAL_NEWS.searches.map((x) => x.key)).toEqual([
+      'supreme_court',
+      'bombay_hc',
+      'amendment',
+      'maharashtra',
+      'judgment',
+    ]);
+    expect(s.q).toBe('"Maharashtra court" OR "Bombay High Court order"');
   });
 });
 
