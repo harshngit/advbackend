@@ -5,7 +5,7 @@ import { env, isDevelopment } from '../config/env.js';
  * Paths that must never reach the logs (OTPs, tokens, credentials, Apple payloads).
  * `*.x` matches one level deep; add explicit paths for anything nested further.
  */
-const REDACT_PATHS = [
+export const REDACT_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
   'headers.authorization',
@@ -18,6 +18,13 @@ const REDACT_PATHS = [
   '*.apnsToken',
   '*.signedTransaction',
   '*.signedPayload',
+  // SOS video (LiveKit): join tokens, API secret, webhook signature header.
+  'providerData.token',
+  '*.providerData.token',
+  '*.*.providerData.token',
+  'apiSecret',
+  '*.apiSecret',
+  '*.authorization',
 ];
 
 export const logger = pino({

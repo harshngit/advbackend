@@ -105,6 +105,7 @@ const EVENT_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   unanswered_alert: () => 'Admins alerted: no acceptance in 10 minutes',
   call_started: () => 'Call started',
   call_answered: () => 'Call answered',
+  call_media_started: () => 'Video connected (both joined)',
   call_ended: (d) =>
     d.reason === 'missed'
       ? 'Call missed'

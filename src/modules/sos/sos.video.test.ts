@@ -1,3 +1,6 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
+import { sql } from 'kysely';
 import { TokenVerifier } from 'livekit-server-sdk';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,7 +23,11 @@ import {
   setVideoProviderForTests,
 } from '../../lib/providers/video.js';
 import { createLivekitProvider, type LivekitRooms } from '../../lib/providers/video-livekit.js';
+import pino from 'pino';
+import { logger, REDACT_PATHS } from '../../lib/logger.js';
+import { runSosTick } from './sos.alerting.js';
 import { onSosEmit } from './sos.realtime.js';
+import { expireUnjoinedCalls } from './sos.webhook.js';
 
 /** 11v-1: LiveKit provider, tokens on answer, GET call, health, room close (SDK server mocked). */
 const app = createApp();
@@ -294,5 +301,157 @@ describe('11v-1 call flow', () => {
       (await call(app, c.token).get(`/v1/sos/${id}/calls/${callId}`)).body.providerData,
     ).toBeNull();
     expect(rooms.createRoom).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+describe('11v-2 webhook + media state', () => {
+  let n = 0;
+  async function signed(body: Record<string, unknown>, secret = SECRET) {
+    const raw = JSON.stringify({ id: `EV_${Date.now()}_${n++}`, createdAt: '1766390400', ...body });
+    const { AccessToken } = await import('livekit-server-sdk');
+    const at = new AccessToken(KEY, secret);
+    at.sha256 = createHash('sha256').update(raw).digest('base64');
+    return { raw, auth: await at.toJwt() };
+  }
+  const post = (raw: string, auth?: string) => {
+    const r = request(app)
+      .post('/v1/webhooks/livekit')
+      .set('Content-Type', 'application/webhook+json');
+    return (auth ? r.set('Authorization', auth) : r).send(raw);
+  };
+  const ev = (event: string, room: string, identity?: string) => ({
+    event,
+    room: { name: room },
+    ...(identity && { participant: { identity } }),
+  });
+  const row = (id: string) =>
+    db.selectFrom('sos_calls').selectAll().where('id', '=', id).executeTakeFirstOrThrow();
+
+  it('signature required: missing / wrong secret / body changed → 401, nothing changed', async () => {
+    const { c, a, id } = await accepted();
+    const { callId } = await startAnswer(c, a, id);
+    const room = roomNameFor(id, callId);
+    const ok = await signed(ev('participant_joined', room, c.id));
+    const missing = await post(ok.raw);
+    expect(missing.status).toBe(401);
+    expect(missing.body.error.code).toBe('WEBHOOK_SIGNATURE_INVALID');
+    const wrong = await signed(
+      ev('participant_joined', room, c.id),
+      'another-secret-that-is-long-enough-123',
+    );
+    expect((await post(wrong.raw, wrong.auth)).status).toBe(401);
+    expect((await post(ok.raw.replace(c.id, a.id), ok.auth)).status).toBe(401);
+    expect((await row(callId)).caller_joined_at).toBeNull();
+    // provider none → every webhook refused
+    setVideoProviderForTests(noneVideoProvider);
+    expect((await post(ok.raw, ok.auth)).status).toBe(401);
+  });
+
+  it('joined by both → media_started_at + sos:call:media connected; replay ignored; outsider ignored', async () => {
+    const { c, a, b, id } = await accepted();
+    const { callId } = await startAnswer(c, a, id);
+    const room = roomNameFor(id, callId);
+    const outsider = await signed(ev('participant_joined', room, b.id));
+    expect((await post(outsider.raw, outsider.auth)).status).toBe(200);
+    const j1 = await signed(ev('participant_joined', room, c.id));
+    expect((await post(j1.raw, j1.auth)).status).toBe(200);
+    expect((await row(callId)).media_started_at).toBeNull();
+    const j2 = await signed(ev('participant_joined', room, a.id));
+    expect((await post(j2.raw, j2.auth)).status).toBe(200);
+    expect((await post(j2.raw, j2.auth)).status).toBe(200); // replay
+    const r = await row(callId);
+    expect(r.caller_joined_at).not.toBeNull();
+    expect(r.callee_joined_at).not.toBeNull();
+    expect(r.media_started_at).not.toBeNull();
+    const media = emits.filter((e) => e.event === 'sos:call:media');
+    expect(media).toHaveLength(1);
+    expect(media[0]!.data).toEqual({ callId, incidentId: id, state: 'connected' });
+    expect(media[0]!.rooms.sort()).toEqual([`user:${a.id}`, `user:${c.id}`].sort());
+    const tl = await call(app, c.token).get(`/v1/sos/${id}/report`);
+    expect(JSON.stringify(tl.body)).toContain('Video connected');
+
+    // left → peer_left to the other only, call stays active
+    const left = await signed(ev('participant_left', room, a.id));
+    await post(left.raw, left.auth);
+    const pl = emits.filter((e) => e.event === 'sos:call:media' && e.data.state === 'peer_left');
+    expect(pl).toHaveLength(1);
+    expect(pl[0]!.rooms).toEqual([`user:${c.id}`]);
+    expect((await row(callId)).status).toBe('active');
+
+    // room_finished → ended media_ended with durationSec, room_closed_at
+    const fin = await signed(ev('room_finished', room));
+    expect((await post(fin.raw, fin.auth)).status).toBe(200);
+    const done = await row(callId);
+    expect(done).toMatchObject({ status: 'ended', end_reason: 'media_ended' });
+    expect(done.room_closed_at).not.toBeNull();
+    expect(emits.find((e) => e.event === 'sos:call:ended')!.data).toMatchObject({
+      reason: 'media_ended',
+      durationSec: expect.any(Number),
+    });
+  });
+
+  it('unknown room → 200 no-op', async () => {
+    const x = await signed(ev('room_finished', 'other_room'));
+    expect((await post(x.raw, x.auth)).status).toBe(200);
+    const y = await signed(ev('room_finished', `sos_${randomUUID()}_${randomUUID()}`));
+    expect((await post(y.raw, y.auth)).status).toBe(200);
+  });
+
+  it('join timeout: answered, not both joined in 60 s → join_failed + room closed (livekit only)', async () => {
+    const { c, a, id } = await accepted();
+    const { callId } = await startAnswer(c, a, id);
+    expect(await expireUnjoinedCalls()).toBe(0);
+    await db
+      .updateTable('sos_calls')
+      .set({ answered_at: sql<Date>`now() - interval '61 seconds'` })
+      .where('id', '=', callId)
+      .execute();
+    setVideoProviderForTests(noneVideoProvider);
+    expect(await expireUnjoinedCalls()).toBe(0);
+    useLivekit();
+    expect((await runSosTick()).joinFailed).toBe(1);
+    expect(await row(callId)).toMatchObject({ status: 'ended', end_reason: 'join_failed' });
+    expect(rooms.deleteRoom).toHaveBeenCalledWith(roomNameFor(id, callId));
+    expect(emits.find((e) => e.event === 'sos:call:ended')!.data).toMatchObject({
+      reason: 'join_failed',
+    });
+  });
+
+  it('logs never carry tokens, the API secret or the webhook Authorization value', async () => {
+    const lines: string[] = [];
+    const spies = (['info', 'warn', 'error', 'debug'] as const).map((lvl) =>
+      vi.spyOn(logger, lvl).mockImplementation(((...args: unknown[]) => {
+        // HTTP request logs carry req/res objects; pino's redaction handles those (checked below).
+        const first = args[0] as { req?: unknown; res?: unknown } | undefined;
+        if (!first || typeof first !== 'object' || !('req' in first || 'res' in first)) {
+          lines.push(inspect(args, { depth: 8 }));
+        }
+      }) as never),
+    );
+    const { c, a, id } = await accepted();
+    const { ans, callId } = await startAnswer(c, a, id);
+    rooms.deleteRoom.mockRejectedValueOnce(new Error('boom'));
+    const w = await signed(ev('participant_joined', roomNameFor(id, callId), c.id));
+    await post(w.raw, w.auth);
+    await post(w.raw, 'Bearer bad');
+    await call(app, c.token).post(`/v1/sos/${id}/calls/${callId}/end`);
+    spies.forEach((s) => s.mockRestore());
+    const all = lines.join('\n');
+    expect(all).not.toContain(ans.body.providerData.token);
+    expect(all).not.toContain(SECRET);
+    expect(all).not.toContain(w.auth);
+
+    // pino redaction with the real paths: request Authorization header and providerData.token
+    const out: string[] = [];
+    const p = pino(
+      { redact: { paths: REDACT_PATHS, censor: '[REDACTED]' } },
+      { write: (l: string) => out.push(l) },
+    );
+    p.info({ req: { headers: { authorization: w.auth } } }, 'request');
+    p.info({ call: { providerData: ans.body.providerData } }, 'x');
+    p.info({ providerData: ans.body.providerData }, 'y');
+    expect(out.join('')).not.toContain(w.auth);
+    expect(out.join('')).not.toContain(ans.body.providerData.token);
   });
 });

@@ -4464,6 +4464,27 @@ for (const [action, summary, who] of [
   });
 }
 registry.registerPath({
+  method: 'post',
+  path: '/v1/webhooks/livekit',
+  tags: SOS_CALL_TAGS,
+  summary: 'LiveKit webhook (server to server, not for apps)',
+  description:
+    'Signed by LiveKit (Authorization header, JWT over the body hash); missing / bad → 401 ' +
+    'WEBHOOK_SIGNATURE_INVALID. participant_joined (both joined → sos:call:media connected), ' +
+    'participant_left (→ peer_left to the other), room_finished (active call ends media_ended). ' +
+    'Events deduped by id; unknown rooms ignored.',
+  request: {
+    headers: z.object({ authorization: z.string() }),
+    body: {
+      content: { 'application/webhook+json': { schema: z.record(z.unknown()) } },
+    },
+  },
+  responses: {
+    200: json(z.object({ ok: z.literal(true) }), 'Accepted'),
+    ...errors(401),
+  },
+});
+registry.registerPath({
   method: 'get',
   path: '/v1/sos/{id}/calls/{callId}',
   tags: SOS_CALL_TAGS,
@@ -6200,7 +6221,8 @@ export function buildOpenApiDocument() {
           'Refused: connect_error `data.code` TOKEN_EXPIRED | UNAUTHENTICATED | ACCOUNT_SUSPENDED. ' +
           'Server events: `notification:new`, `me:changed`, `session:expired`, `session:ended` (app); ' +
           'SOS: `sos:incoming`, `sos:closed` (alerted advocates), `sos:status`, `sos:responder`, ' +
-          '`sos:location`, `sos:ended`, `sos:call:ringing|answered|declined|ended`; ' +
+          '`sos:location`, `sos:ended`, `sos:call:ringing|answered|declined|ended`, ' +
+          '`sos:call:media { callId, incidentId, state: connected | peer_left }` (video room, from LiveKit); ' +
           'consultations: `consultation:updated { consultationId, status }` (client + advocate; refetch the request); ' +
           'chat: `chat:message` (a Message, to every member, also without joining), `chat:updated` (the same ' +
           'Message after an edit or a delete: replace it by id), `chat:thread { threadId }` ' +

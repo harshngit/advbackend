@@ -17,6 +17,7 @@ import {
   type IncidentRow,
 } from './sos.core.js';
 import { emitTo, userRoom } from './sos.realtime.js';
+import { expireUnjoinedCalls } from './sos.webhook.js';
 
 /**
  * Alerting (plans/11-sos.md §2, §5): activation, waves by band (2 → 5 → 10 km), widening, repeat
@@ -302,7 +303,11 @@ export async function expireRingingCalls(): Promise<number> {
  * Runner tick (every 2 s): claims due incidents (FOR UPDATE SKIP LOCKED + a short lease, so two
  * processes never handle the same one), then activates / processes each. Also expires calls.
  */
-export async function runSosTick(): Promise<{ incidents: number; missedCalls: number }> {
+export async function runSosTick(): Promise<{
+  incidents: number;
+  missedCalls: number;
+  joinFailed: number;
+}> {
   const claimed = await sql<{ id: string; status: string }>`
     UPDATE sos_incidents i
        SET next_check_at = now() + make_interval(secs => ${TICK_LEASE_SEC})
@@ -323,7 +328,11 @@ export async function runSosTick(): Promise<{ incidents: number; missedCalls: nu
       logger.error({ err, incidentId: row.id }, 'sos tick failed for one incident');
     }
   }
-  return { incidents: claimed.rows.length, missedCalls: await expireRingingCalls() };
+  return {
+    incidents: claimed.rows.length,
+    missedCalls: await expireRingingCalls(),
+    joinFailed: await expireUnjoinedCalls(),
+  };
 }
 
 /** Every minute: open incidents idle for 6 h → resolved / timed_out. */
