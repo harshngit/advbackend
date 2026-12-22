@@ -31,5 +31,4 @@ jobs:
             npm run migrate:prod
             pm2 reload advbackend --update-env
             pm2 save
-            sleep 3
-            curl -fsS http://127.0.0.1:4000/health
+            for i in $(seq 1 15); do if curl -fsS http://127.0.0.1:4000/health >/dev/null 2>&1; then echo "health ok after ~$((i * 2)) s"; break; fi; if [ "$i" -eq 15 ]; then echo "app not healthy after 30 s"; pm2 logs advbackend --lines 50 --nostream; exit 1; fi; sleep 2; done
