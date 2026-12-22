@@ -96,8 +96,13 @@ const schema = z
     // Unknown values are ignored; empty → client.
     SOS_RAISE_ROLES: optionalString,
     // Video call provider for SOS calls: `none` (default: call control only, videoAvailable false).
-    // A real provider (Agora / LiveKit / Jitsi) is one file in src/lib/providers/video-*.ts.
+    // `livekit` = self-hosted LiveKit (src/lib/providers/video-livekit.ts).
     VIDEO_PROVIDER: optionalString,
+    // Self-hosted LiveKit (VIDEO_PROVIDER=livekit; plans/11v-sos-video.md). All three are needed,
+    // else video stays off with a startup warning. The URL is the wss:// address the apps use.
+    LIVEKIT_URL: optionalString,
+    LIVEKIT_API_KEY: optionalString,
+    LIVEKIT_API_SECRET: optionalString,
     /** Only `log` exists: no payments, never grants credits (src/lib/providers/payments.ts). */
     PAYMENTS_PROVIDER: optionalString,
     // SMS and email are not built yet. Any value set here is ignored with a startup warning.

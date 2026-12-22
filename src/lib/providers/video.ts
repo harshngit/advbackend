@@ -2,53 +2,99 @@ import { env } from '../../config/env.js';
 import { logger } from '../logger.js';
 
 /**
- * Video provider for SOS calls (plans/11-sos.md "Video provider plug-in guide"). The backend only
- * runs the call CONTROL layer (ringing / answer / decline / end, who may call whom); audio and
- * video go app-to-provider. No media is ever recorded or stored here.
+ * Video provider for SOS calls (plans/11v-sos-video.md). The backend runs the call CONTROL layer
+ * (ringing / answer / decline / end, who may call whom) and hands the two people of an answered call
+ * a join token each; audio and video go app ↔ media server. No media is ever recorded or stored.
  *
- * A provider has ONE method: given a call and the user joining it, return what that user's app
- * needs to join (e.g. `{ room, token, url }`). `none` returns null and the app hides video.
+ * `none` (default): no rooms, no tokens, `videoAvailable: false`.
+ * `livekit`: self-hosted LiveKit (video-livekit.ts); needs LIVEKIT_URL, LIVEKIT_API_KEY and
+ * LIVEKIT_API_SECRET, else `none` with a startup warning.
  */
+export interface VideoJoin {
+  /** wss:// URL the app connects to. */
+  url: string;
+  /** Join token for this user and room only (short-lived). Never logged. */
+  token: string;
+  room: string;
+}
+
 export interface VideoJoinInput {
-  callId: string;
-  incidentId: string;
+  room: string;
   userId: string;
-  /** Both participants (caller first). */
-  participants: string[];
+  name?: string | null;
+}
+
+/** A verified media-server webhook event, reduced to what the call flow uses. */
+export interface VideoEvent {
+  id: string;
+  event: string;
+  room: string | null;
+  identity: string | null;
 }
 
 export interface VideoProvider {
   readonly name: string;
-  /** false → responses carry `videoAvailable: false` and providerData null. */
-  readonly available: boolean;
-  joinData(input: VideoJoinInput): Promise<Record<string, unknown> | null>;
+  /** Cached health. false → `videoAvailable: false` and no tokens. */
+  available(): Promise<boolean>;
+  /** Creates the room (2 people max). Throws when the media server can't be reached. */
+  ensureRoom(room: string): Promise<void>;
+  /** Join data for one user, or null (no video). */
+  joinData(input: VideoJoinInput): Promise<VideoJoin | null>;
+  /** Deletes the room (disconnects everyone). A missing room is fine. Throws on other errors. */
+  closeRoom(room: string): Promise<void>;
+  /** Checks the webhook signature; throws on a missing / bad one. */
+  verifyWebhook(rawBody: string, authorization: string | undefined): Promise<VideoEvent>;
 }
+
+export class VideoWebhookError extends Error {}
 
 export const noneVideoProvider: VideoProvider = {
   name: 'none',
-  available: false,
+  available: async () => false,
+  ensureRoom: async () => undefined,
   joinData: async () => null,
-};
-
-/** Registered providers by VIDEO_PROVIDER value. Add `livekit: livekitProvider` etc. here. */
-const PROVIDERS: Record<string, () => VideoProvider> = {
-  none: () => noneVideoProvider,
+  closeRoom: async () => undefined,
+  verifyWebhook: async () => {
+    throw new VideoWebhookError('video provider is none');
+  },
 };
 
 let current: VideoProvider | null = null;
+let pending: Promise<VideoProvider> | null = null;
 
-export function videoProvider(): VideoProvider {
-  if (current) return current;
-  const wanted = (env.VIDEO_PROVIDER ?? 'none').toLowerCase();
-  const make = PROVIDERS[wanted];
-  if (!make) {
-    logger.warn({ VIDEO_PROVIDER: wanted }, 'unknown VIDEO_PROVIDER: using none (no video)');
+type VideoEnv = Pick<
+  typeof env,
+  'VIDEO_PROVIDER' | 'LIVEKIT_URL' | 'LIVEKIT_API_KEY' | 'LIVEKIT_API_SECRET'
+>;
+
+/** Picks the provider from config (exported for tests). */
+export async function resolveVideoProvider(cfg: VideoEnv = env): Promise<VideoProvider> {
+  const wanted = (cfg.VIDEO_PROVIDER ?? 'none').toLowerCase();
+  if (wanted === 'none') return noneVideoProvider;
+  if (wanted === 'livekit') {
+    const { LIVEKIT_URL: url, LIVEKIT_API_KEY: key, LIVEKIT_API_SECRET: secret } = cfg;
+    if (!url || !key || !secret) {
+      logger.warn(
+        'VIDEO_PROVIDER=livekit needs LIVEKIT_URL, LIVEKIT_API_KEY and LIVEKIT_API_SECRET: using none',
+      );
+      return noneVideoProvider;
+    }
+    const { createLivekitProvider } = await import('./video-livekit.js');
+    return createLivekitProvider({ url, apiKey: key, apiSecret: secret });
   }
-  current = (make ?? PROVIDERS.none!)();
-  return current;
+  logger.warn({ VIDEO_PROVIDER: wanted }, 'unknown VIDEO_PROVIDER: using none (no video)');
+  return noneVideoProvider;
 }
 
-/** Tests only. */
+/** The configured provider (resolved once). */
+export async function videoProvider(): Promise<VideoProvider> {
+  if (current) return current;
+  pending ??= resolveVideoProvider().then((p) => (current = p));
+  return pending;
+}
+
+/** Tests only. null → resolve from env again. */
 export function setVideoProviderForTests(provider: VideoProvider | null): void {
   current = provider;
+  pending = null;
 }

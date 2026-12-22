@@ -5,12 +5,12 @@ import { decrypt } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
 import { distanceM } from '../../lib/geo.js';
 import { logger } from '../../lib/logger.js';
-import { videoProvider } from '../../lib/providers/video.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { findSosThreadId, systemMessage } from '../chat/chat.threads.js';
 import { avatarUrlFor } from '../files/files.service.js';
 import { notify } from '../notifications/notify.js';
 import { emitTo, sosRoom, userRoom } from './sos.realtime.js';
+import { closeRooms, durationSql, videoAvailable } from './sos.video.js';
 
 /**
  * Shared SOS pieces: loading incidents, who may see what, the views, the event log, ending an
@@ -272,7 +272,7 @@ export async function incidentView(i: IncidentRow, access: Access) {
       : null,
     addressText: access === 'contact' ? null : i.address_text,
     note: access === 'requester' || access === 'responder' ? noteOf(i) : null,
-    videoAvailable: videoProvider().available,
+    videoAvailable: await videoAvailable(),
   };
 }
 export type IncidentView = Awaited<ReturnType<typeof incidentView>>;
@@ -303,21 +303,27 @@ export async function endCalls(
     .updateTable('sos_calls')
     .set({
       status: sql`case when status = 'ringing' then 'missed' else 'ended' end`,
-      ended_at: new Date(),
+      ended_at: sql<Date>`now()`,
       end_reason: reason,
+      duration_sec: durationSql,
     })
     .where('incident_id', '=', incidentId)
     .where('status', 'in', ['ringing', 'active'])
     .$if(userId !== undefined, (q) =>
       q.where((eb) => eb.or([eb('caller_id', '=', userId!), eb('callee_id', '=', userId!)])),
     )
-    .returning(['id', 'caller_id', 'callee_id', 'answered_at', 'ended_at', 'status'])
+    .returning([
+      'id',
+      'caller_id',
+      'callee_id',
+      'answered_at',
+      'status',
+      'room_name',
+      'duration_sec',
+    ])
     .execute();
   for (const c of rows) {
-    const durationSec =
-      c.answered_at && c.ended_at
-        ? Math.round((c.ended_at.getTime() - c.answered_at.getTime()) / 1000)
-        : 0;
+    const durationSec = c.duration_sec ?? 0;
     await addEvent(db, incidentId, 'call_ended', null, {
       callId: c.id,
       reason: c.status === 'missed' ? 'missed' : reason,
@@ -328,8 +334,10 @@ export async function endCalls(
       callId: c.id,
       incidentId,
       reason: c.status === 'missed' ? 'missed' : reason,
+      durationSec,
     });
   }
+  await closeRooms(rows.filter((c) => c.answered_at !== null));
   return rows.length;
 }
 

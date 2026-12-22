@@ -298,7 +298,16 @@ export async function report(userId: string, id: string) {
   const responders = await acceptedResponders(id);
   const calls = await db
     .selectFrom('sos_calls')
-    .select(['id', 'caller_id', 'callee_id', 'status', 'started_at', 'answered_at', 'ended_at'])
+    .select([
+      'id',
+      'caller_id',
+      'callee_id',
+      'status',
+      'started_at',
+      'answered_at',
+      'ended_at',
+      'duration_sec',
+    ])
     .where('incident_id', '=', id)
     .orderBy('started_at')
     .execute();
@@ -338,9 +347,10 @@ export async function report(userId: string, id: string) {
       answeredAt: c.answered_at?.toISOString() ?? null,
       endedAt: c.ended_at?.toISOString() ?? null,
       durationSec:
-        c.answered_at && c.ended_at
+        c.duration_sec ??
+        (c.answered_at && c.ended_at
           ? Math.round((c.ended_at.getTime() - c.answered_at.getTime()) / 1000)
-          : 0,
+          : 0),
     })),
     location: access === 'requester' ? { lat: i.lat, lng: i.lng } : null,
     pdf: null,

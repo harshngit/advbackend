@@ -829,21 +829,30 @@ describe('call control', () => {
     ).toBe('SOS_STATE_CONFLICT');
   });
 
-  it('a video provider plugs in with one method (providerData per user)', async () => {
+  it('a video provider plugs in (no token at start; callee token on answer; 11v)', async () => {
     setVideoProviderForTests({
       name: 'fake',
-      available: true,
-      joinData: async ({ callId, userId }) => ({ room: `sos-${callId}`, token: `t-${userId}` }),
+      available: async () => true,
+      ensureRoom: async () => undefined,
+      joinData: async ({ room, userId }) => ({ url: 'wss://x', room, token: `t-${userId}` }),
+      closeRoom: async () => undefined,
+      verifyWebhook: async () => {
+        throw new Error('no');
+      },
     });
     const { c, a, id } = await accepted();
     const start = await call(app, c.token).post(`/v1/sos/${id}/calls`, {});
     expect(start.body).toMatchObject({
       provider: 'fake',
       videoAvailable: true,
-      providerData: { token: `t-${c.id}` },
+      providerData: null,
     });
     const ans = await call(app, a.token).post(`/v1/sos/${id}/calls/${start.body.callId}/answer`);
-    expect(ans.body.providerData).toEqual({ room: `sos-${start.body.callId}`, token: `t-${a.id}` });
+    expect(ans.body.providerData).toEqual({
+      url: 'wss://x',
+      room: `sos_${id}_${start.body.callId}`,
+      token: `t-${a.id}`,
+    });
     expect((await call(app, c.token).get(`/v1/sos/${id}`)).body.incident.videoAvailable).toBe(true);
   });
 });

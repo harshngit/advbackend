@@ -3928,12 +3928,33 @@ const SosCall = registry.register(
     startedAt: z.string().datetime(),
     answeredAt: z.string().datetime().nullable(),
     endedAt: z.string().datetime().nullable(),
-    endReason: z.string().nullable(),
-    provider: z.string().openapi({ example: 'none' }),
-    videoAvailable: z.boolean(),
-    providerData: z.record(z.unknown()).nullable().openapi({
-      description: 'What YOUR app needs to join (e.g. room + token). null with provider none.',
+    endReason: z.string().nullable().openapi({
+      description:
+        'hung_up, cancelled, declined, missed, incident_ended, withdrawn, media_ended, join_failed.',
     }),
+    mediaStartedAt: z.string().datetime().nullable().openapi({
+      description: 'Both people joined the video room (from LiveKit).',
+    }),
+    durationSec: z.number().int().nullable().openapi({
+      description: 'Set when an answered call ends: from mediaStartedAt, else answeredAt.',
+    }),
+    provider: z.string().openapi({ example: 'livekit' }),
+    videoAvailable: z.boolean().openapi({
+      description: 'false → show "Video unavailable"; chat and Call 112 stay.',
+    }),
+    providerData: z
+      .object({
+        url: z.string().openapi({ example: 'wss://livekit.advsos360.com' }),
+        token: z.string().openapi({ description: 'Join token for YOU and this room only.' }),
+        room: z.string(),
+      })
+      .nullable()
+      .openapi({
+        description:
+          'Only in the answer response (callee) and GET call (while active). null at start, ' +
+          'after the call ended, or when video is unavailable. Connect with livekit_client; the ' +
+          'token is valid 10 min for the first connect.',
+      }),
   }),
 );
 const SosContact = registry.register(
@@ -4399,8 +4420,8 @@ responderRoute(
 
 // Calls
 const callNote =
-  ' Call CONTROL only (no audio/video here). Between the requester and ONE accepted responder; ' +
-  'anyone else → 404. videoAvailable false (VIDEO_PROVIDER=none) → hide the video button.';
+  ' Between the requester and ONE accepted responder; anyone else → 404. Video goes app ↔ ' +
+  'LiveKit; nothing is recorded. videoAvailable false → "Video unavailable" (chat + Call 112 stay).';
 registry.registerPath({
   method: 'post',
   path: '/v1/sos/{id}/calls',
@@ -4417,9 +4438,19 @@ registry.registerPath({
   responses: { 201: json(SosCall, 'Ringing'), ...errors(400, 401, 404, 409) },
 });
 for (const [action, summary, who] of [
-  ['answer', 'Answer (callee)', 'Caller gets sos:call:answered.'],
+  [
+    'answer',
+    'Answer (callee)',
+    'Creates the video room. The response carries YOUR providerData; the caller gets theirs in ' +
+      'sos:call:answered { callId, incidentId, videoAvailable, providerData } (own socket only).',
+  ],
   ['decline', 'Decline (callee)', 'Caller gets sos:call:declined.'],
-  ['end', 'End / cancel (either side)', 'Both get sos:call:ended. Ending a ringing call = missed.'],
+  [
+    'end',
+    'End / cancel (either side)',
+    'Both get sos:call:ended { callId, incidentId, reason, durationSec }; the video room is ' +
+      'closed. Ending a ringing call = missed.',
+  ],
 ] as const) {
   registry.registerPath({
     method: 'post',
@@ -4432,6 +4463,19 @@ for (const [action, summary, who] of [
     responses: { 200: json(SosCall, 'Call'), ...errors(400, 401, 404, 409) },
   });
 }
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/{id}/calls/{callId}',
+  tags: SOS_CALL_TAGS,
+  summary: 'Call state + a fresh join token (caller / callee)',
+  description:
+    'For reconnects (app killed, socket event missed). While active: providerData with a NEW ' +
+    'token for you. Otherwise providerData null.' +
+    callNote,
+  security: secured,
+  request: { params: sosSchemas.callParams },
+  responses: { 200: json(SosCall, 'Call'), ...errors(400, 401, 404) },
+});
 
 // Admin
 const modNote = ' Roles: moderator, super (verifier → 403).' + adminNote;

@@ -1032,14 +1032,20 @@ export interface Sessions {
 export interface SosCalls {
   answered_at: Timestamp | null;
   callee_id: string | null;
+  callee_joined_at: Timestamp | null;
   caller_id: string | null;
+  caller_joined_at: Timestamp | null;
   created_at: Generated<Timestamp>;
+  duration_sec: number | null;
   end_reason: string | null;
   ended_at: Timestamp | null;
   id: Generated<string>;
   incident_id: string;
+  media_started_at: Timestamp | null;
   provider: Generated<string>;
   ring_expires_at: Timestamp;
+  room_closed_at: Timestamp | null;
+  room_name: string | null;
   started_at: Generated<Timestamp>;
   status: Generated<string>;
   updated_at: Generated<Timestamp>;

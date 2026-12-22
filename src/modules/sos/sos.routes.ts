@@ -301,6 +301,14 @@ sosRouter.post(
   ),
 );
 const callParams = { params: s.callParams };
+sosRouter.get(
+  '/:id/calls/:callId',
+  ...anyone,
+  validate(callParams),
+  asyncHandler(async (req: P, res: Response) =>
+    sendResource(res, await calls.getCall(me(req), req.params.id!, req.params.callId!)),
+  ),
+);
 for (const [path, fn] of [
   ['answer', calls.answer],
   ['decline', calls.decline],
