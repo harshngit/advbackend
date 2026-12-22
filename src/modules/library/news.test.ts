@@ -38,13 +38,16 @@ import {
 
 const app = createApp();
 const KEY = 'test-newsdata-key-0123456789abcdef';
+/** 2 h ago, whole seconds (items older than LEGAL_NEWS.maxAgeHours are skipped). */
+const RECENT_AT = new Date(Math.floor((Date.now() - 2 * 3600_000) / 1000) * 1000);
+const RECENT = RECENT_AT.toISOString().replace('.000Z', 'Z');
 
 const item = (n: number, over: Partial<NewsItem> = {}): NewsItem => ({
   providerId: `pid-${n}`,
   title: `Bombay High Court grants bail in case ${n}`,
   description: `<p>Short description ${n} &amp; more.</p>`,
   publisher: 'Example News',
-  publishedAt: '2026-12-21T08:00:00Z',
+  publishedAt: RECENT,
   url: `https://www.example.com/news/${n}?utm_source=x`,
   imageUrl: `https://img.example.com/${n}.jpg`,
   language: 'english',
@@ -120,10 +123,11 @@ describe('legal news: NewsData client (Module 20c)', () => {
     expect(mapNewsdataArticle(null)).toBeNull();
   });
 
-  it('sends the key only in a header, asks for no content; 429 → rate limited; errors never carry the key', async () => {
+  it('sends the key only in a header, free-plan params only; 429 → rate limited; errors never carry the key', async () => {
     const url = newsdataSearchUrl('"Supreme Court" India');
     expect(url).toMatch(/^https:\/\/newsdata\.io\/api\/2\/news\?/);
-    expect(url).toContain('content=0');
+    // free plan: q + country + language only (content / timeframe / size / remove_duplicate → paid or unneeded)
+    expect([...new URL(url).searchParams.keys()].sort()).toEqual(['country', 'language', 'q']);
     expect(url).toContain('country=in');
     expect(url).not.toContain(KEY);
     const seen: { url: string; headers: Record<string, string> }[] = [];
@@ -213,7 +217,8 @@ describe('legal news: import job', () => {
       [item(1), item(99, { url: 'https://example.com/news/2?fbclid=zz' })],
       [item(3, { duplicate: true }), item(4, { url: 'http://example.com/insecure' })],
       [item(5, { language: 'hindi' })],
-      [],
+      // older than LEGAL_NEWS.maxAgeHours (no timeframe filter on the free plan)
+      [item(6, { publishedAt: '2026-01-01T00:00:00Z' })],
     ]);
     const report = await runNewsImport(p);
     expect(p.calls).toHaveLength(LEGAL_NEWS.searches.length);
@@ -221,10 +226,10 @@ describe('legal news: import job', () => {
       creditsUsed: 5,
       creditsToday: 5,
       cap: dailyCreditCap(),
-      fetched: 7,
+      fetched: 8,
       inserted: 2,
       duplicates: 2,
-      skipped: 3,
+      skipped: 4,
       capReached: false,
     });
     const rows = await newsRows();
@@ -421,7 +426,7 @@ describe('legal news: review and app fields (20c-2)', () => {
         imageUrl: 'https://img.example.com/1.jpg',
         attribution: 'Powered by NewsData.io',
         category: 'legal_news',
-        publishedAt: '2026-12-21T08:00:00.000Z',
+        publishedAt: RECENT_AT.toISOString(),
       });
       const detail = await call(app, who.token).get(`/v1/updates/${id}`);
       expect(detail.status).toBe(200);

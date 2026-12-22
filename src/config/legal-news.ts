@@ -23,10 +23,11 @@ export const LEGAL_NEWS = {
   everyHours: 3,
   /** Hourly schedules count UTC minutes: UTC :40 = IST :10. */
   minute: 40,
-  /** Articles per request: the free plan allows up to 10. */
-  pageSize: 10,
-  /** Only articles from the last N hours (overlap absorbs the gap between runs). */
-  timeframeHours: 6,
+  /**
+   * Articles older than this are skipped (the free plan has no `timeframe` filter; its results
+   * are already ~12 h delayed, and runs every 3 h overlap).
+   */
+  maxAgeHours: 72,
   descriptionMax: 300,
   titleMax: 300,
   requestTimeoutMs: 10_000,

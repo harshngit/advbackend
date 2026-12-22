@@ -10,7 +10,10 @@ import {
 /**
  * NewsData.io client (API v2, GET /api/2/news). Only this host and path, GET only. The key is
  * sent in the X-ACCESS-KEY header, never in the URL, and never appears in an error or a log line.
- * `content=0`: the article text is not even requested; the mapper also ignores `content` / `ai`.
+ * Free plan: only q + country + language are sent. `content`, `timeframe`, `size` and
+ * `remove_duplicate` are left out (`content` → 403 AccessDenied on the free plan, checked 22 Dec 2026);
+ * the free plan returns 10 per request, repeats are dropped by our own dedupe and too-old items by
+ * `LEGAL_NEWS.maxAgeHours`. The mapper ignores `content` / `ai` fields.
  */
 export const NEWSDATA_BASE_URL = 'https://newsdata.io';
 const PATH = '/api/2/news';
@@ -51,10 +54,6 @@ export function newsdataSearchUrl(q: string): string {
   u.searchParams.set('q', q);
   u.searchParams.set('country', 'in');
   u.searchParams.set('language', 'en');
-  u.searchParams.set('size', String(LEGAL_NEWS.pageSize));
-  u.searchParams.set('timeframe', String(LEGAL_NEWS.timeframeHours));
-  u.searchParams.set('remove_duplicate', '1');
-  u.searchParams.set('content', '0');
   return u.toString();
 }
 

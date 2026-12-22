@@ -118,7 +118,8 @@ function parseDate(v: string | null): Date {
   return Number.isNaN(d.getTime()) || d.getTime() > Date.now() + 3600_000 ? new Date() : d;
 }
 
-export type SkipReason = 'duplicate_flag' | 'not_https' | 'bad_url' | 'language' | 'blocked_domain';
+export type SkipReason =
+  'duplicate_flag' | 'not_https' | 'bad_url' | 'language' | 'blocked_domain' | 'too_old';
 
 /** The row to insert, or why the item is skipped. */
 export function prepareItem(
@@ -139,13 +140,17 @@ export function prepareItem(
     ? cutText(cleanText(item.description), LEGAL_NEWS.descriptionMax)
     : null;
   const imageUrl = item.imageUrl && /^https:\/\//i.test(item.imageUrl) ? item.imageUrl : null;
+  const publishedAt = parseDate(item.publishedAt);
+  if (publishedAt.getTime() < Date.now() - LEGAL_NEWS.maxAgeHours * 3600_000) {
+    return { skip: 'too_old' };
+  }
   return {
     row: {
       providerId: item.providerId,
       title,
       excerpt: description || null,
       publisher: cutText(cleanText(item.publisher ?? host), 120) || host,
-      publishedAt: parseDate(item.publishedAt),
+      publishedAt,
       url: item.url.trim(),
       urlNormalised,
       imageUrl,
