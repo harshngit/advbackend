@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { exactObject } from '../../lib/exactObject.js';
+import { NEWS_CATEGORIES } from '../../config/legal-news.js';
 import { optionalLine, requiredLine, requiredText } from '../../lib/plainText.js';
 
 /** Module 20a: legal updates + bookmarks (plans/20-library.md, reduced scope). */
@@ -10,6 +11,8 @@ export const UPDATE_CATEGORIES = [
   'court_practice',
   'bar_council',
   'other',
+  // Module 20c (news, usable by editorial too).
+  ...NEWS_CATEGORIES,
 ] as const;
 export const UPDATE_STATUSES = ['draft', 'published', 'archived'] as const;
 export const BOOKMARK_TARGETS = ['legal_update'] as const;

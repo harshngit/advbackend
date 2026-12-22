@@ -26,6 +26,8 @@ import { runVerificationOverdue } from '../modules/notifications/admin-notify.js
 import { runCourtSyncJob } from '../modules/courts/sync/run.js';
 import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
 import { countFeedToPurge, purgeFeed } from '../modules/feed/feed.service.js';
+import { LEGAL_NEWS } from '../config/legal-news.js';
+import { runNewsImport } from '../modules/library/news.import.js';
 import { countProxyToPurge, purgeProxy } from '../modules/proxy/proxy.service.js';
 import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
 import {
@@ -40,7 +42,8 @@ import {
  */
 export type Schedule =
   | { kind: 'daily'; at: string }
-  | { kind: 'hourly'; minute: number }
+  /** everyHours: only India hours divisible by it (e.g. 3 → 00, 03, 06 … IST). */
+  | { kind: 'hourly'; minute: number; everyHours?: number }
   /** day: 0 = Sunday … 6 = Saturday (India time). */
   | { kind: 'weekly'; day: number; at: string };
 export type PurgeMode = 'report' | 'delete';
@@ -357,6 +360,15 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     run: async () => ({ ...(await runVerificationOverdue()) }),
   },
   {
+    name: 'legal_news.import',
+    description:
+      'Legal news import (LEGAL_NEWS_PROVIDER; off when none): pending items for moderator review, daily credit cap',
+    schedule: { kind: 'hourly', minute: LEGAL_NEWS.minute, everyHours: LEGAL_NEWS.everyHours },
+    enabled: env.LEGAL_NEWS_PROVIDER !== 'none' && Boolean(env.NEWSDATA_API_KEY),
+    destructive: false,
+    run: async () => ({ ...(await runNewsImport()) }),
+  },
+  {
     name: 'courts.sync',
     description:
       'Court structure sync from eCourtsIndia (free endpoints only; COURTS_SYNC_ENABLED, off by default)',
@@ -377,6 +389,10 @@ export function latestSlot(schedule: Schedule, now: Date): Date {
     const slot = new Date(now);
     slot.setUTCMinutes(schedule.minute, 0, 0);
     if (slot > now) slot.setUTCHours(slot.getUTCHours() - 1);
+    const every = schedule.everyHours ?? 1;
+    // India hour of the slot (IST = UTC + 5:30); step back to an hour divisible by `every`.
+    const istHour = (d: Date) => Math.floor((d.getTime() + 5.5 * 3600_000) / 3600_000) % 24;
+    while (istHour(slot) % every !== 0) slot.setUTCHours(slot.getUTCHours() - 1);
     return slot;
   }
   const today = istDateOf(now);

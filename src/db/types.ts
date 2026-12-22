@@ -648,8 +648,14 @@ export interface Leads {
   updated_at: Generated<Timestamp>;
 }
 
+export interface LegalNewsCreditDays {
+  credits_used: Generated<number>;
+  day: string;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface LegalUpdates {
-  body_md: string;
+  body_md: string | null;
   category: string;
   court: string | null;
   created_at: Generated<Timestamp>;
@@ -657,16 +663,26 @@ export interface LegalUpdates {
   excerpt: string | null;
   file_id: string | null;
   id: Generated<string>;
+  image_url: string | null;
+  imported_at: Timestamp | null;
+  matched_search: string | null;
   notified_at: Timestamp | null;
   notify: Generated<boolean>;
+  provider: string | null;
+  provider_article_id: string | null;
   published_at: Timestamp | null;
   read_mins: number | null;
+  reject_reason: string | null;
+  reviewed_at: Timestamp | null;
+  reviewed_by: string | null;
   source: string;
+  source_type: Generated<string>;
   source_url: string | null;
   status: Generated<string>;
   title: string;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
+  url_normalised: string | null;
   version: Generated<number>;
 }
 
@@ -1295,6 +1311,7 @@ export interface DB {
   jobs: Jobs;
   lead_activities: LeadActivities;
   leads: Leads;
+  legal_news_credit_days: LegalNewsCreditDays;
   legal_updates: LegalUpdates;
   library_revisions: LibraryRevisions;
   limitation_calcs: LimitationCalcs;

@@ -26,6 +26,8 @@
     "verification:retention:prod": "node dist/scripts/verification-retention.js",
     "courts:sync": "tsx src/scripts/courts-sync.ts",
     "courts:sync:prod": "node dist/scripts/courts-sync.js",
+    "news:dry-run": "tsx src/scripts/legal-news-dry-run.ts",
+    "news:dry-run:prod": "node dist/scripts/legal-news-dry-run.js",
     "admin:create": "tsx src/scripts/admin-create.ts",
     "admin:create:prod": "node dist/scripts/admin-create.js",
     "admin:reset-password": "tsx src/scripts/admin-reset-password.ts",

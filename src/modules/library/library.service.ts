@@ -75,7 +75,7 @@ function toCard(r: Row, bookmarked: boolean): UpdateCard {
 function toDetail(r: Row, bookmarked: boolean): UpdateDetail {
   return {
     ...toCard(r, bookmarked),
-    bodyMd: r.body_md,
+    bodyMd: r.body_md ?? '',
     sourceUrl: r.source_url,
     file: fileOf(r),
     updatedAt: iso(r.updated_at)!,
@@ -91,7 +91,7 @@ function toAdmin(r: Row): AdminUpdate {
     excerpt: r.excerpt,
     court: r.court,
     readMins: r.read_mins ?? 1,
-    bodyMd: r.body_md,
+    bodyMd: r.body_md ?? '',
     sourceUrl: r.source_url,
     file: fileOf(r),
     status: r.status as AdminUpdate['status'],
@@ -267,6 +267,7 @@ async function assertPdf(trx: Executor, fileId: string | null | undefined) {
 export async function adminList(q: AdminUpdatesQuery) {
   const c = q.cursor ? decodeCursor(q.cursor, [isTime, isUuidValue]) : undefined;
   const found = await rows(db)
+    .where('u.source_type', '=', 'editorial')
     .$if(q.status !== undefined, (qb) => qb.where('u.status', '=', q.status!))
     .$if(c !== undefined, (qb) =>
       qb.where(sql<boolean>`(u.created_at, u.id) < (${c![0]}::timestamptz, ${c![1]}::uuid)`),
@@ -284,7 +285,10 @@ export async function adminList(q: AdminUpdatesQuery) {
 }
 
 export async function adminGet(id: string): Promise<AdminUpdate> {
-  const r = await rows(db).where('u.id', '=', id).executeTakeFirst();
+  const r = await rows(db)
+    .where('u.id', '=', id)
+    .where('u.source_type', '=', 'editorial')
+    .executeTakeFirst();
   if (!r) throw notFound();
   return toAdmin(r);
 }
@@ -322,6 +326,7 @@ async function lock(trx: Executor, id: string) {
     .selectFrom('legal_updates')
     .selectAll()
     .where('id', '=', id)
+    .where('source_type', '=', 'editorial')
     .forUpdate()
     .executeTakeFirst();
   if (!r) throw notFound();

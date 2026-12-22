@@ -131,6 +131,40 @@ const schema = z
         }
         return 'off';
       }),
+    // Module 20c legal news import (plans/20c-legal-news.md): none (default) | newsdata. Anything
+    // else = none, with a warning. The key lives only in .env and is never logged.
+    LEGAL_NEWS_PROVIDER: z
+      .string()
+      .optional()
+      .transform((v): 'none' | 'newsdata' => {
+        const p = v?.trim().toLowerCase() ?? '';
+        if (p === 'newsdata' || p === 'none') return p;
+        if (p !== '') {
+          process.emitWarning(
+            `LEGAL_NEWS_PROVIDER "${v}" is not none | newsdata: news import is off.`,
+          );
+        }
+        return 'none';
+      }),
+    NEWSDATA_API_KEY: optionalString,
+    // false → imported news is shown without its image link (imageUrl: null).
+    LEGAL_NEWS_SHOW_IMAGES: z
+      .enum(['true', 'false', '1', '0'])
+      .default('true')
+      .transform((v) => v === 'true' || v === '1'),
+    // Hard cap on news API credits per India day (every call counts). Never more than 190.
+    LEGAL_NEWS_DAILY_CREDIT_CAP: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .default(150)
+      .transform((v) => {
+        if (v > 190) {
+          process.emitWarning(`LEGAL_NEWS_DAILY_CREDIT_CAP ${v} is above 190: using 190.`);
+          return 190;
+        }
+        return v;
+      }),
     PURGE_MODE: z
       .string()
       .optional()
