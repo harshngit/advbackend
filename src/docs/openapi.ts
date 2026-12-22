@@ -5934,7 +5934,10 @@ registry.registerPath({
   path: '/v1/admin/updates',
   tags: ADMIN,
   summary: 'Legal updates (every status)',
-  description: 'Newest first.' + libEditorNote,
+  description:
+    'Newest first. Filters: status (draft, published, archived, pending, rejected) and sourceType ' +
+    '(editorial, news); the review queue is ?sourceType=news&status=pending.' +
+    libEditorNote,
   security: adminSecured,
   request: { query: librarySchemas.adminUpdatesQuery },
   responses: { 200: json(page(AdminLegalUpdate), 'Updates'), ...adminErrors(400) },
@@ -5969,7 +5972,7 @@ registry.registerPath({
   summary: 'Edit (a new version)',
   description:
     'Send the version you edited; another save meanwhile → 409 VERSION_CONFLICT. The old content ' +
-    'is kept (GET …/revisions).' +
+    'is kept (GET …/revisions). Imported news: only category and court (else 422 NEWS_FIELD_READ_ONLY).' +
     libEditorNote,
   security: adminSecured,
   request: { ...libId, ...body(librarySchemas.updateUpdateBody) },
@@ -6006,7 +6009,8 @@ registry.registerPath({
   summary: 'Publish',
   description:
     'originalContent must be true (our own words). notify (default true): push "New legal update" ' +
-    'to users who turned it on, at most one a day each. Already published → 409.' +
+    'to users who turned it on, at most one a day each. Already published → 409. Imported news → 422 ' +
+    'NEWS_USE_APPROVE.' +
     libEditorNote,
   security: adminSecured,
   request: { ...libId, ...body(librarySchemas.publishBody) },
@@ -6027,6 +6031,54 @@ for (const [path, summary] of [
     responses: { 200: json(AdminLegalUpdate, 'Saved'), ...adminErrors(400, 404) },
   });
 }
+const newsNote =
+  ' Imported news (sourceType news) arrives as pending: only metadata (title, a short description, ' +
+  'publisher, date, link, image link), never the article text. It never sends the update push.';
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/updates/{id}/approve',
+  tags: ADMIN,
+  summary: 'Approve imported news (pending → published)',
+  description:
+    'Optional category to replace the guessed one. Not pending → 409.' + newsNote + libEditorNote,
+  security: adminSecured,
+  request: { ...libId, ...body(librarySchemas.approveBody) },
+  responses: { 200: json(AdminLegalUpdate, 'Approved'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/updates/{id}/reject',
+  tags: ADMIN,
+  summary: 'Reject imported news (pending → rejected)',
+  description: 'Optional reason (≤ 200). Deleted 30 days later.' + newsNote + libEditorNote,
+  security: adminSecured,
+  request: { ...libId, ...body(librarySchemas.rejectBody) },
+  responses: { 200: json(AdminLegalUpdate, 'Rejected'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/updates/approve-bulk',
+  tags: ADMIN,
+  summary: 'Approve up to 100 pending news items',
+  description:
+    'Each id on its own: unknown / editorial → skipped not_found, not pending → skipped not_pending. ' +
+    'Accepts Idempotency-Key.' +
+    newsNote +
+    libEditorNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(librarySchemas.approveBulkBody) },
+  responses: { 200: json(librarySchemas.bulkResult, 'Result'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/updates/reject-bulk',
+  tags: ADMIN,
+  summary: 'Reject up to 100 pending news items',
+  description: 'Same rules as approve-bulk. Accepts Idempotency-Key.' + newsNote + libEditorNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(librarySchemas.rejectBulkBody) },
+  responses: { 200: json(librarySchemas.bulkResult, 'Result'), ...adminErrors(400) },
+});
 registry.registerPath({
   method: 'post',
   path: '/v1/admin/files/uploads',

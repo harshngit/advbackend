@@ -28,6 +28,7 @@ import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
 import { countFeedToPurge, purgeFeed } from '../modules/feed/feed.service.js';
 import { LEGAL_NEWS } from '../config/legal-news.js';
 import { runNewsImport } from '../modules/library/news.import.js';
+import { countNewsToPurge, purgeNews } from '../modules/library/library.service.js';
 import { countProxyToPurge, purgeProxy } from '../modules/proxy/proxy.service.js';
 import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
 import {
@@ -358,6 +359,14 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     enabled: true,
     destructive: false,
     run: async () => ({ ...(await runVerificationOverdue()) }),
+  },
+  {
+    name: 'purge.legal_news',
+    description: 'Imported news: rejected > 30 days, never reviewed (pending) > 14 days',
+    schedule: { kind: 'daily', at: '04:15' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => (mode === 'delete' ? await purgeNews() : await countNewsToPurge()),
   },
   {
     name: 'legal_news.import',

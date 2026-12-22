@@ -1,4 +1,6 @@
 import { sql } from 'kysely';
+import { env } from '../../config/env.js';
+import { LEGAL_NEWS } from '../../config/legal-news.js';
 import { db } from '../../db/kysely.js';
 import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
@@ -19,6 +21,7 @@ import type {
   BookmarkBody,
   BookmarkItem,
   BookmarksQuery,
+  BulkResult,
   CreateUpdateBody,
   ListUpdatesQuery,
   PublishBody,
@@ -58,7 +61,15 @@ const fileOf = (r: Row) =>
     ? { id: r.file_id, sizeBytes: Number(r.file_size), sha256: r.file_sha256 ?? '' }
     : null;
 
+let showImagesOverride: boolean | null = null;
+/** Tests only: LEGAL_NEWS_SHOW_IMAGES without restarting. */
+export function setNewsShowImagesForTests(v: boolean | null): void {
+  showImagesOverride = v;
+}
+const showImages = () => showImagesOverride ?? env.LEGAL_NEWS_SHOW_IMAGES;
+
 function toCard(r: Row, bookmarked: boolean): UpdateCard {
+  const news = r.source_type === 'news';
   return {
     id: r.id,
     title: r.title,
@@ -69,13 +80,18 @@ function toCard(r: Row, bookmarked: boolean): UpdateCard {
     readMins: r.read_mins ?? 1,
     publishedAt: iso(r.published_at)!,
     bookmarked,
+    sourceType: news ? 'news' : 'editorial',
+    publisher: r.source,
+    originalUrl: r.source_url,
+    imageUrl: news && showImages() ? r.image_url : null,
+    attribution: news ? LEGAL_NEWS.attribution : null,
   };
 }
 
 function toDetail(r: Row, bookmarked: boolean): UpdateDetail {
   return {
     ...toCard(r, bookmarked),
-    bodyMd: r.body_md ?? '',
+    bodyMd: r.body_md,
     sourceUrl: r.source_url,
     file: fileOf(r),
     updatedAt: iso(r.updated_at)!,
@@ -91,7 +107,7 @@ function toAdmin(r: Row): AdminUpdate {
     excerpt: r.excerpt,
     court: r.court,
     readMins: r.read_mins ?? 1,
-    bodyMd: r.body_md ?? '',
+    bodyMd: r.body_md,
     sourceUrl: r.source_url,
     file: fileOf(r),
     status: r.status as AdminUpdate['status'],
@@ -100,6 +116,15 @@ function toAdmin(r: Row): AdminUpdate {
     notifiedAt: iso(r.notified_at),
     createdAt: iso(r.created_at)!,
     updatedAt: iso(r.updated_at)!,
+    sourceType: r.source_type === 'news' ? 'news' : 'editorial',
+    publisher: r.source,
+    originalUrl: r.source_url,
+    imageUrl: r.image_url,
+    attribution: r.source_type === 'news' ? LEGAL_NEWS.attribution : null,
+    matchedSearch: r.matched_search,
+    importedAt: iso(r.imported_at),
+    reviewedAt: iso(r.reviewed_at),
+    rejectReason: r.reject_reason,
   };
 }
 
@@ -267,7 +292,7 @@ async function assertPdf(trx: Executor, fileId: string | null | undefined) {
 export async function adminList(q: AdminUpdatesQuery) {
   const c = q.cursor ? decodeCursor(q.cursor, [isTime, isUuidValue]) : undefined;
   const found = await rows(db)
-    .where('u.source_type', '=', 'editorial')
+    .$if(q.sourceType !== undefined, (qb) => qb.where('u.source_type', '=', q.sourceType!))
     .$if(q.status !== undefined, (qb) => qb.where('u.status', '=', q.status!))
     .$if(c !== undefined, (qb) =>
       qb.where(sql<boolean>`(u.created_at, u.id) < (${c![0]}::timestamptz, ${c![1]}::uuid)`),
@@ -285,10 +310,7 @@ export async function adminList(q: AdminUpdatesQuery) {
 }
 
 export async function adminGet(id: string): Promise<AdminUpdate> {
-  const r = await rows(db)
-    .where('u.id', '=', id)
-    .where('u.source_type', '=', 'editorial')
-    .executeTakeFirst();
+  const r = await rows(db).where('u.id', '=', id).executeTakeFirst();
   if (!r) throw notFound();
   return toAdmin(r);
 }
@@ -326,7 +348,6 @@ async function lock(trx: Executor, id: string) {
     .selectFrom('legal_updates')
     .selectAll()
     .where('id', '=', id)
-    .where('source_type', '=', 'editorial')
     .forUpdate()
     .executeTakeFirst();
   if (!r) throw notFound();
@@ -345,6 +366,18 @@ export async function editUpdate(id: string, b: UpdateUpdateBody, actor: Actor) 
           version: r.version,
         },
       );
+    }
+    if (r.source_type === 'news') {
+      const locked = (
+        ['title', 'source', 'excerpt', 'bodyMd', 'sourceUrl', 'fileId'] as const
+      ).filter((k) => b[k] !== undefined);
+      if (locked.length) {
+        throw AppError.businessRule(
+          'NEWS_FIELD_READ_ONLY',
+          "Imported news keeps the publisher's title, description and link. Only the category and court can change.",
+          { fields: locked },
+        );
+      }
     }
     await assertPdf(trx, b.fileId);
     const set = {
@@ -416,6 +449,12 @@ export async function listRevisions(id: string) {
 export async function publishUpdate(id: string, b: PublishBody, actor: Actor) {
   const send = await db.transaction().execute(async (trx) => {
     const r = await lock(trx, id);
+    if (r.source_type === 'news') {
+      throw AppError.businessRule(
+        'NEWS_USE_APPROVE',
+        'Imported news is published with approve, not publish.',
+      );
+    }
     if (r.status === 'published') {
       throw AppError.conflict('UPDATE_STATE_CONFLICT', 'This update is already published.');
     }
@@ -449,10 +488,17 @@ export async function publishUpdate(id: string, b: PublishBody, actor: Actor) {
 export async function setStatus(id: string, to: 'archived' | 'draft', actor: Actor) {
   await db.transaction().execute(async (trx) => {
     const r = await lock(trx, id);
-    if (r.status === to) return;
+    // Unpublished news goes back to the review queue, not to draft.
+    const next = r.source_type === 'news' && to === 'draft' ? 'pending' : to;
+    if (r.status === next) return;
+    if (r.source_type === 'news' && r.status !== 'published' && r.status !== 'archived') {
+      throw AppError.conflict('UPDATE_STATE_CONFLICT', 'Approve or reject this news item first.', {
+        status: r.status,
+      });
+    }
     await trx
       .updateTable('legal_updates')
-      .set({ status: to, updated_by: actor.adminId, updated_at: new Date() })
+      .set({ status: next, updated_by: actor.adminId, updated_at: new Date() })
       .where('id', '=', id)
       .execute();
     await audit(
@@ -488,6 +534,137 @@ export async function deleteUpdate(id: string, actor: Actor): Promise<void> {
     await trx.deleteFrom('legal_updates').where('id', '=', id).execute();
     if (r.file_id) await releaseFile(trx, r.file_id);
     await audit(trx, actor, 'legal_update.delete', id, { title: r.title });
+  });
+}
+
+// --- News review (Module 20c): pending → published / rejected ---------------------------------
+
+type Review = { to: 'published' | 'rejected'; category?: string; reason?: string };
+
+/** One item, inside the caller's transaction. null = done; else why it was skipped. */
+async function reviewOne(
+  trx: Executor,
+  id: string,
+  review: Review,
+  actor: Actor,
+): Promise<'not_found' | 'not_pending' | null> {
+  const r = await trx
+    .selectFrom('legal_updates')
+    .select(['id', 'status', 'source_type', 'category'])
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!r || r.source_type !== 'news') return 'not_found';
+  if (r.status !== 'pending') return 'not_pending';
+  const now = new Date();
+  await trx
+    .updateTable('legal_updates')
+    .set({
+      status: review.to,
+      ...(review.category !== undefined && { category: review.category }),
+      reject_reason: review.to === 'rejected' ? (review.reason ?? null) : null,
+      reviewed_by: actor.adminId,
+      reviewed_at: now,
+      updated_by: actor.adminId,
+      updated_at: now,
+    })
+    .where('id', '=', id)
+    .execute();
+  await audit(
+    trx,
+    actor,
+    review.to === 'published' ? 'legal_news.approve' : 'legal_news.reject',
+    id,
+    {
+      ...(review.category !== undefined &&
+        review.category !== r.category && { category: review.category }),
+      ...(review.reason && { reason: review.reason }),
+    },
+  );
+  return null;
+}
+
+/** POST /v1/admin/updates/:id/approve|reject. News never sends the update push. */
+export async function reviewNews(id: string, review: Review, actor: Actor): Promise<AdminUpdate> {
+  const skipped = await db.transaction().execute((trx) => reviewOne(trx, id, review, actor));
+  if (skipped === 'not_found') throw notFound();
+  if (skipped === 'not_pending') {
+    throw AppError.conflict('UPDATE_STATE_CONFLICT', 'This news item is not waiting for review.');
+  }
+  return adminGet(id);
+}
+
+/** POST /v1/admin/updates/approve-bulk|reject-bulk: each item on its own; others are skipped. */
+export async function reviewNewsBulk(
+  ids: string[],
+  review: Review,
+  actor: Actor,
+): Promise<BulkResult> {
+  const out: BulkResult = { done: [], skipped: [] };
+  await db.transaction().execute(async (trx) => {
+    for (const id of ids) {
+      const skipped = await reviewOne(trx, id, review, actor);
+      if (skipped) out.skipped.push({ id, reason: skipped });
+      else out.done.push(id);
+    }
+  });
+  return out;
+}
+
+// --- Purge (job purge.legal_news, daily) ---------------------------------------------------------
+
+const purgeableNews = (ex: Executor) =>
+  ex
+    .selectFrom('legal_updates')
+    .where('source_type', '=', 'news')
+    .where((eb) =>
+      eb.or([
+        eb.and([
+          eb('status', '=', 'rejected'),
+          eb(
+            'reviewed_at',
+            '<',
+            sql<Date>`now() - make_interval(days => ${LEGAL_NEWS.rejectedKeepDays})`,
+          ),
+        ]),
+        eb.and([
+          eb('status', '=', 'pending'),
+          eb(
+            'imported_at',
+            '<',
+            sql<Date>`now() - make_interval(days => ${LEGAL_NEWS.pendingKeepDays})`,
+          ),
+        ]),
+      ]),
+    );
+
+export async function countNewsToPurge() {
+  const rows = await purgeableNews(db)
+    .select(['status', sql<string>`count(*)`.as('n')])
+    .groupBy('status')
+    .execute();
+  const n = (st: string) => Number(rows.find((r) => r.status === st)?.n ?? 0);
+  return { wouldDeleteRejected: n('rejected'), wouldDeletePending: n('pending') };
+}
+
+export async function purgeNews() {
+  return db.transaction().execute(async (trx) => {
+    const ids = (await purgeableNews(trx).select(['id', 'status']).execute()) as {
+      id: string;
+      status: string;
+    }[];
+    if (ids.length === 0) return { deletedRejected: 0, deletedPending: 0 };
+    const all = ids.map((r) => r.id);
+    await trx
+      .deleteFrom('bookmarks')
+      .where('target_type', '=', 'legal_update')
+      .where('target_id', 'in', all)
+      .execute();
+    await trx.deleteFrom('legal_updates').where('id', 'in', all).execute();
+    return {
+      deletedRejected: ids.filter((r) => r.status === 'rejected').length,
+      deletedPending: ids.filter((r) => r.status === 'pending').length,
+    };
   });
 }
 

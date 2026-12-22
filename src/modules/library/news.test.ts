@@ -16,6 +16,9 @@ import {
   newsdataSearchUrl,
 } from '../../lib/providers/legal-news-newsdata.js';
 import { legalNewsProvider, setLegalNewsProviderForTests } from '../../lib/providers/legal-news.js';
+import { setPushProviderForTests } from '../../lib/providers/index.js';
+import { runPeriodicJob } from '../../jobs/runner.js';
+import { setNewsShowImagesForTests } from './library.service.js';
 import {
   NewsProviderError,
   NewsRateLimitedError,
@@ -318,7 +321,7 @@ describe('legal news: import job', () => {
     });
   });
 
-  it('pending news is invisible to users and to the 20a admin list', async () => {
+  it('pending news is invisible to users (list, home, detail, bookmark)', async () => {
     await runNewsImport(fake([[item(1)], [], [], [], []]));
     const [row] = await newsRows();
     const c = await person(app, 'client');
@@ -331,12 +334,6 @@ describe('legal news: import job', () => {
       targetId: row!.id,
     });
     expect(add.status).toBe(404);
-    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
-    const admin = await request(app).get('/v1/admin/updates').set(bearer(mod.accessToken));
-    expect(admin.body.items).toHaveLength(0);
-    expect(
-      (await request(app).get(`/v1/admin/updates/${row!.id}`).set(bearer(mod.accessToken))).status,
-    ).toBe(404);
   });
 
   it('schedule: every 3rd India hour at :10', async () => {
@@ -366,5 +363,262 @@ describe('legal news: import job', () => {
       latestSlot({ kind: 'hourly', minute: 15 }, new Date('2027-01-10T10:05:00Z')).toISOString(),
     ).toBe('2027-01-10T09:15:00.000Z');
     await sql`select 1`.execute(db);
+  });
+});
+
+describe('legal news: review and app fields (20c-2)', () => {
+  type Admin = Awaited<ReturnType<typeof signedInAdmin>>;
+  const adm = (who: Admin) => ({
+    get: (p: string) => request(app).get(p).set(bearer(who.accessToken)),
+    post: (p: string, b: object = {}) => request(app).post(p).set(bearer(who.accessToken)).send(b),
+    patch: (p: string, b: object) => request(app).patch(p).set(bearer(who.accessToken)).send(b),
+  });
+  async function imported(n = 3) {
+    const items = Array.from({ length: n }, (_, i) => item(i + 1));
+    await runNewsImport(fake([items, [], [], [], []]));
+    const rows = await newsRows();
+    return rows.map((r) => r.id).sort();
+  }
+  afterEach(() => {
+    setNewsShowImagesForTests(null);
+    setPushProviderForTests(null);
+  });
+
+  it('review queue → approve (category change) → visible to everyone with publisher, link, image, attribution', async () => {
+    const [id] = await imported(1);
+    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
+    const queue = await adm(mod).get('/v1/admin/updates?sourceType=news&status=pending');
+    expect(queue.status).toBe(200);
+    expect(queue.body.items).toHaveLength(1);
+    expect(queue.body.items[0]).toMatchObject({
+      id,
+      sourceType: 'news',
+      status: 'pending',
+      bodyMd: null,
+      publisher: 'Example News',
+      matchedSearch: 'supreme_court',
+      attribution: 'Powered by NewsData.io',
+    });
+    expect((await adm(mod).get('/v1/admin/updates?sourceType=editorial')).body.items).toHaveLength(
+      0,
+    );
+    const ok = await adm(mod).post(`/v1/admin/updates/${id}/approve`, { category: 'legal_news' });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ status: 'published', category: 'legal_news' });
+    expect(ok.body.reviewedAt).toBeTruthy();
+    expect((await adm(mod).post(`/v1/admin/updates/${id}/approve`)).status).toBe(409);
+    const c = await person(app, 'client');
+    const a = await person(app, 'advocate');
+    for (const who of [c, a]) {
+      const list = await call(app, who.token).get('/v1/updates');
+      expect(list.body.items).toHaveLength(1);
+      expect(list.body.items[0]).toMatchObject({
+        id,
+        sourceType: 'news',
+        publisher: 'Example News',
+        source: 'Example News',
+        originalUrl: 'https://www.example.com/news/1?utm_source=x',
+        imageUrl: 'https://img.example.com/1.jpg',
+        attribution: 'Powered by NewsData.io',
+        category: 'legal_news',
+        publishedAt: '2026-12-21T08:00:00.000Z',
+      });
+      const detail = await call(app, who.token).get(`/v1/updates/${id}`);
+      expect(detail.status).toBe(200);
+      expect(detail.body.bodyMd).toBeNull();
+      expect(
+        (await call(app, who.token).get('/v1/updates?category=legal_news')).body.items,
+      ).toHaveLength(1);
+      expect((await call(app, who.token).get('/v1/updates?q=Bombay')).body.items).toHaveLength(1);
+    }
+    const save = await call(app, c.token).post('/v1/bookmarks', {
+      targetType: 'legal_update',
+      targetId: id,
+    });
+    expect(save.status).toBeLessThan(300);
+    const audit = await db
+      .selectFrom('audit_logs')
+      .select('action')
+      .where('target_id', '=', id!)
+      .execute();
+    expect(audit.map((x) => x.action)).toContain('legal_news.approve');
+  });
+
+  it('images off → imageUrl null in the app (admin still sees the link); editorial has no attribution', async () => {
+    const [id] = await imported(1);
+    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
+    await adm(mod).post(`/v1/admin/updates/${id}/approve`);
+    const c = await person(app, 'client');
+    setNewsShowImagesForTests(false);
+    const card = (await call(app, c.token).get('/v1/updates')).body.items[0];
+    expect(card.imageUrl).toBeNull();
+    expect((await call(app, c.token).get(`/v1/updates/${id}`)).body.imageUrl).toBeNull();
+    expect((await adm(mod).get(`/v1/admin/updates/${id}`)).body.imageUrl).toBe(
+      'https://img.example.com/1.jpg',
+    );
+    setNewsShowImagesForTests(true);
+    expect((await call(app, c.token).get('/v1/updates')).body.items[0].imageUrl).toBe(
+      'https://img.example.com/1.jpg',
+    );
+    const d = await adm(mod).post('/v1/admin/updates', {
+      title: 'Our own update',
+      category: 'other',
+      excerpt: 'Ours.',
+      bodyMd: 'Text.',
+    });
+    await adm(mod).post(`/v1/admin/updates/${d.body.id}/publish`, {
+      originalContent: true,
+      notify: false,
+    });
+    const mine = (await call(app, c.token).get(`/v1/updates/${d.body.id}`)).body;
+    expect(mine).toMatchObject({
+      sourceType: 'editorial',
+      attribution: null,
+      imageUrl: null,
+      bodyMd: 'Text.',
+    });
+  });
+
+  it('reject, bulk approve / reject with skips; rejected never visible; super allowed, verifier 403, app 401', async () => {
+    const ids = await imported(4);
+    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
+    const sup = await signedInAdmin(app, ['super'], 'Sup');
+    const ver = await signedInAdmin(app, ['verifier'], 'Ver');
+    const rej = await adm(mod).post(`/v1/admin/updates/${ids[0]}/reject`, {
+      reason: 'Not legal news',
+    });
+    expect(rej.status).toBe(200);
+    expect(rej.body).toMatchObject({ status: 'rejected', rejectReason: 'Not legal news' });
+    const unknown = '00000000-0000-7000-8000-000000000000';
+    const bulk = await adm(sup).post('/v1/admin/updates/approve-bulk', {
+      ids: [ids[0], ids[1], ids[2], unknown],
+    });
+    expect(bulk.status).toBe(200);
+    expect(bulk.body.done.sort()).toEqual([ids[1], ids[2]].sort());
+    expect(bulk.body.skipped).toEqual(
+      expect.arrayContaining([
+        { id: ids[0], reason: 'not_pending' },
+        { id: unknown, reason: 'not_found' },
+      ]),
+    );
+    const rb = await adm(mod).post('/v1/admin/updates/reject-bulk', {
+      ids: [ids[3]],
+      reason: 'Off topic',
+    });
+    expect(rb.body.done).toEqual([ids[3]]);
+    const c = await person(app, 'client');
+    const visible = (await call(app, c.token).get('/v1/updates')).body.items.map(
+      (x: { id: string }) => x.id,
+    );
+    expect(visible.sort()).toEqual([ids[1], ids[2]].sort());
+    expect((await call(app, c.token).get(`/v1/updates/${ids[0]}`)).status).toBe(404);
+    // roles
+    expect((await adm(ver).post(`/v1/admin/updates/${ids[1]}/approve`)).status).toBe(403);
+    expect((await adm(ver).get('/v1/admin/updates?sourceType=news')).status).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post('/v1/admin/updates/approve-bulk')
+          .send({ ids: [ids[1]] })
+      ).status,
+    ).toBe(401);
+    expect(
+      (await request(app).post(`/v1/admin/updates/${ids[1]}/approve`).set(bearer(c.token)).send({}))
+        .status,
+    ).toBe(401);
+    // validation
+    const dup = await adm(mod).post('/v1/admin/updates/approve-bulk', { ids: [ids[1], ids[1]] });
+    expect(dup.status).toBe(400);
+    expect((await adm(mod).post('/v1/admin/updates/approve-bulk', { ids: [] })).status).toBe(400);
+    expect((await adm(mod).post(`/v1/admin/updates/${unknown}/approve`)).status).toBe(404);
+  });
+
+  it('news: only category / court editable, publish refused, unpublish → back to pending; editorial approve → 404', async () => {
+    const [id] = await imported(1);
+    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
+    const ro = await adm(mod).patch(`/v1/admin/updates/${id}`, { version: 1, title: 'Changed' });
+    expect(ro.status).toBe(422);
+    expect(ro.body.error.code).toBe('NEWS_FIELD_READ_ONLY');
+    const okEdit = await adm(mod).patch(`/v1/admin/updates/${id}`, {
+      version: 1,
+      category: 'supreme_court',
+      court: 'Supreme Court of India',
+    });
+    expect(okEdit.status).toBe(200);
+    expect(okEdit.body).toMatchObject({
+      category: 'supreme_court',
+      court: 'Supreme Court of India',
+    });
+    const pub = await adm(mod).post(`/v1/admin/updates/${id}/publish`, {
+      originalContent: true,
+      notify: true,
+    });
+    expect(pub.status).toBe(422);
+    expect(pub.body.error.code).toBe('NEWS_USE_APPROVE');
+    await adm(mod).post(`/v1/admin/updates/${id}/approve`);
+    const back = await adm(mod).post(`/v1/admin/updates/${id}/unpublish`);
+    expect(back.body.status).toBe('pending');
+    const d = await adm(mod).post('/v1/admin/updates', {
+      title: 'Editorial',
+      category: 'other',
+      excerpt: 'x',
+      bodyMd: 'y',
+    });
+    expect((await adm(mod).post(`/v1/admin/updates/${d.body.id}/approve`)).status).toBe(404);
+  });
+
+  it('approving news never sends the update push (even to users who turned it on)', async () => {
+    const pushes: unknown[] = [];
+    setPushProviderForTests({
+      name: 'log',
+      send: async (m: unknown) => {
+        pushes.push(m);
+        return { ok: true, messageId: 'x' };
+      },
+    } as never);
+    const c = await person(app, 'client');
+    await call(app, c.token).put('/v1/notifications/prefs', {
+      items: [{ type: 'updates.new', push: true }],
+    });
+    const ids = await imported(2);
+    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
+    await adm(mod).post(`/v1/admin/updates/${ids[0]}/approve`);
+    await adm(mod).post('/v1/admin/updates/approve-bulk', { ids: [ids[1]] });
+    const n = await db
+      .selectFrom('notifications')
+      .select('id')
+      .where('type', '=', 'updates.new')
+      .execute();
+    expect(n).toHaveLength(0);
+    expect(pushes).toHaveLength(0);
+  });
+
+  it('purge: report mode counts only; delete mode removes rejected > 30 d and pending > 14 d', async () => {
+    const ids = await imported(4);
+    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
+    await adm(mod).post(`/v1/admin/updates/${ids[0]}/reject`);
+    await adm(mod).post(`/v1/admin/updates/${ids[1]}/reject`);
+    await db
+      .updateTable('legal_updates')
+      .set({ reviewed_at: sql<Date>`now() - interval '31 days'` })
+      .where('id', '=', ids[0]!)
+      .execute();
+    await db
+      .updateTable('legal_updates')
+      .set({ imported_at: sql<Date>`now() - interval '15 days'` })
+      .where('id', '=', ids[2]!)
+      .execute();
+    const job = PERIODIC_JOBS.find((j) => j.name === 'purge.legal_news')!;
+    expect(job.destructive).toBe(true);
+    const report = await job.run('report');
+    expect(report).toEqual({ wouldDeleteRejected: 1, wouldDeletePending: 1 });
+    expect(await newsRows()).toHaveLength(4);
+    const ran = await runPeriodicJob(job);
+    expect(ran.ran).toBe(true);
+    expect(await newsRows()).toHaveLength(4); // PURGE_MODE is report in tests
+    const del = await job.run('delete');
+    expect(del).toEqual({ deletedRejected: 1, deletedPending: 1 });
+    const left = (await newsRows()).map((r) => r.id).sort();
+    expect(left).toEqual([ids[1], ids[3]].sort());
   });
 });

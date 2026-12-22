@@ -151,6 +151,65 @@ for (const [path, to] of [
     ),
   );
 }
+// Module 20c: imported news, pending → approved (published) / rejected. Never sends a push.
+adminLibraryRouter.post(
+  '/updates/approve-bulk',
+  ...editors,
+  validate({ body: s.approveBulkBody }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const b = req.body as s.ApproveBulkBody;
+    sendResource(
+      res,
+      await lib.reviewNewsBulk(b.ids, { to: 'published', category: b.category }, actor(req)),
+    );
+  }),
+);
+adminLibraryRouter.post(
+  '/updates/reject-bulk',
+  ...editors,
+  validate({ body: s.rejectBulkBody }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const b = req.body as s.RejectBulkBody;
+    sendResource(
+      res,
+      await lib.reviewNewsBulk(
+        b.ids,
+        { to: 'rejected', reason: b.reason ?? undefined },
+        actor(req),
+      ),
+    );
+  }),
+);
+adminLibraryRouter.post(
+  '/updates/:id/approve',
+  ...editors,
+  validate({ ...byId, body: s.approveBody }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const b = req.body as s.ApproveBody;
+    sendResource(
+      res,
+      await lib.reviewNews(req.params.id!, { to: 'published', category: b.category }, actor(req)),
+    );
+  }),
+);
+adminLibraryRouter.post(
+  '/updates/:id/reject',
+  ...editors,
+  validate({ ...byId, body: s.rejectBody }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const b = req.body as s.RejectBody;
+    sendResource(
+      res,
+      await lib.reviewNews(
+        req.params.id!,
+        { to: 'rejected', reason: b.reason ?? undefined },
+        actor(req),
+      ),
+    );
+  }),
+);
 adminLibraryRouter.post(
   '/files/uploads',
   ...editors,

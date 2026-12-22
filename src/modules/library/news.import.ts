@@ -65,13 +65,15 @@ const ENTITIES: Record<string, string> = {
 
 /** Plain text: no tags, no control characters, single spaces. */
 export function cleanText(v: string): string {
-  return v
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/&(#39|amp|lt|gt|quot|apos|nbsp);/g, (_, e: string) => ENTITIES[e] ?? ' ')
-    // eslint-disable-next-line no-control-regex -- strips control characters on purpose
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return (
+    v
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/&(#39|amp|lt|gt|quot|apos|nbsp);/g, (_, e: string) => ENTITIES[e] ?? ' ')
+      // eslint-disable-next-line no-control-regex -- strips control characters on purpose
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
 }
 
 /** At most `max` characters, cut at a word boundary with "…". */

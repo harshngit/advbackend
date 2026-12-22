@@ -14,7 +14,9 @@ export const UPDATE_CATEGORIES = [
   // Module 20c (news, usable by editorial too).
   ...NEWS_CATEGORIES,
 ] as const;
-export const UPDATE_STATUSES = ['draft', 'published', 'archived'] as const;
+export const UPDATE_STATUSES = ['draft', 'published', 'archived', 'pending', 'rejected'] as const;
+/** editorial = written by us; news = imported (Module 20c), title + short description + link only. */
+export const SOURCE_TYPES = ['editorial', 'news'] as const;
 export const BOOKMARK_TARGETS = ['legal_update'] as const;
 
 const page = {
@@ -92,9 +94,35 @@ export const listUpdatesQuery = z
 export type ListUpdatesQuery = z.infer<typeof listUpdatesQuery>;
 
 export const adminUpdatesQuery = z
-  .object({ status: z.enum(UPDATE_STATUSES).optional(), ...page })
+  .object({
+    status: z.enum(UPDATE_STATUSES).optional(),
+    sourceType: z.enum(SOURCE_TYPES).optional(),
+    ...page,
+  })
   .strict();
 export type AdminUpdatesQuery = z.infer<typeof adminUpdatesQuery>;
+
+// --- Module 20c: news review ---------------------------------------------------------------------
+
+export const approveBody = exactObject({
+  /** Change the guessed category while approving. */
+  category: z.enum(UPDATE_CATEGORIES).optional(),
+});
+export type ApproveBody = z.infer<typeof approveBody>;
+
+const rejectReason = optionalLine(200, 'Reason').optional();
+export const rejectBody = exactObject({ reason: rejectReason });
+export type RejectBody = z.infer<typeof rejectBody>;
+
+const ids = z
+  .array(z.string().uuid())
+  .min(1)
+  .max(100)
+  .refine((v) => new Set(v).size === v.length, { message: 'The same id is listed twice.' });
+export const approveBulkBody = exactObject({ ids, category: z.enum(UPDATE_CATEGORIES).optional() });
+export type ApproveBulkBody = z.infer<typeof approveBulkBody>;
+export const rejectBulkBody = exactObject({ ids, reason: rejectReason });
+export type RejectBulkBody = z.infer<typeof rejectBulkBody>;
 
 export const bookmarkBody = exactObject({
   targetType: z.enum(BOOKMARK_TARGETS),
@@ -135,11 +163,21 @@ export const updateCard = z.object({
   readMins: z.number().int(),
   publishedAt: instant,
   bookmarked: z.boolean(),
+  sourceType: z.enum(SOURCE_TYPES),
+  /** The publisher's name (same as source). */
+  publisher: z.string(),
+  /** News: the article on the publisher's site ("Read on <publisher>"). Editorial: its source link. */
+  originalUrl: z.string().nullable(),
+  /** News only, a link to the publisher's image (never copied); null when images are off. */
+  imageUrl: z.string().nullable(),
+  /** News: "Powered by NewsData.io" (show it small). Editorial: null. */
+  attribution: z.string().nullable(),
 });
 export type UpdateCard = z.infer<typeof updateCard>;
 
 export const updateDetail = updateCard.extend({
-  bodyMd: z.string(),
+  /** null for news: there is no body, only the link. */
+  bodyMd: z.string().nullable(),
   sourceUrl: z.string().nullable(),
   file: fileRef.nullable(),
   updatedAt: instant,
@@ -152,6 +190,11 @@ export const adminUpdate = updateDetail.omit({ bookmarked: true, publishedAt: tr
   publishedAt: instant.nullable(),
   notifiedAt: instant.nullable(),
   createdAt: instant,
+  /** News review (Module 20c). */
+  matchedSearch: z.string().nullable(),
+  importedAt: instant.nullable(),
+  reviewedAt: instant.nullable(),
+  rejectReason: z.string().nullable(),
 });
 export type AdminUpdate = z.infer<typeof adminUpdate>;
 
@@ -169,6 +212,14 @@ export const bookmarkItem = z.object({
   savedAt: instant,
 });
 export type BookmarkItem = z.infer<typeof bookmarkItem>;
+
+export const bulkResult = z.object({
+  done: z.array(z.string().uuid()),
+  skipped: z.array(
+    z.object({ id: z.string().uuid(), reason: z.enum(['not_found', 'not_pending']) }),
+  ),
+});
+export type BulkResult = z.infer<typeof bulkResult>;
 
 export const uploadTicket = z.object({
   fileId: z.string().uuid(),
