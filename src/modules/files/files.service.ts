@@ -1,3 +1,4 @@
+import { checkEntitlement } from '../billing/entitlements.js';
 import { db } from '../../db/kysely.js';
 import { AppError } from '../../lib/errors.js';
 import type { UserRole } from '../../lib/jwt.js';
@@ -128,6 +129,7 @@ export async function createUpload(caller: Caller, body: CreateUploadBody): Prom
   if (rule.countsTowardQuota && usage.bytesUsed + body.sizeBytes > usage.quotaBytes) {
     throw quotaExceeded({ bytesUsed: usage.bytesUsed, quotaBytes: usage.quotaBytes });
   }
+  if (rule.countsTowardQuota) await checkEntitlement(caller.userId, 'storageMb', body.sizeBytes);
 
   // Storage checks (503 STORAGE_UNAVAILABLE): configured, key available, disk space.
   storage.requireStorage();

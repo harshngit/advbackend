@@ -1,3 +1,4 @@
+import { assertEntitlement } from '../billing/entitlements.js';
 import { NEARBY } from '../../config/nearby.js';
 import { CONSULTATION_CLIENT_REMINDERS } from '../../config/reminders.js';
 import { RETENTION } from '../../config/retention.js';
@@ -293,6 +294,8 @@ export async function createConsultation(
         { scope: 'day', limit: CONSULTATION_LIMITS.maxPerDay },
       );
     }
+
+    await assertEntitlement(trx, clientId, 'consultationRequestsPerMonth');
 
     const client = await trx
       .selectFrom('users')

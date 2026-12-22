@@ -30,6 +30,7 @@ import { consultationsRouter } from './modules/consultations/consultations.route
 import { openRequestsRouter } from './modules/open-requests/open-requests.routes.js';
 import { barDirectoryRouter } from './modules/bar-directory/bar-directory.routes.js';
 import { proxyRouter } from './modules/proxy/proxy.routes.js';
+import { paymentsRouter, plansRouter } from './modules/billing/plans.routes.js';
 import { bookmarksRouter, updatesRouter } from './modules/library/library.routes.js';
 import { leadsRouter } from './modules/leads/leads.routes.js';
 import { notesRouter } from './modules/my-notes/notes.routes.js';
@@ -73,6 +74,8 @@ apiRouter.use('/bookmarks', bookmarksRouter);
 apiRouter.use('/bar-directory', barDirectoryRouter);
 apiRouter.use('/chats', chatsRouter);
 apiRouter.use('/proxy-requests', proxyRouter);
+apiRouter.use('/plans', plansRouter);
+apiRouter.use('/payments', paymentsRouter);
 // Module 18b: network feed (FEED_MODE gates every route).
 apiRouter.use('/feed', feedRouter);
 apiRouter.use('/posts', postsRouter);

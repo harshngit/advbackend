@@ -1,3 +1,4 @@
+import { assertEntitlement } from '../billing/entitlements.js';
 import { db } from '../../db/kysely.js';
 import { decodeCursor, encodeCursor, isDateOrNull, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
@@ -164,6 +165,7 @@ export async function createCase(
 ): Promise<string> {
   await assertCourt(trx, input.courtId);
   await assertCnrFree(trx, caller.userId, input.cnr);
+  await assertEntitlement(trx, caller.userId, 'activeCasesMax');
   const invite = input.inviteClient === true && !!input.client?.phone;
 
   const caseId = await guardCnr(() =>

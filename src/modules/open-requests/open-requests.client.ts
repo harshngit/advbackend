@@ -1,3 +1,4 @@
+import { assertEntitlement } from '../billing/entitlements.js';
 import { sql } from 'kysely';
 import { CREDITS } from '../../config/credits.js';
 import { OPEN_REQUESTS } from '../../config/open-requests.js';
@@ -209,6 +210,7 @@ export async function createRequest(me: string, b: CreateRequestBody): Promise<M
     await repo.lockClient(trx, me);
     await assertNotPaused(trx, me);
     await assertRoom(trx, me);
+    await assertEntitlement(trx, me, 'openRequestsPerMonth');
     const row = await trx
       .insertInto('open_requests')
       .values({

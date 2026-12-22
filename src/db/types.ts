@@ -347,6 +347,31 @@ export interface ConsultationRequests {
   updated_at: Generated<Timestamp>;
 }
 
+export interface CouponRedemptions {
+  coupon_id: string;
+  created_at: Generated<Timestamp>;
+  discount_paise: Int8;
+  id: Generated<string>;
+  order_id: string;
+  user_id: string;
+}
+
+export interface Coupons {
+  code: string;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  kind: string;
+  max_discount_paise: Int8 | null;
+  per_user_limit: number | null;
+  plan_ids: string[] | null;
+  total_limit: number | null;
+  updated_at: Generated<Timestamp>;
+  valid_from: Timestamp | null;
+  valid_to: Timestamp | null;
+  value: Int8;
+}
+
 export interface CourtHolidays {
   applies_to: Generated<string>;
   court_id: string | null;
@@ -891,6 +916,76 @@ export interface OtpRequests {
   user_id: string | null;
 }
 
+export interface PaymentLedger {
+  amount_paise: Int8;
+  created_at: Generated<Timestamp>;
+  currency: Generated<string>;
+  id: Generated<string>;
+  kind: string;
+  op_key: string;
+  order_id: string;
+  provider: string;
+  provider_ref: string | null;
+  user_id: string;
+}
+
+export interface PaymentOrders {
+  amount_paise: Int8;
+  coupon_code: string | null;
+  coupon_id: string | null;
+  created_at: Generated<Timestamp>;
+  currency: Generated<string>;
+  discount_paise: Generated<Int8>;
+  expires_at: Timestamp;
+  failed_at: Timestamp | null;
+  granted_at: Timestamp | null;
+  id: Generated<string>;
+  paid_at: Timestamp | null;
+  plan_id: string;
+  plan_snapshot: Json;
+  price_paise: Int8;
+  provider: string;
+  provider_order_id: string | null;
+  provider_payment_id: string | null;
+  provider_refund_id: string | null;
+  refunded_at: Timestamp | null;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  user_id: string;
+}
+
+export interface Plans {
+  archived_at: Timestamp | null;
+  audience: string;
+  billing_period: string;
+  created_at: Generated<Timestamp>;
+  description: string | null;
+  entitlements: Generated<Json>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  is_free: Generated<boolean>;
+  name: string;
+  price_paise: Int8;
+  sort_order: Generated<number>;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface PlanSubscriptions {
+  created_at: Generated<Timestamp>;
+  ended_at: Timestamp | null;
+  ends_at: Timestamp | null;
+  id: Generated<string>;
+  order_id: string;
+  paid_paise: Int8;
+  plan_id: string;
+  plan_snapshot: Json;
+  price_paise: Int8;
+  starts_at: Generated<Timestamp>;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  user_id: string;
+}
+
 export interface PostComments {
   author_id: string;
   body: string;
@@ -1298,6 +1393,8 @@ export interface DB {
   cnr_watches: CnrWatches;
   connections: Connections;
   consultation_requests: ConsultationRequests;
+  coupon_redemptions: CouponRedemptions;
+  coupons: Coupons;
   court_holidays: CourtHolidays;
   court_requests: CourtRequests;
   courts: Courts;
@@ -1332,6 +1429,10 @@ export interface DB {
   open_request_advocates: OpenRequestAdvocates;
   open_requests: OpenRequests;
   otp_requests: OtpRequests;
+  payment_ledger: PaymentLedger;
+  payment_orders: PaymentOrders;
+  plan_subscriptions: PlanSubscriptions;
+  plans: Plans;
   post_comments: PostComments;
   post_likes: PostLikes;
   post_saves: PostSaves;

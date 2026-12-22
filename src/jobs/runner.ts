@@ -6,6 +6,8 @@ import { db } from '../db/kysely.js';
 import { logger } from '../lib/logger.js';
 import { runConsultationExpiry } from '../modules/consultations/consultations.service.js';
 import { runOpenRequestsTick } from '../modules/open-requests/open-requests.jobs.js';
+import { expirePendingOrders } from '../modules/billing/orders.service.js';
+import { expireSubscriptions } from '../modules/billing/plans.service.js';
 import { runDeliveriesTick } from '../modules/notifications/deliveries.js';
 import { runSosStaleCheck, runSosTick } from '../modules/sos/sos.alerting.js';
 import { isDue, PERIODIC_JOBS, purgeMode, type PeriodicJob } from './jobs.js';
@@ -124,6 +126,16 @@ export async function openRequestsTick() {
   );
 }
 
+/** Plans + payments (Module 22), every 5 min: unpaid orders after 30 min, ended paid plans. */
+export async function paymentsTick() {
+  return withLock('payments', 4 * 60_000, () =>
+    recorded('payments.expire', async () => ({
+      orders: (await expirePendingOrders()).expired,
+      subscriptions: (await expireSubscriptions()).expired,
+    })),
+  );
+}
+
 export async function deliveriesTick() {
   return withLock('deliveries', 30_000, () => runDeliveriesTick());
 }
@@ -188,6 +200,7 @@ export function startRunner(): void {
   every(CONSULTATIONS_EVERY_MS, 'consultations', consultationsTick);
   every(OPEN_REQUESTS_EVERY_MS, 'open-requests', openRequestsTick);
   every(OPEN_REQUESTS_EVERY_MS, 'proxy', proxyTick);
+  every(OPEN_REQUESTS_EVERY_MS, 'payments', paymentsTick);
   every(60 * 60_000, 'network-digest', networkDigestTick);
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {

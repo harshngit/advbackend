@@ -1,3 +1,4 @@
+import { assertEntitlement } from '../billing/entitlements.js';
 import { sql } from 'kysely';
 import type { PracticeArea } from '../../config/practice-areas.js';
 import { db } from '../../db/kysely.js';
@@ -226,6 +227,7 @@ export async function createJob(me: string, b: CreateJobBody): Promise<JobDetail
         CAREERS.newListingsPerDay,
       );
     }
+    await assertEntitlement(trx, me, 'jobPostsPerMonth');
     await assertCourt(trx, b.courtId);
     const row = await trx
       .insertInto('jobs')

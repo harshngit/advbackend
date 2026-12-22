@@ -14,6 +14,7 @@ import * as nc from '../notifications/notifications.admin.js';
 import * as ns from '../notifications/notifications.schemas.js';
 import { adminCareersRouter } from '../careers/careers.routes.js';
 import { adminCreditsRouter } from '../credits/credits.routes.js';
+import { adminPlansRouter } from '../billing/plans.routes.js';
 import { adminLibraryRouter } from '../library/library.routes.js';
 import { adminReportsRouter } from '../reports/reports.routes.js';
 import { adminSosRouter } from '../sos/sos.routes.js';
@@ -86,6 +87,7 @@ adminRouter.use(adminSosRouter);
 adminRouter.use(adminReportsRouter);
 adminRouter.use(adminCareersRouter);
 adminRouter.use(adminCreditsRouter);
+adminRouter.use(adminPlansRouter);
 adminRouter.use(adminLibraryRouter);
 
 const anyAdmin = [authenticateAdmin(), allowAdmin(['verifier', 'moderator', 'super'])];

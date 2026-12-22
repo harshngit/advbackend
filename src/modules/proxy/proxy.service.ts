@@ -1,3 +1,4 @@
+import { checkEntitlement } from '../billing/entitlements.js';
 import { sql } from 'kysely';
 import { PROXY } from '../../config/proxy.js';
 import { db } from '../../db/kysely.js';
@@ -318,6 +319,7 @@ export async function createProxy(me: string, b: CreateProxyBody): Promise<Proxy
     .executeTakeFirst();
   if (!court) throw field('courtId', 'This court is not in the list.');
   checkTime(neededAt);
+  await checkEntitlement(me, 'proxyRequestsPerMonth');
   await enforce(
     `proxy-create:${me}`,
     PROXY.createsPerDay,

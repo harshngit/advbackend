@@ -191,7 +191,12 @@ describe('routes', () => {
     expect((await call(app, a.token).post('/v1/credits', { credits: 10 })).status).toBe(404);
     const docs = JSON.stringify((await request(app).get('/docs/openapi.json')).body);
     expect(docs).not.toMatch(/credits\/(packs|buy|purchase)/);
-    expect(docs).not.toContain('pricePaise');
+    // No price on any credits schema (plans have prices; credits are never sold).
+    const s = (await request(app).get('/docs/openapi.json')).body.components.schemas;
+    for (const name of ['CreditWallet', 'CreditLedgerItem', 'AdminCredits']) {
+      expect(s[name], `${name} schema missing`).toBeDefined();
+      expect(JSON.stringify(s[name])).not.toContain('pricePaise');
+    }
     expect(paymentProvider('log')).toEqual({ name: 'log', available: false });
     expect(paymentProvider('razorpay')).toEqual({ name: 'log', available: false });
   });

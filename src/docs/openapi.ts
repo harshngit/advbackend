@@ -36,6 +36,7 @@ import * as meSchemas from '../modules/me/me.schemas.js';
 import * as notifAdmin from '../modules/notifications/notifications.admin.js';
 import * as notifSchemas from '../modules/notifications/notifications.schemas.js';
 import * as creditsSchemas from '../modules/credits/credits.schemas.js';
+import * as plansSchemas from '../modules/billing/plans.schemas.js';
 import * as openReqSchemas from '../modules/open-requests/open-requests.schemas.js';
 import * as barDirSchemas from '../modules/bar-directory/bar-directory.schemas.js';
 import * as librarySchemas from '../modules/library/library.schemas.js';
@@ -189,6 +190,7 @@ const errors = (...codes: number[]): RouteConfig['responses'] => {
   const text: Record<number, string> = {
     400: 'Validation failed',
     401: 'Missing or invalid credentials / access token',
+    402: 'Plan limit reached (PLAN_LIMIT_REACHED)',
     403: 'Account suspended or not allowed',
     404: 'Not found',
     409: 'Conflict',
@@ -544,6 +546,7 @@ registry.registerPath({
     },
   },
   responses: {
+    402: json(ErrorBody, 'Plan limit reached (PLAN_LIMIT_REACHED)'),
     201: json(UploadTicket, 'Upload URL issued'),
     403: json(ErrorBody, 'FORBIDDEN (role / system purpose) or PREMIUM_REQUIRED (video)'),
     409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
@@ -1781,6 +1784,7 @@ registry.registerPath({
     },
   },
   responses: {
+    402: json(ErrorBody, 'Plan limit reached (PLAN_LIMIT_REACHED)'),
     201: json(CaseItemSchema, 'Created'),
     409: json(ErrorBody, 'CASE_CNR_EXISTS or IDEMPOTENCY_IN_PROGRESS'),
     422: json(ErrorBody, 'IDEMPOTENCY_KEY_REUSED'),
@@ -3028,7 +3032,11 @@ registry.registerPath({
     'details { days, retryAt }). 429s send Retry-After when a time is known. Accepts Idempotency-Key.',
   security: secured,
   request: { ...idempotencyHeader, ...body(consultationsSchemas.createConsultationBody) },
-  responses: { 201: consultationOk('Created (pending)'), ...errors(400, 401, 403, 404, 409, 429) },
+  responses: {
+    402: json(ErrorBody, 'Plan limit reached (PLAN_LIMIT_REACHED)'),
+    201: consultationOk('Created (pending)'),
+    ...errors(400, 401, 403, 404, 409, 429),
+  },
 });
 registry.registerPath({
   method: 'get',
@@ -4816,7 +4824,11 @@ registry.registerPath({
     proxyNote,
   security: secured,
   request: { ...idempotencyHeader, ...body(proxySchemas.createProxyBody) },
-  responses: { 201: json(ProxyItem, 'New request'), ...errors(400, 401, 403, 404, 422, 429) },
+  responses: {
+    402: json(ErrorBody, 'Plan limit reached (PLAN_LIMIT_REACHED)'),
+    201: json(ProxyItem, 'New request'),
+    ...errors(400, 401, 403, 404, 422, 429),
+  },
 });
 registry.registerPath({
   method: 'get',
@@ -5366,7 +5378,11 @@ registry.registerPath({
     postNote,
   security: secured,
   request: { ...idempotencyHeader, ...body(careersSchemas.createJobBody) },
-  responses: { 201: json(JobDetail, 'Sent for review'), ...errors(400, 401, 403, 422, 429) },
+  responses: {
+    402: json(ErrorBody, 'Plan limit reached (PLAN_LIMIT_REACHED)'),
+    201: json(JobDetail, 'Sent for review'),
+    ...errors(400, 401, 403, 422, 429),
+  },
 });
 registry.registerPath({
   method: 'get',
@@ -5757,7 +5773,11 @@ registry.registerPath({
     orClientOnly,
   security: secured,
   request: { ...idempotencyHeader, ...body(openReqSchemas.createRequestBody) },
-  responses: { 201: json(MyOpenRequestDetail, 'Posted'), ...errors(400, 401, 403, 422, 429) },
+  responses: {
+    402: json(ErrorBody, 'Plan limit reached (PLAN_LIMIT_REACHED)'),
+    201: json(MyOpenRequestDetail, 'Posted'),
+    ...errors(400, 401, 403, 422, 429),
+  },
 });
 registry.registerPath({
   method: 'get',
@@ -6204,6 +6224,190 @@ registry.registerPath({
   security: secured,
   request: { params: barDirSchemas.courtParams, query: barDirSchemas.advocatesQuery },
   responses: { 200: json(page(DirectoryAdvocate), 'Advocates'), ...errors(400, 401, 403, 404) },
+});
+
+// ---------------------------------------------------------------------------
+// Module 22: plans, coupons, payments — plans/22-monetisation-recording.md
+// ---------------------------------------------------------------------------
+const PLANS_TAGS = ['Plans & payments'];
+const PlanItem = registry.register('Plan', plansSchemas.planSchema);
+const AdminPlanItem = registry.register('AdminPlan', plansSchemas.adminPlanSchema);
+const MySubscription = registry.register('MySubscription', plansSchemas.mySubscriptionSchema);
+const CouponItem = registry.register('Coupon', plansSchemas.couponSchema);
+const CouponQuote = registry.register('CouponQuote', plansSchemas.quoteSchema);
+const PaymentOrder = registry.register('PaymentOrder', plansSchemas.orderSchema);
+const CreateOrderResult = registry.register('CreateOrderResult', plansSchemas.createOrderResult);
+const plansNote =
+  ' Clients and advocates (test accounts too); each sees only plans of their own role.';
+const requiredKey = {
+  headers: z.object({
+    'Idempotency-Key': z.string().openapi({ description: 'Required; a UUID. Replays for 24 h.' }),
+  }),
+};
+const planLimitNote =
+  'Plan limits: actions that a plan limits (consultation requests, open requests, uploads, new ' +
+  'cases, job posts, proxy requests) answer 402 PLAN_LIMIT_REACHED with details { feature, limit, ' +
+  'used, resetsAt, plan, upgrade: { plansPath: "/v1/plans" } }. SOS and Call 112 are never limited.';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/plans',
+  tags: PLANS_TAGS,
+  summary: 'Plans I can choose',
+  description:
+    'Active plans for your role in display order, FREE plan included (isFree). Prices in paise, ' +
+    'INR; one-time purchase per period, no auto-renew. ' +
+    planLimitNote +
+    plansNote,
+  security: secured,
+  responses: { 200: listOf(PlanItem, 'Plans (nextCursor always null)'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/plans/me',
+  tags: PLANS_TAGS,
+  summary: 'My plan',
+  description:
+    'Current plan (FREE when subscription is null), valid until, and each limit with what is ' +
+    'used. Limits always come from the plan as the admin set it now.' +
+    plansNote,
+  security: secured,
+  responses: { 200: json(MySubscription, 'My plan'), ...errors(401, 403) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/plans/{id}/coupon-check',
+  tags: PLANS_TAGS,
+  summary: 'Check a coupon for a plan',
+  description:
+    'Server-calculated original, discount and final price. Nothing is counted (a use counts only ' +
+    'after a successful payment). Code ignores case. 422: COUPON_INVALID | COUPON_NOT_STARTED | ' +
+    'COUPON_EXPIRED | COUPON_NOT_FOR_PLAN | COUPON_USED_UP | COUPON_ALREADY_USED | ' +
+    'PLAN_NOT_FOR_SALE (FREE plan). Another role’s or an inactive plan → 404. 20 a minute.' +
+    plansNote,
+  security: secured,
+  request: { params: plansSchemas.planParams, ...body(plansSchemas.couponCheckBody) },
+  responses: { 200: json(CouponQuote, 'Prices'), ...errors(400, 401, 403, 404, 422, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/payments/orders',
+  tags: PLANS_TAGS,
+  summary: 'Start buying a plan',
+  description:
+    'Idempotency-Key is required. The server sets the amount. Final price 0 (100% coupon) → the ' +
+    'plan is granted at once: order.status granted, checkout null. Anything to pay while online ' +
+    'payments are off → 422 PAYMENTS_NOT_ENABLED. Otherwise status created + checkout (open ' +
+    'Razorpay Checkout with keyId + orderId; the order expires after 30 min). Already on an active ' +
+    'paid plan → 409 SUBSCRIPTION_ACTIVE. Coupon errors as in coupon-check. 10 a minute.' +
+    plansNote,
+  security: secured,
+  request: { ...requiredKey, ...body(plansSchemas.createOrderBody) },
+  responses: {
+    201: json(CreateOrderResult, 'Order'),
+    ...errors(400, 401, 403, 404, 409, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/payments/orders/{id}',
+  tags: PLANS_TAGS,
+  summary: 'One of my orders',
+  description:
+    'Poll after checkout until status is granted. Another user’s order → 404.' + plansNote,
+  security: secured,
+  request: { params: plansSchemas.orderParams },
+  responses: { 200: json(PaymentOrder, 'Order'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/plans',
+  tags: ADMIN,
+  summary: 'Plans',
+  description: 'All plans with active subscriber counts. super only.',
+  security: adminSecured,
+  request: { query: plansSchemas.adminPlansQuery },
+  responses: { 200: listOf(AdminPlanItem, 'Plans'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/plans',
+  tags: ADMIN,
+  summary: 'Create a plan',
+  description:
+    'super only. Audited. entitlements: only catalog keys of the audience (client: ' +
+    'consultationRequestsPerMonth, openRequestsPerMonth, storageMb; advocate: storageMb, ' +
+    'activeCasesMax, jobPostsPerMonth, proxyRequestsPerMonth, creditsIncluded). Integer or null ' +
+    '(unlimited); a missing key = null. creditsIncluded must be 0 (else 400 on ' +
+    'entitlements.creditsIncluded). Unknown key → 400.',
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(plansSchemas.createPlanBody) },
+  responses: { 201: json(AdminPlanItem, 'Created'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/plans/reorder',
+  tags: ADMIN,
+  summary: 'Reorder plans',
+  description: 'ids in display order. super only. Audited.',
+  security: adminSecured,
+  request: body(plansSchemas.reorderPlansBody),
+  responses: { 200: listOf(AdminPlanItem, 'Plans'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/admin/plans/{id}',
+  tags: ADMIN,
+  summary: 'Edit a plan',
+  description:
+    'super only. Audited. New limits apply at once to everyone on the plan; a new price only to ' +
+    'new orders (orders keep a price snapshot). The FREE plan stays at price 0 and active ' +
+    '(409 PLAN_FREE_LOCKED). Archived → 409 PLAN_ARCHIVED. audience never changes.',
+  security: adminSecured,
+  request: { params: plansSchemas.planParams, ...body(plansSchemas.updatePlanBody) },
+  responses: { 200: json(AdminPlanItem, 'Plan'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/plans/{id}/archive',
+  tags: ADMIN,
+  summary: 'Archive a plan',
+  description:
+    'Hidden and not for sale; current buyers keep it until it ends. FREE → 409 PLAN_FREE_LOCKED. ' +
+    'super only. Audited.',
+  security: adminSecured,
+  request: { params: plansSchemas.planParams },
+  responses: { 200: json(AdminPlanItem, 'Plan'), ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/coupons',
+  tags: ADMIN,
+  summary: 'Coupons',
+  description: 'Newest first, with usedCount. super only.',
+  security: adminSecured,
+  responses: { 200: listOf(CouponItem, 'Coupons'), ...adminErrors() },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/coupons',
+  tags: ADMIN,
+  summary: 'Create a coupon',
+  description:
+    'super only. Audited. Code unique ignoring case (409 COUPON_CODE_TAKEN). percent 1–100 (with ' +
+    'optional maxDiscountPaise) or fixed paise. planIds null = all plans.',
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(plansSchemas.createCouponBody) },
+  responses: { 201: json(CouponItem, 'Created'), ...adminErrors(400, 409) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/admin/coupons/{id}',
+  tags: ADMIN,
+  summary: 'Edit a coupon',
+  description: 'Code and kind never change. Deactivate with isActive false. super only. Audited.',
+  security: adminSecured,
+  request: { params: plansSchemas.couponParams, ...body(plansSchemas.updateCouponBody) },
+  responses: { 200: json(CouponItem, 'Coupon'), ...adminErrors(400, 404) },
 });
 
 export function buildOpenApiDocument() {
