@@ -61,9 +61,9 @@ export async function currentPlan(ex: Executor, userId: string): Promise<Current
       'p.is_free',
       'p.entitlements',
       's.id as sub_id',
-      sql<string | null>`to_char(s.starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`.as(
-        'starts_at',
-      ),
+      sql<
+        string | null
+      >`to_char(s.starts_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`.as('starts_at'),
       sql<string | null>`to_char(s.ends_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`.as(
         'ends_at',
       ),
@@ -99,74 +99,76 @@ const nextMonthStart = (now = new Date()) =>
 const n = (row: { n: string | number | bigint } | undefined) => Number(row?.n ?? 0);
 
 /** What a user has used of each counted feature (storage in bytes). One place per feature. */
-const COUNTERS: Record<Exclude<Feature, 'creditsIncluded'>, (ex: Executor, u: string) => Promise<number>> =
-  {
-    // Requests the client sent (not the ones made when an advocate accepted an open request).
-    consultationRequestsPerMonth: async (ex, u) =>
-      n(
-        await ex
-          .selectFrom('consultation_requests as cr')
-          .select((eb) => eb.fn.countAll<string>().as('n'))
-          .where('cr.client_id', '=', u)
-          .where('cr.created_at', '>=', monthStart())
-          .where(({ not, exists, selectFrom }) =>
-            not(
-              exists(
-                selectFrom('open_request_advocates as ora')
-                  .select('ora.request_id')
-                  .whereRef('ora.consultation_id', '=', 'cr.id'),
-              ),
+const COUNTERS: Record<
+  Exclude<Feature, 'creditsIncluded'>,
+  (ex: Executor, u: string) => Promise<number>
+> = {
+  // Requests the client sent (not the ones made when an advocate accepted an open request).
+  consultationRequestsPerMonth: async (ex, u) =>
+    n(
+      await ex
+        .selectFrom('consultation_requests as cr')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('cr.client_id', '=', u)
+        .where('cr.created_at', '>=', monthStart())
+        .where(({ not, exists, selectFrom }) =>
+          not(
+            exists(
+              selectFrom('open_request_advocates as ora')
+                .select('ora.request_id')
+                .whereRef('ora.consultation_id', '=', 'cr.id'),
             ),
-          )
-          .executeTakeFirst(),
-      ),
-    openRequestsPerMonth: async (ex, u) =>
-      n(
-        await ex
-          .selectFrom('open_requests')
-          .select((eb) => eb.fn.countAll<string>().as('n'))
-          .where('client_id', '=', u)
-          .where('created_at', '>=', monthStart())
-          .executeTakeFirst(),
-      ),
-    storageMb: async (ex, u) => {
-      const row = await ex
-        .selectFrom('storage_usage')
-        .select('bytes_used')
-        .where('user_id', '=', u)
-        .executeTakeFirst();
-      return Number(row?.bytes_used ?? 0);
-    },
-    activeCasesMax: async (ex, u) =>
-      n(
-        await ex
-          .selectFrom('cases')
-          .select((eb) => eb.fn.countAll<string>().as('n'))
-          .where('advocate_id', '=', u)
-          .where('deleted_at', 'is', null)
-          .where('disposed', '=', false)
-          .executeTakeFirst(),
-      ),
-    // Deleted listings still count: deleting and posting again is not a way round the limit.
-    jobPostsPerMonth: async (ex, u) =>
-      n(
-        await ex
-          .selectFrom('jobs')
-          .select((eb) => eb.fn.countAll<string>().as('n'))
-          .where('posted_by', '=', u)
-          .where('created_at', '>=', monthStart())
-          .executeTakeFirst(),
-      ),
-    proxyRequestsPerMonth: async (ex, u) =>
-      n(
-        await ex
-          .selectFrom('proxy_requests')
-          .select((eb) => eb.fn.countAll<string>().as('n'))
-          .where('requested_by', '=', u)
-          .where('created_at', '>=', monthStart())
-          .executeTakeFirst(),
-      ),
-  };
+          ),
+        )
+        .executeTakeFirst(),
+    ),
+  openRequestsPerMonth: async (ex, u) =>
+    n(
+      await ex
+        .selectFrom('open_requests')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('client_id', '=', u)
+        .where('created_at', '>=', monthStart())
+        .executeTakeFirst(),
+    ),
+  storageMb: async (ex, u) => {
+    const row = await ex
+      .selectFrom('storage_usage')
+      .select('bytes_used')
+      .where('user_id', '=', u)
+      .executeTakeFirst();
+    return Number(row?.bytes_used ?? 0);
+  },
+  activeCasesMax: async (ex, u) =>
+    n(
+      await ex
+        .selectFrom('cases')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('advocate_id', '=', u)
+        .where('deleted_at', 'is', null)
+        .where('disposed', '=', false)
+        .executeTakeFirst(),
+    ),
+  // Deleted listings still count: deleting and posting again is not a way round the limit.
+  jobPostsPerMonth: async (ex, u) =>
+    n(
+      await ex
+        .selectFrom('jobs')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('posted_by', '=', u)
+        .where('created_at', '>=', monthStart())
+        .executeTakeFirst(),
+    ),
+  proxyRequestsPerMonth: async (ex, u) =>
+    n(
+      await ex
+        .selectFrom('proxy_requests')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('requested_by', '=', u)
+        .where('created_at', '>=', monthStart())
+        .executeTakeFirst(),
+    ),
+};
 
 export interface FeatureUsage {
   feature: Feature;

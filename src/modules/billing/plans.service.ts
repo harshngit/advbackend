@@ -3,7 +3,12 @@ import { db } from '../../db/kysely.js';
 import { AppError, type FieldError } from '../../lib/errors.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
-import { type Audience, type Entitlements, entitlementsSchema, normaliseEntitlements } from './catalog.js';
+import {
+  type Audience,
+  type Entitlements,
+  entitlementsSchema,
+  normaliseEntitlements,
+} from './catalog.js';
 import { currentPlan, usageFor } from './entitlements.js';
 import type {
   AdminPlan,
@@ -44,7 +49,10 @@ export const toPlan = (r: PlanRow): Plan => ({
   currency: 'INR',
   billingPeriod: r.billing_period as Plan['billingPeriod'],
   audience: r.audience as Audience,
-  entitlements: normaliseEntitlements(r.audience as Audience, (r.entitlements ?? {}) as Entitlements),
+  entitlements: normaliseEntitlements(
+    r.audience as Audience,
+    (r.entitlements ?? {}) as Entitlements,
+  ),
   isFree: r.is_free,
   sortOrder: r.sort_order,
 });
@@ -70,9 +78,7 @@ function checkEntitlements(audience: Audience, input: unknown): Entitlements {
         location: 'body',
         path: ['entitlements', ...(keys.length ? [keys.join(',')] : i.path)].join('.'),
         message:
-          i.code === 'unrecognized_keys'
-            ? `Not a ${audience} feature in the catalog.`
-            : i.message,
+          i.code === 'unrecognized_keys' ? `Not a ${audience} feature in the catalog.` : i.message,
         code: i.code,
       };
     });
@@ -170,7 +176,12 @@ export async function updatePlan(
     if (plan.is_free) {
       if (b.pricePaise !== undefined && b.pricePaise !== 0) {
         throw AppError.validation([
-          { location: 'body', path: 'pricePaise', message: 'The FREE plan stays at 0.', code: 'custom' },
+          {
+            location: 'body',
+            path: 'pricePaise',
+            message: 'The FREE plan stays at 0.',
+            code: 'custom',
+          },
         ]);
       }
       if (b.isActive === false) {

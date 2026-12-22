@@ -11,6 +11,7 @@ import { jwksRouter } from './modules/auth/auth.routes.js';
 import { resumePageRouter } from './modules/careers/careers.routes.js';
 import { verifyPageRouter } from './modules/digital-id/digital-id.routes.js';
 import { healthRouter } from './modules/health/health.routes.js';
+import { razorpayWebhookRouter } from './modules/billing/payments.webhook.js';
 import { livekitWebhookRouter } from './modules/sos/sos.webhook.js';
 import { apiRouter } from './routes.js';
 
@@ -52,6 +53,7 @@ export function createApp(): Express {
   app.use(cors(corsOptions));
   // LiveKit webhooks need the raw body for the signature check: mounted before express.json.
   app.use('/v1/webhooks/livekit', livekitWebhookRouter);
+  app.use('/v1/webhooks/razorpay', razorpayWebhookRouter);
   app.use(express.json({ limit: '1mb' }));
 
   const openApiDocument = buildOpenApiDocument();

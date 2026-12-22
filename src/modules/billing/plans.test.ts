@@ -171,8 +171,9 @@ describe('permissions', () => {
       }
     }
     for (const [m, path, b] of routes) {
-      const r = await (request(app) as never as Record<string, (p: string) => request.Test>)
-        [m]!(path)
+      const r = await (request(app) as never as Record<string, (p: string) => request.Test>)[m]!(
+        path,
+      )
         .set('authorization', `Bearer ${c.token}`)
         .send(b ?? {});
       expect(r.status, `${m} ${path}`).toBe(401);
@@ -184,13 +185,15 @@ describe('permissions', () => {
     const id = await freeId('client');
     expect((await request(app).get('/v1/plans')).status).toBe(401);
     expect((await request(app).get('/v1/plans/me')).status).toBe(401);
-    expect((await request(app).post(`/v1/plans/${id}/coupon-check`).send({ code: 'X' })).status).toBe(
-      401,
-    );
+    expect(
+      (await request(app).post(`/v1/plans/${id}/coupon-check`).send({ code: 'X' })).status,
+    ).toBe(401);
     expect((await request(app).post('/v1/payments/orders').send({ planId: id })).status).toBe(401);
     expect((await request(app).get(`/v1/payments/orders/${randomUUID()}`)).status).toBe(401);
     const admin = await signedInAdmin(app, ['super']);
-    const r = await request(app).get('/v1/plans').set('authorization', `Bearer ${admin.accessToken}`);
+    const r = await request(app)
+      .get('/v1/plans')
+      .set('authorization', `Bearer ${admin.accessToken}`);
     expect(r.status).toBe(401);
   });
 });
@@ -202,7 +205,11 @@ describe('admin plans', () => {
     expect(p).toMatchObject({
       pricePaise: '19900',
       currency: 'INR',
-      entitlements: { consultationRequestsPerMonth: 20, openRequestsPerMonth: null, storageMb: null },
+      entitlements: {
+        consultationRequestsPerMonth: 20,
+        openRequestsPerMonth: null,
+        storageMb: null,
+      },
       isFree: false,
       isActive: true,
       activeSubscribers: 0,
@@ -350,7 +357,10 @@ describe('coupons', () => {
       validFrom: new Date(Date.now() - 3 * day).toISOString(),
       validTo: new Date(Date.now() - day).toISOString(),
     });
-    await createCoupon(admin, { code: 'SOON', validFrom: new Date(Date.now() + day).toISOString() });
+    await createCoupon(admin, {
+      code: 'SOON',
+      validFrom: new Date(Date.now() + day).toISOString(),
+    });
     await createCoupon(admin, { code: 'ONLYOTHER', planIds: [other.id] });
     await createCoupon(admin, { code: 'OFF', isActive: false });
     const c = await person(app, 'client');
@@ -379,8 +389,10 @@ describe('coupons', () => {
     const f = await as(c).post(`/v1/plans/${await freeId('client')}/coupon-check`, { code: 'BIG' });
     expect(f.body.error.code).toBe('PLAN_NOT_FOR_SALE');
     // a duplicate code, any case
-    expect((await admin.post('/v1/admin/coupons', { code: 'SAVE10', kind: 'fixed', value: 1 })).body
-      .error.code).toBe('COUPON_CODE_TAKEN');
+    expect(
+      (await admin.post('/v1/admin/coupons', { code: 'SAVE10', kind: 'fixed', value: 1 })).body
+        .error.code,
+    ).toBe('COUPON_CODE_TAKEN');
     expect(
       (await admin.post('/v1/admin/coupons', { code: 'PCT', kind: 'percent', value: 150 })).status,
     ).toBe(400);
@@ -389,12 +401,24 @@ describe('coupons', () => {
   it('limits: total and per user, counted only after a successful grant', async () => {
     const admin = await superAdmin();
     const p = await createPlan(admin);
-    const once = await createCoupon(admin, { code: 'FREE1', kind: 'percent', value: 100, perUserLimit: 1 });
-    const total = await createCoupon(admin, { code: 'TOTAL1', kind: 'fixed', value: 99999, totalLimit: 1 });
+    const once = await createCoupon(admin, {
+      code: 'FREE1',
+      kind: 'percent',
+      value: 100,
+      perUserLimit: 1,
+    });
+    const total = await createCoupon(admin, {
+      code: 'TOTAL1',
+      kind: 'fixed',
+      value: 99999,
+      totalLimit: 1,
+    });
     const [c1, c2] = [await person(app, 'client'), await person(app, 'client')];
     // checks never count
     for (let i = 0; i < 3; i++) {
-      expect((await as(c1).post(`/v1/plans/${p.id}/coupon-check`, { code: 'FREE1' })).status).toBe(200);
+      expect((await as(c1).post(`/v1/plans/${p.id}/coupon-check`, { code: 'FREE1' })).status).toBe(
+        200,
+      );
     }
     const list = async () =>
       (await admin.get('/v1/admin/coupons')).body.items as { code: string; usedCount: number }[];
@@ -454,8 +478,12 @@ describe('orders', () => {
     const me = await as(c).get('/v1/plans/me');
     expect(me.body.plan).toMatchObject({ id: p.id, pricePaise: '99900' });
     expect(me.body.subscription).toMatchObject({ pricePaise: '19900', paidPaise: '0' });
-    expect(Date.parse(me.body.subscription.validUntil)).toBeGreaterThan(Date.now() + 27 * 86_400_000);
-    expect((await as(c).get(`/v1/payments/orders/${r.body.order.id}`)).body.pricePaise).toBe('19900');
+    expect(Date.parse(me.body.subscription.validUntil)).toBeGreaterThan(
+      Date.now() + 27 * 86_400_000,
+    );
+    expect((await as(c).get(`/v1/payments/orders/${r.body.order.id}`)).body.pricePaise).toBe(
+      '19900',
+    );
     // one plan at a time
     await createCoupon(admin, { code: 'MORE', kind: 'percent', value: 100 });
     expect((await order(c, { planId: p.id, couponCode: 'MORE' })).body.error.code).toBe(
@@ -465,7 +493,10 @@ describe('orders', () => {
     const other = await person(app, 'client');
     expect((await as(other).get(`/v1/payments/orders/${r.body.order.id}`)).status).toBe(404);
     // admin list shows a subscriber
-    const plans = (await admin.get('/v1/admin/plans')).body.items as { id: string; activeSubscribers: number }[];
+    const plans = (await admin.get('/v1/admin/plans')).body.items as {
+      id: string;
+      activeSubscribers: number;
+    }[];
     expect(plans.find((x) => x.id === p.id)!.activeSubscribers).toBe(1);
   });
 
@@ -507,7 +538,10 @@ describe('entitlements are enforced at the action', () => {
       });
     await setFree('client', { ...CLIENT_FREE, consultationRequestsPerMonth: 1 });
     expect((await ask()).status).toBe(201);
-    await as(c).post(`/v1/consultations/${(await db.selectFrom('consultation_requests').select('id').executeTakeFirstOrThrow()).id}/withdraw`, {});
+    await as(c).post(
+      `/v1/consultations/${(await db.selectFrom('consultation_requests').select('id').executeTakeFirstOrThrow()).id}/withdraw`,
+      {},
+    );
     const r = await ask();
     limited('consultationRequestsPerMonth')(r);
     expect(r.body.error.details).toMatchObject({ limit: 1, used: 1 });
@@ -587,7 +621,11 @@ describe('entitlements are enforced at the action', () => {
   });
 
   it('SOS works with every limit at zero', async () => {
-    await setFree('client', { consultationRequestsPerMonth: 0, openRequestsPerMonth: 0, storageMb: 0 });
+    await setFree('client', {
+      consultationRequestsPerMonth: 0,
+      openRequestsPerMonth: 0,
+      storageMb: 0,
+    });
     await setFree('advocate', {
       storageMb: 0,
       activeCasesMax: 0,
@@ -635,7 +673,10 @@ describe('jobs and ledger', () => {
       .executeTakeFirstOrThrow();
     await paymentsTick();
     expect((await as(c).get('/v1/plans/me')).body.subscription).toBeNull();
-    const sub = await db.selectFrom('plan_subscriptions').select('status').executeTakeFirstOrThrow();
+    const sub = await db
+      .selectFrom('plan_subscriptions')
+      .select('status')
+      .executeTakeFirstOrThrow();
     expect(sub.status).toBe('expired');
     const row = await db
       .selectFrom('payment_orders')
@@ -660,7 +701,11 @@ describe('jobs and ledger', () => {
     const r = await order(c, { planId: p.id, couponCode: 'ALL' });
     const [first] = await ledgerOf(r.body.order.id);
     await expect(
-      db.updateTable('payment_ledger').set({ amount_paise: '5' }).where('id', '=', first!.id).execute(),
+      db
+        .updateTable('payment_ledger')
+        .set({ amount_paise: '5' })
+        .where('id', '=', first!.id)
+        .execute(),
     ).rejects.toThrow(/never changed/);
     await expect(
       db.deleteFrom('payment_ledger').where('id', '=', first!.id).execute(),

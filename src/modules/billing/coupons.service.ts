@@ -236,8 +236,7 @@ export async function applyCoupon(
       throw couponError('COUPON_ALREADY_USED', 'You have already used this coupon.');
     }
   }
-  let discount =
-    c.kind === 'percent' ? (pricePaise * BigInt(c.value)) / 100n : BigInt(c.value);
+  let discount = c.kind === 'percent' ? (pricePaise * BigInt(c.value)) / 100n : BigInt(c.value);
   if (c.max_discount_paise !== null && discount > BigInt(c.max_discount_paise)) {
     discount = BigInt(c.max_discount_paise);
   }

@@ -9,6 +9,7 @@ import { validate } from '../../middleware/validate.js';
 import type { Audience } from './catalog.js';
 import * as coupons from './coupons.service.js';
 import * as orders from './orders.service.js';
+import * as payments from './payments.service.js';
 import * as s from './plans.schemas.js';
 import * as plans from './plans.service.js';
 
@@ -96,6 +97,20 @@ paymentsRouter.get(
   ),
 );
 
+const verifyLimit = rateLimit({ name: 'payment-verify', limit: 20, windowSec: 60 });
+paymentsRouter.post(
+  '/orders/:id/verify',
+  ...appUser,
+  verifyLimit,
+  validate({ params: s.orderParams, body: s.verifyBody }),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(
+      res,
+      await payments.verifyPayment(who(req).userId, req.params.id!, req.body as s.VerifyBody),
+    ),
+  ),
+);
+
 /** Mounted by the admin router at /v1/admin. */
 export const adminPlansRouter = Router();
 const superOnly = [authenticateAdmin(), allowAdmin(['super'])];
@@ -160,11 +175,7 @@ adminPlansRouter.post(
   validate({ body: s.createCouponBody }),
   idempotency({ scope: 'admin' }),
   asyncHandler(async (req: Request, res: Response) =>
-    sendResource(
-      res,
-      await coupons.createCoupon(req.body as s.CreateCouponBody, actor(req)),
-      201,
-    ),
+    sendResource(res, await coupons.createCoupon(req.body as s.CreateCouponBody, actor(req)), 201),
   ),
 );
 adminPlansRouter.patch(
@@ -175,6 +186,36 @@ adminPlansRouter.patch(
     sendResource(
       res,
       await coupons.updateCoupon(req.params.id!, req.body as s.UpdateCouponBody, actor(req)),
+    ),
+  ),
+);
+
+adminPlansRouter.get(
+  '/payments',
+  ...superOnly,
+  validate({ query: s.adminPaymentsQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await payments.listPayments(req.query as unknown as s.AdminPaymentsQuery);
+    sendList(res, out.items, out.nextCursor);
+  }),
+);
+adminPlansRouter.get(
+  '/payments/:id',
+  ...superOnly,
+  validate({ params: s.orderParams }),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(res, await payments.viewPayment(req.params.id!, actor(req))),
+  ),
+);
+adminPlansRouter.post(
+  '/payments/:id/refund',
+  ...superOnly,
+  validate({ params: s.orderParams, body: s.refundBody }),
+  idempotency({ scope: 'admin' }),
+  asyncHandler(async (req: Request, res: Response) =>
+    sendResource(
+      res,
+      await payments.refundPayment(req.params.id!, req.body as s.RefundBody, actor(req)),
     ),
   ),
 );

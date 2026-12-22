@@ -197,8 +197,8 @@ describe('routes', () => {
       expect(s[name], `${name} schema missing`).toBeDefined();
       expect(JSON.stringify(s[name])).not.toContain('pricePaise');
     }
-    expect(paymentProvider('log')).toEqual({ name: 'log', available: false });
-    expect(paymentProvider('razorpay')).toEqual({ name: 'log', available: false });
+    expect(paymentProvider('log')).toEqual({ name: 'none', available: false });
+    expect(paymentProvider('razorpay')).toEqual({ name: 'none', available: false });
   });
 
   it('who may read: verified advocates only', async () => {

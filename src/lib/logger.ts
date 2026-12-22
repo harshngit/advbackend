@@ -25,6 +25,11 @@ export const REDACT_PATHS = [
   'apiSecret',
   '*.apiSecret',
   '*.authorization',
+  // Razorpay (Module 22): Checkout signature, webhook signature header, key secret.
+  '*.razorpaySignature',
+  'req.headers["x-razorpay-signature"]',
+  '*.keySecret',
+  '*.webhookSecret',
 ];
 
 export const logger = pino({

@@ -35,7 +35,12 @@ export const ENTITLEMENT_CATALOG = {
     unit: 'count',
     label: 'Open requests a month',
   },
-  storageMb: { audiences: ['client', 'advocate'], kind: 'total', unit: 'mb', label: 'Storage (MB)' },
+  storageMb: {
+    audiences: ['client', 'advocate'],
+    kind: 'total',
+    unit: 'mb',
+    label: 'Storage (MB)',
+  },
   activeCasesMax: { audiences: ['advocate'], kind: 'total', unit: 'count', label: 'Active cases' },
   jobPostsPerMonth: {
     audiences: ['advocate'],
@@ -62,7 +67,9 @@ export const FEATURES = Object.keys(ENTITLEMENT_CATALOG) as Feature[];
 export type Entitlements = Partial<Record<Feature, number | null>>;
 
 export const featuresFor = (audience: Audience): Feature[] =>
-  FEATURES.filter((f) => (ENTITLEMENT_CATALOG[f].audiences as readonly string[]).includes(audience));
+  FEATURES.filter((f) =>
+    (ENTITLEMENT_CATALOG[f].audiences as readonly string[]).includes(audience),
+  );
 
 const MAX_VALUE = 1_000_000;
 const limitValue = z.number().int().min(0).max(MAX_VALUE).nullable();

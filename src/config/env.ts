@@ -103,8 +103,13 @@ const schema = z
     LIVEKIT_URL: optionalString,
     LIVEKIT_API_KEY: optionalString,
     LIVEKIT_API_SECRET: optionalString,
-    /** Only `log` exists: no payments, never grants credits (src/lib/providers/payments.ts). */
+    // Plan payments (Module 22): `none` (default; `log` = none) or `razorpay`. Unknown → none + a
+    // warning. razorpay needs RAZORPAY_KEY_ID + RAZORPAY_KEY_SECRET (else none + an error log);
+    // RAZORPAY_WEBHOOK_SECRET signs POST /v1/webhooks/razorpay (missing → every webhook 401).
     PAYMENTS_PROVIDER: optionalString,
+    RAZORPAY_KEY_ID: optionalString,
+    RAZORPAY_KEY_SECRET: optionalString,
+    RAZORPAY_WEBHOOK_SECRET: optionalString,
     // SMS and email are not built yet. Any value set here is ignored with a startup warning.
     SMS_PROVIDER: optionalString,
     SMS_PRIMARY_PROVIDER: optionalString,

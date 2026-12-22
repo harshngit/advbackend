@@ -66,7 +66,8 @@ export async function writeLedger(
   row: {
     orderId: string;
     userId: string;
-    kind: 'order_created' | 'payment_captured' | 'payment_failed' | 'granted' | 'refunded' | 'expired';
+    kind:
+      'order_created' | 'payment_captured' | 'payment_failed' | 'granted' | 'refunded' | 'expired';
     amountPaise: string | bigint;
     provider: string;
     providerRef?: string | null;
@@ -242,7 +243,7 @@ export async function createOrder(
     const discount = coupon?.discountPaise ?? 0n;
     const amount = price - discount;
     const free = amount === 0n;
-    if (!free && !provider.available) {
+    if (!free && (!provider.available || !provider.createOrder || !provider.keyId)) {
       throw AppError.businessRule(
         'PAYMENTS_NOT_ENABLED',
         'Online payments are not available yet. Please try again later.',
@@ -278,10 +279,33 @@ export async function createOrder(
       provider: free ? 'none' : provider.name,
       opKey: `created:${row.id}`,
     });
-    if (free) await fulfilOrder(trx, row.id);
-    return { id: row.id, free, plan };
+    if (free) {
+      await fulfilOrder(trx, row.id);
+      return { id: row.id, checkout: null };
+    }
+    // Inside the transaction: if Razorpay fails, no order is left behind.
+    const rzp = await provider.createOrder!({
+      amountPaise: amount,
+      receipt: row.id,
+      notes: { orderId: row.id },
+    });
+    await trx
+      .updateTable('payment_orders')
+      .set({ provider_order_id: rzp.id })
+      .where('id', '=', row.id)
+      .execute();
+    const checkout: Checkout = {
+      provider: 'razorpay',
+      keyId: provider.keyId!,
+      orderId: rzp.id,
+      amountPaise: String(amount),
+      currency: 'INR',
+      name: 'Advo360',
+      description: plan.name,
+    };
+    return { id: row.id, checkout };
   });
-  return { order: await getOrder(userId, result.id), checkout: null };
+  return { order: await getOrder(userId, result.id), checkout: result.checkout };
 }
 
 /** GET /v1/payments/orders/{id}: own orders only (else 404). */

@@ -6410,6 +6410,83 @@ registry.registerPath({
   responses: { 200: json(CouponItem, 'Coupon'), ...adminErrors(400, 404) },
 });
 
+const AdminPaymentItem = registry.register('AdminPayment', plansSchemas.adminOrderSchema);
+registry.registerPath({
+  method: 'post',
+  path: '/v1/payments/orders/{id}/verify',
+  tags: PLANS_TAGS,
+  summary: 'Confirm a Razorpay payment',
+  description:
+    'After Razorpay Checkout succeeds, send razorpay_order_id, razorpay_payment_id and ' +
+    'razorpay_signature exactly as the SDK returns them. The server checks the signature and grants ' +
+    'the plan (status granted); show success only after this answer. Safe to repeat. Bad signature ' +
+    'or another order id → 422 PAYMENT_SIGNATURE_INVALID. Payments off → 422 PAYMENTS_NOT_ENABLED. ' +
+    'Another user’s order → 404. 20 a minute.' +
+    plansNote,
+  security: secured,
+  request: { params: plansSchemas.orderParams, ...body(plansSchemas.verifyBody) },
+  responses: { 200: json(PaymentOrder, 'Order'), ...errors(400, 401, 403, 404, 422, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/webhooks/razorpay',
+  tags: PLANS_TAGS,
+  summary: 'Razorpay webhook (server to server)',
+  description:
+    'Not for the app. Events payment.captured (grants the plan if verify has not), payment.failed, ' +
+    'refund.processed (ends access). X-Razorpay-Signature = HMAC-SHA256 of the raw body with the ' +
+    'webhook secret; missing / bad, or payments off → 401 WEBHOOK_SIGNATURE_INVALID. Deduped on ' +
+    'x-razorpay-event-id (duplicate → 200 { duplicate: true }). Unknown orders and events → 200.',
+  request: {
+    headers: z.object({
+      'X-Razorpay-Signature': z.string(),
+      'X-Razorpay-Event-Id': z.string().optional(),
+    }),
+    body: { content: { 'application/json': { schema: z.object({}).passthrough() } } },
+  },
+  responses: {
+    200: json(z.object({ ok: z.literal(true), duplicate: z.boolean() }), 'Received'),
+    ...errors(400, 401),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/payments',
+  tags: ADMIN,
+  summary: 'Payments (orders)',
+  description: 'Newest first; filter by status or userId. super only.',
+  security: adminSecured,
+  request: { query: plansSchemas.adminPaymentsQuery },
+  responses: { 200: json(page(AdminPaymentItem), 'Payments'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/payments/{id}',
+  tags: ADMIN,
+  summary: 'One payment with its ledger',
+  description: 'Every event of the order (ledger rows never change). super only. Audited.',
+  security: adminSecured,
+  request: { params: plansSchemas.orderParams },
+  responses: { 200: json(AdminPaymentItem, 'Payment'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/payments/{id}/refund',
+  tags: ADMIN,
+  summary: 'Refund a payment (full)',
+  description:
+    'Full refund through Razorpay; plan access ends at once. A 100% coupon order just ends access. ' +
+    'Only granted orders (else 409 ORDER_NOT_REFUNDABLE). Payments off → 422 PAYMENTS_NOT_ENABLED; ' +
+    'Razorpay error → 502 PAYMENT_PROVIDER_ERROR (nothing changes). super only. Audited.',
+  security: adminSecured,
+  request: {
+    params: plansSchemas.orderParams,
+    ...idempotencyHeader,
+    ...body(plansSchemas.refundBody),
+  },
+  responses: { 200: json(AdminPaymentItem, 'Refunded'), ...adminErrors(400, 404, 409, 422) },
+});
+
 export function buildOpenApiDocument() {
   return addSuspendedResponses(
     new OpenApiGeneratorV3(registry.definitions).generateDocument({

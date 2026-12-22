@@ -5,7 +5,14 @@ import { entitlementsDoc } from './catalog.js';
 /** Module 22 (plans/22-monetisation-recording.md): plans, coupons, orders. Money in paise. */
 export const BILLING_PERIODS = ['monthly', 'yearly', 'one_time'] as const;
 export const AUDIENCES = ['client', 'advocate'] as const;
-export const ORDER_STATUSES = ['created', 'paid', 'granted', 'failed', 'refunded', 'expired'] as const;
+export const ORDER_STATUSES = [
+  'created',
+  'paid',
+  'granted',
+  'failed',
+  'refunded',
+  'expired',
+] as const;
 
 const paise = z.number().int().min(0).max(100_000_000); // up to ₹10 lakh
 const idParam = z.object({ id: z.string().uuid() }).strict();
@@ -30,15 +37,18 @@ export const createPlanBody = exactObject({
 });
 export type CreatePlanBody = z.infer<typeof createPlanBody>;
 
-export const updatePlanBody = exactObject({
-  name: name.optional(),
-  description: description.optional(),
-  pricePaise: paise.optional(),
-  billingPeriod: z.enum(BILLING_PERIODS).optional(),
-  entitlements: entitlementsInput.optional(),
-  isActive: z.boolean().optional(),
-  sortOrder: z.number().int().min(0).max(10_000).optional(),
-}, { atLeastOne: true });
+export const updatePlanBody = exactObject(
+  {
+    name: name.optional(),
+    description: description.optional(),
+    pricePaise: paise.optional(),
+    billingPeriod: z.enum(BILLING_PERIODS).optional(),
+    entitlements: entitlementsInput.optional(),
+    isActive: z.boolean().optional(),
+    sortOrder: z.number().int().min(0).max(10_000).optional(),
+  },
+  { atLeastOne: true },
+);
 export type UpdatePlanBody = z.infer<typeof updatePlanBody>;
 
 export const reorderPlansBody = exactObject({
@@ -253,14 +263,14 @@ export const ledgerRowSchema = z.object({
   amountPaise: z.string(),
   currency: z.literal('INR'),
   provider: z.string(),
-  providerRef: z.string().nullable().describe('Masked.'),
+  providerRef: z.string().nullable().describe('Razorpay payment / refund id.'),
   createdAt: time,
 });
 
 export const adminOrderSchema = orderSchema.extend({
   userId: z.string().uuid(),
-  providerOrderId: z.string().nullable().describe('Masked.'),
-  providerPaymentId: z.string().nullable().describe('Masked.'),
+  providerOrderId: z.string().nullable().describe('Razorpay order id.'),
+  providerPaymentId: z.string().nullable().describe('Razorpay payment id.'),
   ledger: z.array(ledgerRowSchema).optional(),
 });
 

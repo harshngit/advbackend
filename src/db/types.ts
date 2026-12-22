@@ -954,6 +954,13 @@ export interface PaymentOrders {
   user_id: string;
 }
 
+export interface PaymentWebhookEvents {
+  event: string;
+  event_id: string;
+  received_at: Generated<Timestamp>;
+  result: string | null;
+}
+
 export interface Plans {
   archived_at: Timestamp | null;
   audience: string;
@@ -1431,6 +1438,7 @@ export interface DB {
   otp_requests: OtpRequests;
   payment_ledger: PaymentLedger;
   payment_orders: PaymentOrders;
+  payment_webhook_events: PaymentWebhookEvents;
   plan_subscriptions: PlanSubscriptions;
   plans: Plans;
   post_comments: PostComments;
