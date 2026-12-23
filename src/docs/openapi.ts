@@ -6396,10 +6396,54 @@ registry.registerPath({
   method: 'get',
   path: '/v1/admin/coupons',
   tags: ADMIN,
-  summary: 'Coupons',
-  description: 'Newest first, with usedCount. super only.',
+  summary: 'Coupons (List 1)',
+  description:
+    'Filters: assignedTo (advocate id), assigned, active, q (part of the code). sort newest (default) ' +
+    'or most_used; cursor paging. Items carry usedCount, remainingUses (null = unlimited), ' +
+    'totalDiscountGivenPaise, lastUsedAt and assignedTo { id, name, enrolmentNo } or null. super only ' +
+    '(moderator / verifier → 403). Audited (coupon.list).',
   security: adminSecured,
-  responses: { 200: listOf(CouponItem, 'Coupons'), ...adminErrors() },
+  request: { query: plansSchemas.adminCouponsQuery },
+  responses: { 200: listOf(CouponItem, 'Coupons'), ...adminErrors(400) },
+});
+const RedemptionItem = registry.register('AdminCouponRedemption', plansSchemas.redemptionSchema);
+const redemptionsNote =
+  ' Newest first, cursor paging. Every row is a final use (paid or granted by a 100% coupon); a ' +
+  'refunded order shows paymentStatus refunded and still counts (same as usedCount). Phone and ' +
+  'email are masked. super only (moderator / verifier → 403). Audited (coupon.redemptions.list).';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/coupons/{id}/redemptions',
+  tags: ADMIN,
+  summary: 'Who used this coupon (List 2)',
+  description: 'Filters: from / to (usedAt).' + redemptionsNote,
+  security: adminSecured,
+  request: { params: plansSchemas.couponParams, query: plansSchemas.couponRedemptionsQuery },
+  responses: { 200: listOf(RedemptionItem, 'Redemptions'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/coupon-redemptions',
+  tags: ADMIN,
+  summary: 'Redemptions across coupons (List 2), e.g. all coupons given to one advocate',
+  description:
+    'Filters: assignedTo (advocate id), couponId, from / to. With assignedTo the body also has ' +
+    'summary { couponsGiven, totalRedemptions, uniqueUsers, totalDiscountGivenPaise } (same filters, ' +
+    'all pages).' +
+    redemptionsNote,
+  security: adminSecured,
+  request: { query: plansSchemas.adminRedemptionsQuery },
+  responses: {
+    200: json(
+      z.object({
+        summary: plansSchemas.redemptionSummarySchema.optional(),
+        items: z.array(RedemptionItem),
+        nextCursor: z.string().nullable(),
+      }),
+      'Redemptions',
+    ),
+    ...adminErrors(400, 404),
+  },
 });
 registry.registerPath({
   method: 'post',
@@ -6408,7 +6452,8 @@ registry.registerPath({
   summary: 'Create a coupon',
   description:
     'super only. Audited. Code unique ignoring case (409 COUPON_CODE_TAKEN). percent 1–100 (with ' +
-    'optional maxDiscountPaise) or fixed paise. planIds null = all plans.',
+    'optional maxDiscountPaise) or fixed paise. planIds null = all plans. assignedToUserId: an ' +
+    'advocate account (else 422 COUPON_ASSIGNEE_NOT_ADVOCATE).',
   security: adminSecured,
   request: { ...idempotencyHeader, ...body(plansSchemas.createCouponBody) },
   responses: { 201: json(CouponItem, 'Created'), ...adminErrors(400, 409) },
@@ -6418,7 +6463,10 @@ registry.registerPath({
   path: '/v1/admin/coupons/{id}',
   tags: ADMIN,
   summary: 'Edit a coupon',
-  description: 'Code and kind never change. Deactivate with isActive false. super only. Audited.',
+  description:
+    'Code and kind never change. Deactivate with isActive false. assignedToUserId sets / changes ' +
+    '(advocate only, else 422 COUPON_ASSIGNEE_NOT_ADVOCATE) or clears (null) the assignee. super only. ' +
+    'Audited.',
   security: adminSecured,
   request: { params: plansSchemas.couponParams, ...body(plansSchemas.updateCouponBody) },
   responses: { 200: json(CouponItem, 'Coupon'), ...adminErrors(400, 404) },

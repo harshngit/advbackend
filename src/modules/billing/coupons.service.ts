@@ -1,11 +1,20 @@
 import { sql } from 'kysely';
 import { db } from '../../db/kysely.js';
+import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
 import type { Audience } from './catalog.js';
 import { type AdminActor, planForSale } from './plans.service.js';
-import type { Coupon, CreateCouponBody, Quote, UpdateCouponBody } from './plans.schemas.js';
+import type {
+  AdminCouponsQuery,
+  AdminRedemptionsQuery,
+  Coupon,
+  CreateCouponBody,
+  Quote,
+  Redemption,
+  UpdateCouponBody,
+} from './plans.schemas.js';
 
 /**
  * Coupons (plans/22-monetisation-recording.md). Codes are unique ignoring case. A use is counted
@@ -23,13 +32,21 @@ type CouponRow = {
   per_user_limit: number | null;
   plan_ids: string[] | null;
   is_active: boolean;
+  assigned_to_user_id: string | null;
   created_at: Date;
   updated_at: Date;
+};
+type CouponListRow = CouponRow & {
+  used_count: string | number | null;
+  discount_given: string | null;
+  last_used_at: Date | null;
+  assignee_name: string | null;
+  assignee_enrolment: string | null;
 };
 
 const iso = (d: Date | null) => (d ? d.toISOString() : null);
 
-const toCoupon = (r: CouponRow & { used_count?: string | number | null }): Coupon => ({
+const toCoupon = (r: CouponListRow): Coupon => ({
   id: r.id,
   code: r.code,
   kind: r.kind as Coupon['kind'],
@@ -42,28 +59,66 @@ const toCoupon = (r: CouponRow & { used_count?: string | number | null }): Coupo
   planIds: r.plan_ids,
   isActive: r.is_active,
   usedCount: Number(r.used_count ?? 0),
+  remainingUses:
+    r.total_limit === null ? null : Math.max(0, r.total_limit - Number(r.used_count ?? 0)),
+  totalDiscountGivenPaise: String(r.discount_given ?? '0'),
+  lastUsedAt: iso(r.last_used_at),
+  assignedTo: r.assigned_to_user_id
+    ? {
+        id: r.assigned_to_user_id,
+        name: r.assignee_name ?? '',
+        enrolmentNo: r.assignee_enrolment,
+      }
+    : null,
   createdAt: r.created_at.toISOString(),
   updatedAt: r.updated_at.toISOString(),
 });
 
+/** Coupons with usage (redemption rows = final uses) and the assignee. */
 const withUsage = (ex: Executor) =>
   ex
     .selectFrom('coupons as c')
+    .leftJoin('users as au', 'au.id', 'c.assigned_to_user_id')
+    .leftJoin('advocate_profiles as ap', 'ap.user_id', 'c.assigned_to_user_id')
     .selectAll('c')
-    .select((eb) =>
-      eb
-        .selectFrom('coupon_redemptions as r')
-        .select(eb.fn.countAll<string>().as('n'))
-        .whereRef('r.coupon_id', '=', 'c.id')
-        .as('used_count'),
-    );
+    .select([
+      sql<string>`(select count(*) from coupon_redemptions r where r.coupon_id = c.id)`.as(
+        'used_count',
+      ),
+      sql<string>`(select coalesce(sum(r.discount_paise), 0) from coupon_redemptions r where r.coupon_id = c.id)`.as(
+        'discount_given',
+      ),
+      sql<Date | null>`(select max(r.created_at) from coupon_redemptions r where r.coupon_id = c.id)`.as(
+        'last_used_at',
+      ),
+      'au.full_name as assignee_name',
+      'ap.enrolment_no as assignee_enrolment',
+    ]);
 
 const couponNotFound = () => AppError.notFound('Coupon not found.');
 
 async function loadCoupon(ex: Executor, id: string): Promise<Coupon> {
   const row = await withUsage(ex).where('c.id', '=', id).executeTakeFirst();
   if (!row) throw couponNotFound();
-  return toCoupon(row as CouponRow);
+  return toCoupon(row as CouponListRow);
+}
+
+/** The assignee must be an advocate account (not a client, not an admin, not deleted). */
+async function assertAssignee(ex: Executor, userId: string | null | undefined) {
+  if (!userId) return;
+  const u = await ex
+    .selectFrom('users')
+    .select('id')
+    .where('id', '=', userId)
+    .where('role', '=', 'advocate')
+    .where('deleted_at', 'is', null)
+    .executeTakeFirst();
+  if (!u) {
+    throw AppError.businessRule(
+      'COUPON_ASSIGNEE_NOT_ADVOCATE',
+      'A coupon can only be given to an advocate account.',
+    );
+  }
 }
 
 async function assertPlansExist(ex: Executor, ids: string[] | null | undefined) {
@@ -84,16 +139,230 @@ const isUniqueViolation = (err: unknown) =>
 
 // --- Admin -----------------------------------------------------------------------------------------
 
-/** GET /v1/admin/coupons: newest first, with usage counts. */
-export async function listCoupons(): Promise<Coupon[]> {
-  const rows = await withUsage(db).orderBy('c.created_at', 'desc').limit(500).execute();
-  return rows.map((r) => toCoupon(r as CouponRow));
+const isIso = (v: string | null) => v !== null && !Number.isNaN(Date.parse(v));
+const isCount = (v: string | null) => v !== null && /^\d+$/.test(v);
+
+/** GET /v1/admin/coupons (List 1): filters, newest or most used, cursor. Audited. */
+export async function listCoupons(
+  q: AdminCouponsQuery,
+  actor: AdminActor,
+): Promise<{ items: Coupon[]; nextCursor: string | null }> {
+  const mostUsed = q.sort === 'most_used';
+  const after = q.cursor
+    ? decodeCursor(q.cursor, [mostUsed ? isCount : isIso, isUuidValue])
+    : undefined;
+  const used = sql<string>`(select count(*) from coupon_redemptions r where r.coupon_id = c.id)`;
+  let qb = withUsage(db)
+    .$if(q.assignedTo !== undefined, (b) => b.where('c.assigned_to_user_id', '=', q.assignedTo!))
+    .$if(q.assigned !== undefined, (b) =>
+      b.where('c.assigned_to_user_id', q.assigned ? 'is not' : 'is', null),
+    )
+    .$if(q.active !== undefined, (b) => b.where('c.is_active', '=', q.active!))
+    .$if(q.q !== undefined, (b) =>
+      b.where(
+        sql<string>`lower(c.code)`,
+        'like',
+        `%${q.q!.toLowerCase().replace(/[\\%_]/g, '\\$&')}%`,
+      ),
+    );
+  if (mostUsed) {
+    if (after) {
+      const n = Number(after[0]);
+      qb = qb.where((eb) =>
+        eb.or([
+          eb(used, '<', String(n)),
+          eb.and([eb(used, '=', String(n)), eb('c.id', '<', after[1]!)]),
+        ]),
+      );
+    }
+    qb = qb.orderBy(used, 'desc').orderBy('c.id', 'desc');
+  } else {
+    if (after) {
+      const t = new Date(after[0]!);
+      qb = qb.where((eb) =>
+        eb.or([
+          eb('c.created_at', '<', t),
+          eb.and([eb('c.created_at', '=', t), eb('c.id', '<', after[1]!)]),
+        ]),
+      );
+    }
+    qb = qb.orderBy('c.created_at', 'desc').orderBy('c.id', 'desc');
+  }
+  const rows = (await qb.limit(q.limit + 1).execute()) as CouponListRow[];
+  const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
+  await insertAudit(db, {
+    actorType: 'admin',
+    actorId: actor.adminId,
+    action: 'coupon.list',
+    targetType: 'coupon',
+    targetId: null,
+    ip: actor.ip,
+    meta: { filters: filtersOf(q), count: page.length },
+  });
+  return {
+    items: page.map(toCoupon),
+    nextCursor:
+      rows.length > q.limit && last
+        ? encodeCursor([
+            mostUsed ? String(Number(last.used_count ?? 0)) : last.created_at.toISOString(),
+            last.id,
+          ])
+        : null,
+  };
+}
+
+const filtersOf = (q: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(q).filter(([k, v]) => v !== undefined && k !== 'cursor' && k !== 'limit'),
+  );
+
+// --- Redemptions (List 2) ---------------------------------------------------------------------
+
+const maskPhone = (p: string | null) => (p ? `******${p.slice(-4)}` : null);
+const maskEmail = (e: string | null) => {
+  if (!e) return null;
+  const at = e.indexOf('@');
+  return at < 1 ? '***' : `${e[0]}***${e.slice(at)}`;
+};
+
+type RedemptionFilters = {
+  couponId?: string;
+  assignedTo?: string;
+  from?: string;
+  to?: string;
+};
+const redemptionBase = (f: RedemptionFilters) =>
+  db
+    .selectFrom('coupon_redemptions as r')
+    .innerJoin('coupons as c', 'c.id', 'r.coupon_id')
+    .$if(f.couponId !== undefined, (b) => b.where('r.coupon_id', '=', f.couponId!))
+    .$if(f.assignedTo !== undefined, (b) => b.where('c.assigned_to_user_id', '=', f.assignedTo!))
+    .$if(f.from !== undefined, (b) => b.where('r.created_at', '>=', new Date(f.from!)))
+    .$if(f.to !== undefined, (b) => b.where('r.created_at', '<', new Date(f.to!)));
+
+/** List 2: who used which coupon; newest first, cursor; summary when `assignedTo` is given. Audited. */
+export async function listRedemptions(
+  q: AdminRedemptionsQuery,
+  actor: AdminActor,
+): Promise<{
+  items: Redemption[];
+  nextCursor: string | null;
+  summary?: {
+    couponsGiven: number;
+    totalRedemptions: number;
+    uniqueUsers: number;
+    totalDiscountGivenPaise: string;
+  };
+}> {
+  if (q.couponId) {
+    const c = await db
+      .selectFrom('coupons')
+      .select('id')
+      .where('id', '=', q.couponId)
+      .executeTakeFirst();
+    if (!c) throw couponNotFound();
+  }
+  const after = q.cursor ? decodeCursor(q.cursor, [isIso, isUuidValue]) : undefined;
+  const rows = await redemptionBase(q)
+    .innerJoin('users as u', 'u.id', 'r.user_id')
+    .innerJoin('payment_orders as o', 'o.id', 'r.order_id')
+    .innerJoin('plans as p', 'p.id', 'o.plan_id')
+    .select([
+      'r.id',
+      'r.coupon_id',
+      'c.code',
+      'u.id as user_id',
+      'u.full_name',
+      'u.role',
+      'u.phone_e164',
+      'u.email',
+      'p.id as plan_id',
+      'p.name as plan_name',
+      'o.id as order_id',
+      'o.price_paise',
+      'r.discount_paise',
+      'o.amount_paise',
+      'o.status',
+      'r.created_at',
+    ])
+    .$if(after !== undefined, (b) =>
+      b.where((eb) =>
+        eb.or([
+          eb('r.created_at', '<', new Date(after![0]!)),
+          eb.and([eb('r.created_at', '=', new Date(after![0]!)), eb('r.id', '<', after![1]!)]),
+        ]),
+      ),
+    )
+    .orderBy('r.created_at', 'desc')
+    .orderBy('r.id', 'desc')
+    .limit(q.limit + 1)
+    .execute();
+  const page = rows.slice(0, q.limit);
+  const last = page.at(-1);
+  let summary;
+  if (q.assignedTo) {
+    const [given, agg] = await Promise.all([
+      db
+        .selectFrom('coupons')
+        .select(sql<string>`count(*)`.as('n'))
+        .where('assigned_to_user_id', '=', q.assignedTo)
+        .executeTakeFirstOrThrow(),
+      redemptionBase(q)
+        .select([
+          sql<string>`count(*)`.as('total'),
+          sql<string>`count(distinct r.user_id)`.as('users'),
+          sql<string>`coalesce(sum(r.discount_paise), 0)`.as('discount'),
+        ])
+        .executeTakeFirstOrThrow(),
+    ]);
+    summary = {
+      couponsGiven: Number(given.n),
+      totalRedemptions: Number(agg.total),
+      uniqueUsers: Number(agg.users),
+      totalDiscountGivenPaise: String(agg.discount),
+    };
+  }
+  await insertAudit(db, {
+    actorType: 'admin',
+    actorId: actor.adminId,
+    action: 'coupon.redemptions.list',
+    targetType: 'coupon',
+    targetId: q.couponId ?? null,
+    ip: actor.ip,
+    meta: { filters: filtersOf(q), count: page.length },
+  });
+  return {
+    items: page.map((r) => ({
+      id: r.id,
+      couponId: r.coupon_id,
+      couponCode: r.code,
+      user: {
+        id: r.user_id,
+        name: r.full_name ?? '',
+        role: r.role as 'client' | 'advocate',
+        phone: maskPhone(r.phone_e164),
+        email: maskEmail(r.email),
+      },
+      plan: { id: r.plan_id, name: r.plan_name },
+      orderId: r.order_id,
+      originalPaise: String(r.price_paise),
+      discountPaise: String(r.discount_paise),
+      finalPaise: String(r.amount_paise),
+      paymentStatus: r.status as Redemption['paymentStatus'],
+      usedAt: r.created_at.toISOString(),
+    })),
+    nextCursor:
+      rows.length > q.limit && last ? encodeCursor([last.created_at.toISOString(), last.id]) : null,
+    ...(summary && { summary }),
+  };
 }
 
 /** POST /v1/admin/coupons */
 export async function createCoupon(b: CreateCouponBody, actor: AdminActor): Promise<Coupon> {
   return db.transaction().execute(async (trx) => {
     await assertPlansExist(trx, b.planIds);
+    await assertAssignee(trx, b.assignedToUserId);
     const taken = await trx
       .selectFrom('coupons')
       .select('id')
@@ -113,6 +382,7 @@ export async function createCoupon(b: CreateCouponBody, actor: AdminActor): Prom
         per_user_limit: b.perUserLimit ?? null,
         plan_ids: b.planIds ?? null,
         is_active: b.isActive ?? true,
+        assigned_to_user_id: b.assignedToUserId ?? null,
       })
       .returning('id')
       .executeTakeFirstOrThrow()
@@ -126,7 +396,13 @@ export async function createCoupon(b: CreateCouponBody, actor: AdminActor): Prom
       targetType: 'coupon',
       targetId: row.id,
       ip: actor.ip,
-      meta: { code: b.code, kind: b.kind, value: b.value, planIds: b.planIds ?? null },
+      meta: {
+        code: b.code,
+        kind: b.kind,
+        value: b.value,
+        planIds: b.planIds ?? null,
+        assignedToUserId: b.assignedToUserId ?? null,
+      },
     });
     return loadCoupon(trx, row.id);
   });
@@ -159,6 +435,7 @@ export async function updateCoupon(
       ]);
     }
     await assertPlansExist(trx, b.planIds);
+    await assertAssignee(trx, b.assignedToUserId);
     await trx
       .updateTable('coupons')
       .set({
@@ -170,6 +447,7 @@ export async function updateCoupon(
         ...(b.perUserLimit !== undefined && { per_user_limit: b.perUserLimit }),
         ...(b.planIds !== undefined && { plan_ids: b.planIds }),
         ...(b.isActive !== undefined && { is_active: b.isActive }),
+        ...(b.assignedToUserId !== undefined && { assigned_to_user_id: b.assignedToUserId }),
         updated_at: new Date(),
       })
       .where('id', '=', id)
@@ -181,7 +459,13 @@ export async function updateCoupon(
       targetType: 'coupon',
       targetId: id,
       ip: actor.ip,
-      meta: { code: c.code, changed: Object.keys(b) },
+      meta: {
+        code: c.code,
+        changed: Object.keys(b),
+        ...(b.assignedToUserId !== undefined && {
+          assignedToUserId: { from: c.assigned_to_user_id, to: b.assignedToUserId },
+        }),
+      },
     });
     return loadCoupon(trx, id);
   });

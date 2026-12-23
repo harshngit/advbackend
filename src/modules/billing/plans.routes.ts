@@ -165,9 +165,33 @@ adminPlansRouter.post(
 adminPlansRouter.get(
   '/coupons',
   ...superOnly,
-  asyncHandler(async (_req: Request, res: Response) =>
-    sendList(res, await coupons.listCoupons(), null),
-  ),
+  validate({ query: s.adminCouponsQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await coupons.listCoupons(req.query as unknown as s.AdminCouponsQuery, actor(req));
+    sendList(res, out.items, out.nextCursor);
+  }),
+);
+adminPlansRouter.get(
+  '/coupons/:id/redemptions',
+  ...superOnly,
+  validate({ params: s.couponParams, query: s.couponRedemptionsQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const q = req.query as unknown as s.CouponRedemptionsQuery;
+    const out = await coupons.listRedemptions({ ...q, couponId: req.params.id! }, actor(req));
+    sendList(res, out.items, out.nextCursor);
+  }),
+);
+adminPlansRouter.get(
+  '/coupon-redemptions',
+  ...superOnly,
+  validate({ query: s.adminRedemptionsQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await coupons.listRedemptions(
+      req.query as unknown as s.AdminRedemptionsQuery,
+      actor(req),
+    );
+    sendList(res, out.items, out.nextCursor, out.summary ? { summary: out.summary } : undefined);
+  }),
 );
 adminPlansRouter.post(
   '/coupons',

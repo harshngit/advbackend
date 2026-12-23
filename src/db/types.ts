@@ -357,6 +357,7 @@ export interface CouponRedemptions {
 }
 
 export interface Coupons {
+  assigned_to_user_id: string | null;
   code: string;
   created_at: Generated<Timestamp>;
   id: Generated<string>;
