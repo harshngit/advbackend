@@ -3849,7 +3849,8 @@ const SOS_CONTACT_TAGS = ['SOS trusted contacts'];
 const SOS_CALL_TAGS = ['SOS calls'];
 const sosId = { params: sosSchemas.idParams };
 const raiserNote =
-  ' Requester routes: roles in SOS_RAISE_ROLES (default client; others → 403 FORBIDDEN).';
+  ' Requester routes: roles in SOS_RAISE_ROLES (default client,advocate: any signed-in advocate, ' +
+  'verified or not; others → 403 FORBIDDEN).';
 const responderNote =
   ' Verified advocates who were alerted to this SOS (client → 403 FORBIDDEN; not verified → 403 ' +
   'ADVOCATE_NOT_VERIFIED; not alerted → 404).';
@@ -3878,6 +3879,9 @@ const SosIncident = registry.register(
     code: z.string().openapi({ example: 'SOS-2026-000001' }),
     status: z.enum(['countdown', 'active', 'responding', 'resolved', 'cancelled', 'false_alert']),
     category: z.enum(['A', 'B']),
+    requesterType: z
+      .enum(['client', 'advocate'])
+      .openapi({ description: 'advocate = a colleague raised it. Never a name or a place.' }),
     band: z
       .number()
       .int()
@@ -3909,6 +3913,9 @@ const SosBrief = registry.register(
   z.object({
     incidentId: z.string().uuid(),
     category: z.enum(['A', 'B']),
+    requesterType: z
+      .enum(['client', 'advocate'])
+      .openapi({ description: 'advocate = a colleague raised it. Never a name or a place.' }),
     distanceKm: z.number().nullable().openapi({ description: 'Rounded up to 0.5 km.' }),
     raisedAt: z.string().datetime(),
     status: z.string(),
@@ -4068,7 +4075,8 @@ registry.registerPath({
     'token in this header and the SOS still goes through (not rotated). Errors: 409 ' +
     'SOS_ALREADY_ACTIVE (details.incident), 429 SOS_LIMIT_REACHED (3 per 24 h; countdown cancels ' +
     'do not count) or SOS_COOLDOWN (24 h after a confirmed false alert), ' +
-    '403 SOS_SUSPENDED. Accepts Idempotency-Key.' +
+    '403 SOS_SUSPENDED. Accepts Idempotency-Key. An advocate who raises an SOS is never alerted ' +
+    'to it, and gets no other SOS alerts while it is open. Never limited by plans.' +
     raiserNote,
   security: secured,
   request: {
@@ -4123,7 +4131,9 @@ registry.registerPath({
   tags: SOS_TAGS,
   summary: 'Open SOS alerts sent to me (not answered yet)',
   description:
-    'Brief only: category, distance, time. No name, place or coordinates.' + responderNote,
+    'Brief only: category, requesterType, distance, time. No name, place or coordinates. Empty ' +
+    'while you have your own open SOS (you get no SOS alerts until it ends).' +
+    responderNote,
   security: secured,
   responses: { 200: json(page(SosBrief), 'Alerts'), ...errors(401, 403) },
 });
@@ -4379,7 +4389,8 @@ responderRoute('seen', 'Mark the alert seen (stops repeat pushes)', '', null, no
 responderRoute(
   'accept',
   'Accept: get the exact location, note, chat',
-  'Max 5 responders (6th → 409 SOS_ALREADY_ACCEPTED). Ended → 409 SOS_STATE_CONFLICT. Joins the SOS ' +
+  'Max 5 responders (6th → 409 SOS_ALREADY_ACCEPTED). Ended → 409 SOS_STATE_CONFLICT. Your own SOS ' +
+    'is open → 409 SOS_OWN_ACTIVE. Joins the SOS ' +
     'chat and room; the requester gets sos:responder.',
   null,
   {
@@ -4513,7 +4524,10 @@ registry.registerPath({
   path: '/v1/admin/sos',
   tags: ADMIN,
   summary: 'SOS incidents, newest first',
-  description: 'status (or open), category, from/to (createdAt), falseAlertReported.' + modNote,
+  description:
+    'status (or open), category, requesterType (client / advocate), from/to (createdAt), ' +
+    'falseAlertReported. Items carry requesterType.' +
+    modNote,
   security: adminSecured,
   request: { query: sosSchemas.adminListQuery },
   responses: { 200: json(page(z.record(z.unknown())), 'Incidents'), ...adminErrors(400) },

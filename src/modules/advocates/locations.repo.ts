@@ -331,6 +331,9 @@ export async function findSosCandidates(
   f: { requester: string; at: LatLng; bandKm: number; exclude: string[]; limit: number },
 ) {
   const at = pointSql(f.at);
+  // An advocate with their own open SOS gets no alerts (plans/11a-advocate-sos.md).
+  const noOwnOpenSos = sql<boolean>`not exists (select 1 from sos_incidents own
+    where own.raised_by = u.id and own.status in ('countdown', 'active', 'responding'))`;
   return db
     .selectFrom('advocate_profiles as ap')
     .innerJoin('users as u', 'u.id', 'ap.user_id')
@@ -351,6 +354,7 @@ export async function findSosCandidates(
     .where(sql<boolean>`ST_DWithin(al.location, ${at}, ${f.bandKm * 1000}::float8)`)
     .where(sql<boolean>`ST_DWithin(al.location, ${at}, ap.sos_radius_km * 1000.0)`)
     .where(notBlockedSql(f.requester, 'u.id'))
+    .where(noOwnOpenSos)
     .orderBy('distance_m')
     .limit(f.limit)
     .execute();

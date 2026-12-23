@@ -381,8 +381,9 @@ export const NOTIFICATION_EVENTS = {
         d.distanceKm ? `${str(d.distanceKm)} km away` : null,
       ),
     }),
+    // A colleague's SOS says so in the title; still no name, no place (plans/11a-advocate-sos.md).
     pushText: (d) => ({
-      title: 'SOS nearby',
+      title: d.requesterType === 'advocate' ? 'SOS nearby · Advocate' : 'SOS nearby',
       body: join(
         `Category ${str(d.category)}`,
         d.distanceKm ? `${str(d.distanceKm)} km away` : null,

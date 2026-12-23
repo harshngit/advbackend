@@ -58,6 +58,21 @@ export async function loadIncident(dbx: Executor, id: string) {
 }
 export type IncidentRow = NonNullable<Awaited<ReturnType<typeof loadIncident>>>;
 
+/** Who raised it: a client or a colleague (advocate). Never a name or a place. */
+export const requesterTypeOf = (i: { raised_role: string | null }): 'client' | 'advocate' =>
+  i.raised_role === 'advocate' ? 'advocate' : 'client';
+
+/** True while the user has their own SOS in countdown / active / responding. */
+export async function hasOwnOpenSos(dbx: Executor, userId: string): Promise<boolean> {
+  const row = await dbx
+    .selectFrom('sos_incidents')
+    .select('id')
+    .where('raised_by', '=', userId)
+    .where('status', 'in', [...OPEN_STATUSES])
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
 export const isOpen = (status: string) => (OPEN_STATUSES as readonly string[]).includes(status);
 export const isLive = (status: string) => status === 'active' || status === 'responding';
 
@@ -257,6 +272,7 @@ export async function incidentView(i: IncidentRow, access: Access) {
     code: i.code,
     status: i.status,
     category: i.category as SosCategory,
+    requesterType: requesterTypeOf(i),
     band: i.current_band_km,
     myRole: access,
     countdownEndsAt: i.countdown_ends_at.toISOString(),

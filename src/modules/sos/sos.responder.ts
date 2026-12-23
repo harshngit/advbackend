@@ -13,10 +13,12 @@ import {
   addEvent,
   counts,
   endCalls,
+  hasOwnOpenSos,
   isLive,
   loadIncident,
   noteOf,
   publishStatus,
+  requesterTypeOf,
   responderView,
   type IncidentRow,
 } from './sos.core.js';
@@ -53,6 +55,7 @@ function brief(
   return {
     incidentId: i.id,
     category: i.category as 'A' | 'B',
+    requesterType: requesterTypeOf(i),
     distanceKm: r.distance_km === null ? null : roundKm(Number(r.distance_km)),
     raisedAt: i.created_at.toISOString(),
     status: i.status,
@@ -63,6 +66,8 @@ function brief(
 
 /** GET /v1/sos/incoming: open alerts sent to me that I have not answered. */
 export async function incoming(userId: string) {
+  // While my own SOS is open I get no SOS alerts (plans/11a-advocate-sos.md).
+  if (await hasOwnOpenSos(db, userId)) return { items: [], nextCursor: null };
   const rows = await db
     .selectFrom('sos_responders as r')
     .innerJoin('sos_incidents as i', 'i.id', 'r.incident_id')
@@ -108,6 +113,13 @@ export async function seen(userId: string, id: string) {
 
 /** POST /v1/sos/:id/accept */
 export async function accept(userId: string, id: string) {
+  // First: same answer for any id, so it tells nothing about other incidents (plans/11a).
+  if (await hasOwnOpenSos(db, userId)) {
+    throw AppError.conflict(
+      'SOS_OWN_ACTIVE',
+      'You have your own open SOS. End it before accepting another.',
+    );
+  }
   await alerted(userId, id);
   const result = await db.transaction().execute(async (trx) => {
     const i = await trx

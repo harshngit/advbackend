@@ -108,6 +108,7 @@ export const adminListQuery = z
       .enum(['countdown', 'active', 'responding', 'resolved', 'cancelled', 'false_alert', 'open'])
       .optional(),
     category: category.optional(),
+    requesterType: z.enum(['client', 'advocate']).optional(),
     from: z.string().datetime({ offset: true }).optional(),
     to: z.string().datetime({ offset: true }).optional(),
     falseAlertReported: z

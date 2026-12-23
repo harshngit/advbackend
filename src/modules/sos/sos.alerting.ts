@@ -14,6 +14,7 @@ import {
   endIncident,
   loadIncident,
   publishStatus,
+  requesterTypeOf,
   type IncidentRow,
 } from './sos.core.js';
 import { emitTo, userRoom } from './sos.realtime.js';
@@ -78,11 +79,18 @@ export async function wave(i: IncidentRow, band: number): Promise<number> {
       distanceKm,
       raisedAt: i.created_at.toISOString(),
       band,
+      requesterType: requesterTypeOf(i),
     };
     emitTo([userRoom(c.id)], 'sos:incoming', payload);
     const [result] = await notify('sos.incoming', {
       recipients: [c.id],
-      data: { incidentId: i.id, category: i.category, distanceKm, band },
+      data: {
+        incidentId: i.id,
+        category: i.category,
+        distanceKm,
+        band,
+        requesterType: requesterTypeOf(i),
+      },
       dedupeKey: `sos.incoming:${i.id}`,
     });
     await db
@@ -228,6 +236,12 @@ export async function processLive(incidentId: string): Promise<void> {
       .where('status', '=', 'notified')
       .where('push_count', '<', SOS.maxPushes)
       .where('notification_id', 'is not', null)
+      // No repeat pushes to an advocate who raised their own SOS meanwhile.
+      .where(
+        sql<boolean>`not exists (select 1 from sos_incidents own
+          where own.raised_by = sos_responders.advocate_id
+            and own.status in ('countdown', 'active', 'responding'))`,
+      )
       .where(
         'last_push_at',
         '<=',

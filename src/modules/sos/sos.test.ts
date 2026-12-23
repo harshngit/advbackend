@@ -162,12 +162,12 @@ describe('raise (requester)', () => {
     expect(b.body.incident.id).toBe(a.body.incident.id);
   });
 
-  it('401; advocate 403 FORBIDDEN by default; 400 bad body', async () => {
+  it('401; advocate may raise by default (11a); 400 bad body', async () => {
     expect((await request(app).post('/v1/sos').send({ location: LOC })).status).toBe(401);
     const a = await responder(app, null);
     const r = await call(app, a.token).post('/v1/sos', { location: LOC });
-    expect(r.status).toBe(403);
-    expect(r.body.error.code).toBe('FORBIDDEN');
+    expect(r.status).toBe(201);
+    expect(r.body.incident.requesterType).toBe('advocate');
     const c = await person(app, 'client');
     const bad = await call(app, c.token).post('/v1/sos', {
       category: 'C',
@@ -517,6 +517,7 @@ describe('responder', () => {
     expect(brief.body).toEqual({
       incidentId: id,
       category: 'A',
+      requesterType: 'client',
       distanceKm: 1,
       raisedAt: expect.any(String),
       status: 'active',

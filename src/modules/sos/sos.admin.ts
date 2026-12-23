@@ -12,6 +12,7 @@ import {
   isLive,
   loadIncident,
   noteOf,
+  requesterTypeOf,
   timeline,
 } from './sos.core.js';
 import type { AdminListQuery } from './sos.schemas.js';
@@ -33,6 +34,7 @@ export async function list(q: AdminListQuery) {
       'i.id',
       'i.code',
       'i.category',
+      'i.raised_role',
       'i.status',
       'i.resolution',
       'i.created_at',
@@ -57,6 +59,12 @@ export async function list(q: AdminListQuery) {
       qb.where('i.status', '=', q.status!),
     )
     .$if(q.category !== undefined, (qb) => qb.where('i.category', '=', q.category!))
+    .$if(q.requesterType === 'advocate', (qb) => qb.where('i.raised_role', '=', 'advocate'))
+    .$if(q.requesterType === 'client', (qb) =>
+      qb.where((eb) =>
+        eb.or([eb('i.raised_role', '!=', 'advocate'), eb('i.raised_role', 'is', null)]),
+      ),
+    )
     .$if(q.from !== undefined, (qb) => qb.where('i.created_at', '>=', new Date(q.from!)))
     .$if(q.to !== undefined, (qb) => qb.where('i.created_at', '<', new Date(q.to!)))
     .$if(q.falseAlertReported !== undefined, (qb) =>
@@ -81,6 +89,7 @@ export async function list(q: AdminListQuery) {
       id: r.id,
       code: r.code,
       category: r.category,
+      requesterType: requesterTypeOf(r),
       status: r.status,
       resolution: r.resolution,
       raisedBy: { id: r.raised_by, name: r.full_name },
@@ -162,6 +171,7 @@ export async function view(id: string, actor: Actor) {
     id: i.id,
     code: i.code,
     category: i.category,
+    requesterType: requesterTypeOf(i),
     status: i.status,
     resolution: i.resolution,
     band: i.current_band_km,

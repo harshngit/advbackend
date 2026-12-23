@@ -7,14 +7,14 @@ function raiseRoles(value: string | undefined): RaiseRole[] {
     .split(',')
     .map((r) => r.trim().toLowerCase())
     .filter((r): r is RaiseRole => r === 'client' || r === 'advocate');
-  return roles.length > 0 ? [...new Set(roles)] : ['client'];
+  return roles.length > 0 ? [...new Set(roles)] : ['client', 'advocate'];
 }
 
 /**
  * SOS rules: a client urgently needs an advocate (not a police / medical emergency) (plans/11-sos.md §2; spec-v1 §7 values). Change values here only.
  */
 export const SOS = {
-  /** Who may press SOS (env SOS_RAISE_ROLES, default client). */
+  /** Who may press SOS (env SOS_RAISE_ROLES, default client,advocate; plans/11a-advocate-sos.md). */
   raiseRoles: raiseRoles(env.SOS_RAISE_ROLES),
   countdown: { minSec: 3, maxSec: 15, defaultSec: 5 },
   bandsKm: [2, 5, 10] as const,
