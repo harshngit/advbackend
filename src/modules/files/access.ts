@@ -44,10 +44,13 @@ const RULES: ReadRule[] = [
   (db, reader, file) =>
     (file.purpose === 'chat' || file.purpose === 'chat_voice') &&
     canReadMessageFile(db, reader.userId, file.id),
-  // Module 18b: a post's photo, for advocates who can see the post (feed open for them).
+  // Module 18b: a post's photo (18d: or its video + thumbnail), for advocates who can see the
+  // post (feed open for them).
   (db, reader, file) =>
     reader.role === 'advocate' &&
-    file.purpose === 'post_media' &&
+    (file.purpose === 'post_media' ||
+      file.purpose === 'feed_video' ||
+      file.purpose === 'feed_video_thumb') &&
     canReadPostMedia(db, reader.userId, file.id),
   // A CV: the poster of the listing it was sent to, while the application is not withdrawn.
   (db, reader, file) =>

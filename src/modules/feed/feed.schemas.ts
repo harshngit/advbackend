@@ -26,8 +26,15 @@ export const createPostBody = exactObject({
   tags: z.array(tag).max(FEED.tagsMax).default([]),
   /** Finished uploads of mine with purpose post_media (images; videos need Premium). */
   mediaFileIds: z.array(z.string().uuid()).max(FEED.mediaMax).default([]),
-  /** Video posts are Premium only (403 PREMIUM_REQUIRED). */
+  /** Old Premium video flag (403 PREMIUM_REQUIRED without Premium). New apps use videoFileId. */
   isVideo: z.boolean().default(false),
+  /**
+   * Module 18d: one finished upload of mine with purpose feed_video (plan: videoPostsPerMonth, else
+   * 402 PLAN_LIMIT_REACHED). Needs thumbnailFileId; not together with mediaFileIds.
+   */
+  videoFileId: z.string().uuid().optional(),
+  /** The video's still image: purpose feed_video_thumb. Required with videoFileId. */
+  thumbnailFileId: z.string().uuid().optional(),
   /** Needed once (and again after the guidelines change): 422 GUIDELINES_NOT_ACCEPTED. */
   guidelinesAccepted: z.boolean().optional(),
 });
@@ -78,12 +85,22 @@ const media = z.object({
   mime: z.string().nullable(),
 });
 
+const video = z.object({
+  fileId: z.string().uuid(),
+  url: z.string().nullable().describe('Short-lived link (play / download); null if not available.'),
+  expiresAt: z.string().datetime().nullable(),
+  mime: z.string().nullable(),
+  durationSec: z.number().int().nullable(),
+  thumbnail: media,
+});
+
 export const postSchema = z.object({
   id: z.string().uuid(),
   author: authorSchema,
   body: z.string().nullable(),
   tags: z.array(z.string()),
-  media: z.array(media),
+  media: z.array(media).describe('Photos. Empty for a video post (see video).'),
+  video: video.nullable().describe('Module 18d: the video of a video post, else null.'),
   likeCount: z.number().int(),
   commentCount: z.number().int(),
   likedByMe: z.boolean(),

@@ -100,6 +100,24 @@ export const PURPOSES = {
     countsTowardQuota: true,
     bucket: 'main',
   },
+  /**
+   * Module 18d: a feed video (plan-controlled: videoPostsPerMonth). mp4 only (H.264/AAC, compressed
+   * by the app; no server transcoding), 50 MB, 60 s. Refused while the disk is low (files.service).
+   */
+  feed_video: {
+    mimes: { 'video/mp4': { maxBytes: 50 * MB } },
+    uploaders: ['advocate'],
+    countsTowardQuota: true,
+    maxDurationSec: 60,
+    bucket: 'main',
+  },
+  /** Module 18d: the required still image of a feed video. */
+  feed_video_thumb: {
+    mimes: each(['image/jpeg', 'image/png', 'image/webp'], { maxBytes: 5 * MB }),
+    uploaders: ['advocate'],
+    countsTowardQuota: true,
+    bucket: 'main',
+  },
   note_voice: {
     mimes: each(VOICE, { maxBytes: 15 * MB }),
     uploaders: ['advocate'],

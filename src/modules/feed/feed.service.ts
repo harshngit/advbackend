@@ -7,7 +7,8 @@ import { AppError } from '../../lib/errors.js';
 import { enforce } from '../../lib/rateLimit.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
-import { assertOwnFile, signedFile } from '../files/files.service.js';
+import { assertEntitlement, checkEntitlement } from '../billing/entitlements.js';
+import { assertOwnFile, releaseFile, signedFile } from '../files/files.service.js';
 import { notifyAdmins } from '../notifications/admin-notify.js';
 import { notify } from '../notifications/notify.js';
 import { insertReport } from '../reports/reports.repo.js';
@@ -81,14 +82,35 @@ async function toPosts(me: string, rows: PostRow[]): Promise<PostItem[]> {
   const out: PostItem[] = [];
   for (const r of rows) {
     const media = [];
-    for (const fileId of r.media_file_ids) {
-      const f = await signedFile(fileId);
-      media.push({
-        fileId,
-        url: f?.url ?? null,
-        expiresAt: f?.expiresAt ?? null,
-        mime: f?.mime ?? null,
-      });
+    let video: PostItem['video'] = null;
+    const files = [];
+    for (const fileId of r.media_file_ids) files.push({ fileId, f: await signedFile(fileId) });
+    const v = files.find((x) => x.f?.purpose === 'feed_video');
+    if (v) {
+      // Module 18d: [video, thumbnail]
+      const t = files.find((x) => x.fileId !== v.fileId);
+      video = {
+        fileId: v.fileId,
+        url: v.f?.url ?? null,
+        expiresAt: v.f?.expiresAt ?? null,
+        mime: v.f?.mime ?? null,
+        durationSec: v.f?.durationSec ?? null,
+        thumbnail: {
+          fileId: t?.fileId ?? v.fileId,
+          url: t?.f?.url ?? null,
+          expiresAt: t?.f?.expiresAt ?? null,
+          mime: t?.f?.mime ?? null,
+        },
+      };
+    } else {
+      for (const { fileId, f } of files) {
+        media.push({
+          fileId,
+          url: f?.url ?? null,
+          expiresAt: f?.expiresAt ?? null,
+          mime: f?.mime ?? null,
+        });
+      }
     }
     out.push({
       id: r.id,
@@ -96,6 +118,7 @@ async function toPosts(me: string, rows: PostRow[]): Promise<PostItem[]> {
       body: r.body,
       tags: r.tags,
       media,
+      video,
       likeCount: r.like_count,
       commentCount: r.comment_count,
       likedByMe: r.liked,
@@ -220,9 +243,24 @@ export async function createPost(
   b: CreatePostBody,
   opts: { premium: boolean },
 ): Promise<PostItem> {
+  // Module 18d: a video post = videoFileId + thumbnailFileId, never with photos.
+  const hasVideo = b.videoFileId !== undefined || b.thumbnailFileId !== undefined;
+  if (hasVideo) {
+    if (!b.videoFileId) throw field('videoFileId', 'Add the video for this thumbnail.');
+    if (!b.thumbnailFileId) throw field('thumbnailFileId', 'A video post needs a thumbnail image.');
+    if (b.mediaFileIds.length) {
+      throw field('mediaFileIds', 'A post has either up to 4 photos or 1 video, not both.');
+    }
+    if (b.isVideo) throw field('isVideo', 'Leave isVideo out when you send videoFileId.');
+    if (b.videoFileId === b.thumbnailFileId) {
+      throw field('thumbnailFileId', 'The thumbnail must be a separate image.');
+    }
+  }
   if (b.isVideo && !opts.premium) throw premiumOnly();
   const body = b.body?.trim() ? b.body : null;
-  if (!body && b.mediaFileIds.length === 0) throw field('body', 'Write something or add a photo.');
+  if (!body && b.mediaFileIds.length === 0 && !hasVideo) {
+    throw field('body', 'Write something or add a photo.');
+  }
   if (new Set(b.mediaFileIds).size !== b.mediaFileIds.length) {
     throw field('mediaFileIds', 'The same file is listed twice.');
   }
@@ -245,14 +283,25 @@ export async function createPost(
     const file = await assertOwnFile(me, fileId, 'post_media', 'mediaFileIds');
     if (file.mime.startsWith('video/') && !(b.isVideo && opts.premium)) throw premiumOnly();
   }
-  if (b.mediaFileIds.length) {
+  if (hasVideo) {
+    await assertOwnFile(me, b.videoFileId!, 'feed_video', 'videoFileId');
+    await assertOwnFile(me, b.thumbnailFileId!, 'feed_video_thumb', 'thumbnailFileId');
+  }
+  const fileIds = hasVideo ? [b.videoFileId!, b.thumbnailFileId!] : b.mediaFileIds;
+  if (fileIds.length) {
     const used = await db
       .selectFrom('posts')
       .select('id')
-      .where(sql<boolean>`media_file_ids && ${sql.val(b.mediaFileIds)}::uuid[]`)
+      .where(sql<boolean>`media_file_ids && ${sql.val(fileIds)}::uuid[]`)
       .executeTakeFirst();
-    if (used) throw field('mediaFileIds', 'This photo is already used in another post.');
+    if (used) {
+      throw hasVideo
+        ? field('videoFileId', 'This video is already used in another post.')
+        : field('mediaFileIds', 'This photo is already used in another post.');
+    }
   }
+  // Before the daily post limit, so a refused video does not use one up.
+  if (hasVideo) await checkEntitlement(me, 'videoPostsPerMonth');
   await enforce(
     `feed-post:${me}`,
     FEED.postsPerDay,
@@ -260,6 +309,16 @@ export async function createPost(
     'Too many posts today. Please try again tomorrow.',
   );
   const id = await db.transaction().execute(async (trx) => {
+    if (hasVideo) {
+      // One video post at a time per author, so two at once can't both pass the monthly count.
+      await trx
+        .selectFrom('advocate_profiles')
+        .select('user_id')
+        .where('user_id', '=', me)
+        .forUpdate()
+        .execute();
+      await assertEntitlement(trx, me, 'videoPostsPerMonth');
+    }
     if (accepting) {
       await trx
         .updateTable('advocate_profiles')
@@ -276,8 +335,8 @@ export async function createPost(
         author_id: me,
         body,
         tags: [...new Set(b.tags)],
-        media_file_ids: b.mediaFileIds,
-        is_video: b.isVideo,
+        media_file_ids: fileIds,
+        is_video: b.isVideo || hasVideo,
         court_id: profile.primary_court_id,
       })
       .returning('id')
@@ -289,15 +348,39 @@ export async function createPost(
 
 /** DELETE /v1/posts/:id (author). */
 export async function deletePost(me: string, id: string): Promise<void> {
-  const res = await db
-    .updateTable('posts')
-    .set({ deleted_at: new Date(), updated_at: new Date() })
-    .where('id', '=', id)
-    .where('author_id', '=', me)
-    .where('deleted_at', 'is', null)
-    .where('status', '!=', 'removed')
+  await db.transaction().execute(async (trx) => {
+    const res = await trx
+      .updateTable('posts')
+      .set({ deleted_at: new Date(), updated_at: new Date() })
+      .where('id', '=', id)
+      .where('author_id', '=', me)
+      .where('deleted_at', 'is', null)
+      .where('status', '!=', 'removed')
+      .executeTakeFirst();
+    if (Number(res.numUpdatedRows) === 0) throw postNotFound();
+    await releaseVideoFiles(trx, id);
+  });
+}
+
+/**
+ * Module 18d: a deleted / removed post's video + thumbnail are released (soft delete + storage
+ * quota back); the hourly files cleanup removes the bytes. Photos keep today's behaviour.
+ */
+async function releaseVideoFiles(trx: Executor, postId: string): Promise<void> {
+  const p = await trx
+    .selectFrom('posts')
+    .select('media_file_ids')
+    .where('id', '=', postId)
     .executeTakeFirst();
-  if (Number(res.numUpdatedRows) === 0) throw postNotFound();
+  if (!p?.media_file_ids.length) return;
+  const files = await trx
+    .selectFrom('files')
+    .select('id')
+    .where('id', 'in', p.media_file_ids)
+    .where('purpose', 'in', ['feed_video', 'feed_video_thumb'])
+    .where('deleted_at', 'is', null)
+    .execute();
+  for (const f of files) await releaseFile(trx, f.id);
 }
 
 /** A published post I may act on (like, save, comment), locked when asked. */
@@ -690,6 +773,7 @@ export async function removeContentTx(
   if (type === 'comment' && before.status === 'published' && before.deleted_at === null) {
     await bumpComments(trx, (row as { post_id: string }).post_id, -1);
   }
+  if (type === 'post') await releaseVideoFiles(trx, id);
   await insertAudit(trx, {
     actorType: 'admin',
     actorId: actor.adminId,

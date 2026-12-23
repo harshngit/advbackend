@@ -141,6 +141,9 @@ const schema = z
         }
         return 'off';
       }),
+    // Module 18d: NEW feed video uploads are refused (503 STORAGE_TEMPORARILY_UNAVAILABLE) while the
+    // storage disk has less free space than this (GB). Other uploads keep LOCAL_STORAGE_MIN_FREE_GB.
+    FEED_VIDEO_MIN_FREE_DISK_GB: z.coerce.number().min(0).default(30),
     // Module 20c legal news import (plans/20c-legal-news.md): none (default) | newsdata. Anything
     // else = none, with a warning. The key lives only in .env and is never logged.
     LEGAL_NEWS_PROVIDER: z

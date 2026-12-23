@@ -71,6 +71,15 @@ export const ADMIN_NOTIFICATION_EVENTS = {
     enabled: true,
     text: () => ({ title: 'Client request reported', body: null }),
   },
+  // Module 18d: new feed video uploads refused for low disk (once a day).
+  'storage.video_low_disk': {
+    roles: ['super'],
+    enabled: true,
+    text: (c) => ({
+      title: 'Feed video uploads paused: server disk is low',
+      body: c.freeGb ? `${c.freeGb} GB free` : null,
+    }),
+  },
   'premium.payment_issue': {
     roles: ['super'],
     enabled: false,

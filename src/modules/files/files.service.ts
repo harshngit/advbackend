@@ -1,4 +1,5 @@
 import { checkEntitlement } from '../billing/entitlements.js';
+import { env } from '../../config/env.js';
 import { db } from '../../db/kysely.js';
 import { AppError } from '../../lib/errors.js';
 import type { UserRole } from '../../lib/jwt.js';
@@ -7,6 +8,7 @@ import * as storage from '../../lib/storage.js';
 import { uuidv7 } from '../../lib/uuid.js';
 import * as authRepo from '../auth/auth.repo.js';
 import { PREMIUM_QUOTA_BYTES } from '../me/me.repo.js';
+import { notifyAdmins } from '../notifications/admin-notify.js';
 import { canReadFile } from './access.js';
 import * as repo from './files.repo.js';
 import type { CreateUploadBody } from './files.schemas.js';
@@ -122,6 +124,9 @@ export async function createUpload(caller: Caller, body: CreateUploadBody): Prom
     throw fieldError('durationSec', 'durationSec is only used for voice notes.');
   }
 
+  // Module 18d: a video needs the plan's videoPostsPerMonth (402 before any bytes are sent).
+  if (body.purpose === 'feed_video') await checkEntitlement(caller.userId, 'videoPostsPerMonth');
+
   const usage = await usageFor(caller.userId);
   if (mimeRule.premium && !usage.premium) {
     throw AppError.forbidden('Video uploads need Advo360 Premium.', 'PREMIUM_REQUIRED');
@@ -136,6 +141,7 @@ export async function createUpload(caller: Caller, body: CreateUploadBody): Prom
   const bucket = rule.bucket;
   const encryption = storage.encryptionFor(rule.bucket);
   await storage.checkCapacity(body.sizeBytes);
+  if (body.purpose === 'feed_video') await checkVideoDisk();
 
   const id = uuidv7();
   // The key never contains anything the user typed (no filenames).
@@ -171,6 +177,37 @@ export async function createUpload(caller: Caller, body: CreateUploadBody): Prom
     headers: put.headers,
     expiresAt: put.expiresAt.toISOString(),
   };
+}
+
+let videoDiskOverride: number | null = null;
+/** Tests only: pretend the disk has this many free bytes for the feed video check. */
+export function setVideoDiskFreeForTests(bytes: number | null): void {
+  videoDiskOverride = bytes;
+}
+
+/**
+ * Module 18d: NEW feed videos are refused while the storage disk has less than
+ * FEED_VIDEO_MIN_FREE_DISK_GB free (503 STORAGE_TEMPORARILY_UNAVAILABLE); super admins are told
+ * once per UTC day. Other uploads keep only the general minimum (storage.checkCapacity).
+ */
+async function checkVideoDisk(): Promise<void> {
+  const settings = storage.requireStorage();
+  const free =
+    videoDiskOverride ?? (await storage.diskSpace.freeBytes(settings.dir).catch(() => 0));
+  const minBytes = env.FEED_VIDEO_MIN_FREE_DISK_GB * 1024 ** 3;
+  if (free >= minBytes) return;
+  const freeGb = (free / 1024 ** 3).toFixed(1);
+  logger.error({ freeBytes: free, minBytes }, 'feed video upload refused: disk low');
+  await notifyAdmins('storage.video_low_disk', {
+    context: { freeGb },
+    data: { freeGb: Number(freeGb), minGb: env.FEED_VIDEO_MIN_FREE_DISK_GB },
+    dedupeKey: `storage.video_low_disk:${new Date().toISOString().slice(0, 10)}`,
+  });
+  throw new AppError(
+    503,
+    'STORAGE_TEMPORARILY_UNAVAILABLE',
+    'Video uploads are paused for a while. Please try again later; photos and text posts still work.',
+  );
 }
 
 /** Loads a live file owned by the caller; anything else is 404 so file ids can't be probed. */
@@ -293,9 +330,14 @@ async function softDeleteWithQuota(trx: authRepo.Executor, file: repo.FileRow): 
 }
 
 /** A short-lived link for a moderator (the caller has checked access). null = gone or not uploaded. */
-export async function signedFile(
-  fileId: string,
-): Promise<{ url: string; expiresAt: string; mime: string; sizeBytes: number } | null> {
+export async function signedFile(fileId: string): Promise<{
+  url: string;
+  expiresAt: string;
+  mime: string;
+  sizeBytes: number;
+  purpose: string;
+  durationSec: number | null;
+} | null> {
   const file = await repo.findLiveFile(db, fileId);
   if (!file || file.upload_status !== 'uploaded') return null;
   const signed = storage.downloadUrl(storage.toStoredFile(file), {
@@ -306,6 +348,8 @@ export async function signedFile(
     expiresAt: signed.expiresAt.toISOString(),
     mime: file.mime,
     sizeBytes: Number(file.size_bytes),
+    purpose: file.purpose,
+    durationSec: file.duration_sec ?? null,
   };
 }
 

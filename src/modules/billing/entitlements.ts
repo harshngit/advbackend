@@ -8,6 +8,7 @@ import {
   type Entitlements,
   type Feature,
   featuresFor,
+  limitOf,
 } from './catalog.js';
 
 /**
@@ -159,6 +160,17 @@ const COUNTERS: Record<
         .where('created_at', '>=', monthStart())
         .executeTakeFirst(),
     ),
+  // Module 18d: video posts, deleted / removed ones included.
+  videoPostsPerMonth: async (ex, u) =>
+    n(
+      await ex
+        .selectFrom('posts')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('author_id', '=', u)
+        .where('is_video', '=', true)
+        .where('created_at', '>=', monthStart())
+        .executeTakeFirst(),
+    ),
   proxyRequestsPerMonth: async (ex, u) =>
     n(
       await ex
@@ -193,7 +205,7 @@ async function usageOf(ex: Executor, userId: string, f: Feature): Promise<number
 export async function usageFor(ex: Executor, plan: CurrentPlan, userId: string) {
   const out: FeatureUsage[] = [];
   for (const f of featuresFor(plan.audience)) {
-    const limit = plan.entitlements[f] ?? (f === 'creditsIncluded' ? 0 : null);
+    const limit = limitOf(plan.entitlements, f);
     out.push({
       feature: f,
       label: ENTITLEMENT_CATALOG[f].label,
@@ -235,8 +247,8 @@ export async function assertEntitlement(
 ): Promise<void> {
   const plan = await currentPlan(ex, userId);
   if (!featuresFor(plan.audience).includes(feature)) return;
-  const limit = plan.entitlements[feature];
-  if (limit === null || limit === undefined) return;
+  const limit = limitOf(plan.entitlements, feature);
+  if (limit === null) return;
   const used = await COUNTERS[feature](ex, userId);
   const max = ENTITLEMENT_CATALOG[feature].unit === 'mb' ? limit * MB : limit;
   if (used + amount <= max) return;

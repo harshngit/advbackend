@@ -521,7 +521,10 @@ registry.registerPath({
     filesDescription +
     ' Limits per purpose: avatar images 5 MB; verification images/PDF 10 MB; resume PDF/DOCX 10 MB; ' +
     'document, chat, broadcast images/PDF/DOCX 25 MB; post_media images 25 MB, MP4/MOV 100 MB (Premium); ' +
-    'note_voice and chat_voice audio 15 MB with durationSec 1-600. report and act are system-only (403). ' +
+    'note_voice and chat_voice audio 15 MB with durationSec 1-600. feed_video: video/mp4 only, 50 MB, ' +
+    'durationSec 1-60 (advocates; plan videoPostsPerMonth, else 402 PLAN_LIMIT_REACHED; low server disk → ' +
+    '503 STORAGE_TEMPORARILY_UNAVAILABLE); feed_video_thumb: JPEG/PNG/WebP 5 MB. ' +
+    'report and act are system-only (403). ' +
     'sha256 = hex SHA-256 of the file. Accepts Idempotency-Key.',
   security: secured,
   request: {
@@ -4988,10 +4991,14 @@ registry.registerPath({
   method: 'post',
   path: '/v1/posts',
   tags: FEED_TAGS,
-  summary: 'Post (text, up to 4 photos, tags)',
+  summary: 'Post (text, up to 4 photos OR 1 video, tags)',
   description:
     'No editing, no reposts. body ≤ 3,000 or at least one photo (post_media upload of mine; ' +
-    'videos → 403 PREMIUM_REQUIRED). The first post (and the first after the guidelines change) ' +
+    'old isVideo / post_media videos → 403 PREMIUM_REQUIRED). Video post: videoFileId (feed_video) + ' +
+    "thumbnailFileId (feed_video_thumb), both required, never with mediaFileIds (400); needs the plan's " +
+    'videoPostsPerMonth (0 / missing = off) → else 402 PLAN_LIMIT_REACHED { feature, limit, used, ' +
+    'resetsAt, plan, upgrade }. The response has video { url, thumbnail } (short-lived links) and ' +
+    'media []. The first post (and the first after the guidelines change) ' +
     'needs guidelinesAccepted: true, else 422 GUIDELINES_NOT_ACCEPTED { version }. Refused (422): ' +
     'CONTACT_DETAILS_NOT_ALLOWED (phone, email), ID_NUMBERS_NOT_ALLOWED (Aadhaar, PAN), ' +
     'LANGUAGE_NOT_ALLOWED, FEES_NOT_ALLOWED_IN_POSTS. 10 a day (429). Stored as plain text. ' +
@@ -4999,7 +5006,10 @@ registry.registerPath({
     feedAct,
   security: secured,
   request: { ...idempotencyHeader, ...body(feedSchemas.createPostBody) },
-  responses: { 201: json(PostItem, 'New post'), ...errors(400, 401, 403, 404, 409, 422, 429) },
+  responses: {
+    201: json(PostItem, 'New post'),
+    ...errors(400, 401, 402, 403, 404, 409, 422, 429),
+  },
 });
 registry.registerPath({
   method: 'get',

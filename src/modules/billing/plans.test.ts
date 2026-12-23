@@ -129,6 +129,7 @@ describe('catalog', () => {
       'activeCasesMax',
       'jobPostsPerMonth',
       'proxyRequestsPerMonth',
+      'videoPostsPerMonth',
       'creditsIncluded',
     ]);
     for (const f of FEATURES) expect(f.toLowerCase()).not.toMatch(/sos|112|emergency|call/);

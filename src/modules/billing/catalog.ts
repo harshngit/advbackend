@@ -20,6 +20,8 @@ export interface CatalogEntry {
   kind: 'monthly' | 'total' | 'fixed';
   unit: 'count' | 'mb' | 'credits';
   label: string;
+  /** What a missing key means. Default null = unlimited; 0 = off (videoPostsPerMonth only). */
+  missing?: 0;
 }
 
 export const ENTITLEMENT_CATALOG = {
@@ -54,6 +56,14 @@ export const ENTITLEMENT_CATALOG = {
     unit: 'count',
     label: 'Proxy requests a month',
   },
+  // Module 18d: missing = 0 (off), unlike the other keys.
+  videoPostsPerMonth: {
+    audiences: ['advocate'],
+    kind: 'monthly',
+    unit: 'count',
+    label: 'Video posts a month',
+    missing: 0,
+  },
   creditsIncluded: {
     audiences: ['advocate'],
     kind: 'fixed',
@@ -80,9 +90,19 @@ const creditsValue = z.literal(0, {
   }),
 });
 
+/** The value of a key the plan does not set: 0 for `missing: 0` keys, else null (unlimited). */
+export const missingValue = (f: Feature): number | null =>
+  f === 'creditsIncluded' || (ENTITLEMENT_CATALOG[f] as CatalogEntry).missing === 0 ? 0 : null;
+
+/** The plan's limit for `f`: explicit null = unlimited; missing → missingValue(f). */
+export const limitOf = (ents: Entitlements, f: Feature): number | null => {
+  const v = ents[f];
+  return v === undefined ? missingValue(f) : v;
+};
+
 /**
  * Zod schema for one audience: only that audience's keys (unknown → 400), each optional; a missing
- * key is stored as null (unlimited), and creditsIncluded as 0.
+ * key is stored as null (unlimited), creditsIncluded as 0, and a `missing: 0` key as 0.
  */
 export function entitlementsSchema(audience: Audience) {
   const shape: Record<string, z.ZodTypeAny> = {};
@@ -92,12 +112,12 @@ export function entitlementsSchema(audience: Audience) {
   return z.object(shape).strict();
 }
 
-/** Every key of the audience, filled: null = unlimited, creditsIncluded = 0. */
+/** Every key of the audience, filled: null = unlimited, creditsIncluded = 0, missing: 0 keys = 0. */
 export function normaliseEntitlements(audience: Audience, input: Entitlements): Entitlements {
   const out: Entitlements = {};
   for (const f of featuresFor(audience)) {
     const v = input[f];
-    out[f] = f === 'creditsIncluded' ? 0 : v === undefined ? null : v;
+    out[f] = f === 'creditsIncluded' ? 0 : v === undefined ? missingValue(f) : v;
   }
   return out;
 }
@@ -112,7 +132,11 @@ export const entitlementsDoc = z
           .optional()
           .describe(
             `${ENTITLEMENT_CATALOG[f].label} (${ENTITLEMENT_CATALOG[f].audiences.join(', ')}). ` +
-              (f === 'creditsIncluded' ? 'Must be 0.' : 'null = unlimited.'),
+              (f === 'creditsIncluded'
+                ? 'Must be 0.'
+                : (ENTITLEMENT_CATALOG[f] as CatalogEntry).missing === 0
+                  ? 'null = unlimited; 0 or missing = off.'
+                  : 'null = unlimited.'),
           ),
       ]),
     ),
