@@ -12,7 +12,8 @@ import {
 } from '../../lib/providers/legal-news.types.js';
 
 /**
- * Module 20c: news import into legal_updates as `pending` (plans/20c-legal-news.md). Only metadata
+ * Module 20c: news import into legal_updates, published at once (LEGAL_NEWS_AUTO_PUBLISH, default
+ * true) or `pending` for a moderator (plans/20c-legal-news.md). Only metadata
  * is stored (never article text: a DB CHECK enforces it). Every request to the provider first
  * reserves one credit in `legal_news_credit_days` for the India date; once the cap is reached
  * nothing is requested until the next India day.
@@ -173,13 +174,20 @@ export interface NewsRow {
   matchedSearch: string;
 }
 
-/** Inserts as pending; an article already there (same provider id or same link) is left alone. */
+let autoPublishOverride: boolean | null = null;
+/** Tests only: null = use LEGAL_NEWS_AUTO_PUBLISH. */
+export function setNewsAutoPublishForTests(v: boolean | null): void {
+  autoPublishOverride = v;
+}
+const autoPublish = () => autoPublishOverride ?? env.LEGAL_NEWS_AUTO_PUBLISH;
+
+/** Inserts published (or pending); an article already there (same provider id or link) is left alone. */
 async function insertPending(provider: string, r: NewsRow): Promise<boolean> {
   const out = await db
     .insertInto('legal_updates')
     .values({
       source_type: 'news',
-      status: 'pending',
+      status: autoPublish() ? 'published' : 'pending',
       provider,
       provider_article_id: r.providerId,
       title: r.title,

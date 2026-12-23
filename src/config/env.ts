@@ -157,6 +157,11 @@ const schema = z
         return 'none';
       }),
     NEWSDATA_API_KEY: optionalString,
+    // true (default) → imported news is published at once; false → pending until a moderator approves.
+    LEGAL_NEWS_AUTO_PUBLISH: z
+      .enum(['true', 'false', '1', '0'])
+      .default('true')
+      .transform((v) => v === 'true' || v === '1'),
     // false → imported news is shown without its image link (imageUrl: null).
     LEGAL_NEWS_SHOW_IMAGES: z
       .enum(['true', 'false', '1', '0'])

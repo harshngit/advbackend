@@ -34,6 +34,7 @@ import {
   normaliseUrl,
   reserveCredit,
   runNewsImport,
+  setNewsAutoPublishForTests,
 } from './news.import.js';
 
 const app = createApp();
@@ -77,8 +78,47 @@ const newsRows = () =>
 
 beforeEach(async () => {
   await resetState();
+  // The review tests below use the moderator flow (LEGAL_NEWS_AUTO_PUBLISH=false).
+  setNewsAutoPublishForTests(false);
 });
-afterEach(() => setLegalNewsProviderForTests(null));
+afterEach(() => {
+  setLegalNewsProviderForTests(null);
+  setNewsAutoPublishForTests(null);
+});
+
+describe('legal news: auto-publish (default)', () => {
+  it('LEGAL_NEWS_AUTO_PUBLISH defaults to true: imported news is visible to users at once', async () => {
+    setNewsAutoPublishForTests(null);
+    await runNewsImport(fake([[item(1), item(2)], [], [], [], []]));
+    const rows = await newsRows();
+    expect(rows.map((r) => r.status)).toEqual(['published', 'published']);
+    const c = await person(app, 'client');
+    const list = await call(app, c.token).get('/v1/updates');
+    expect(list.status).toBe(200);
+    expect(list.body.items).toHaveLength(2);
+    expect(list.body.items[0]).toMatchObject({
+      sourceType: 'news',
+      attribution: 'Powered by NewsData.io',
+    });
+    expect((await call(app, c.token).get('/v1/updates/home')).body.items).toHaveLength(2);
+    expect((await call(app, c.token).get(`/v1/updates/${rows[0]!.id}`)).status).toBe(200);
+  });
+
+  it('a moderator can still hide an auto-published item (unpublish → pending, not re-imported)', async () => {
+    setNewsAutoPublishForTests(null);
+    const p = fake([[item(1)], [], [], [], []]);
+    await runNewsImport(p);
+    const [row] = await newsRows();
+    const mod = await signedInAdmin(app, ['moderator'], 'Mod');
+    const back = await request(app)
+      .post(`/v1/admin/updates/${row!.id}/unpublish`)
+      .set(bearer(mod.accessToken));
+    expect(back.body.status).toBe('pending');
+    await runNewsImport(fake([[item(1)], [], [], [], []]));
+    const c = await person(app, 'client');
+    expect((await call(app, c.token).get('/v1/updates')).body.items).toHaveLength(0);
+  });
+});
 
 describe('legal news: NewsData client (Module 20c)', () => {
   it('maps the v2 shape, accepts v1 names, drops content and AI fields, rejects incomplete items', () => {
