@@ -9,6 +9,7 @@ import { validate } from '../../middleware/validate.js';
 import type { Audience } from './catalog.js';
 import * as coupons from './coupons.service.js';
 import * as orders from './orders.service.js';
+import * as paymentsAdmin from './payments.admin.js';
 import * as payments from './payments.service.js';
 import * as s from './plans.schemas.js';
 import * as plans from './plans.service.js';
@@ -219,8 +220,28 @@ adminPlansRouter.get(
   ...superOnly,
   validate({ query: s.adminPaymentsQuery }),
   asyncHandler(async (req: Request, res: Response) => {
-    const out = await payments.listPayments(req.query as unknown as s.AdminPaymentsQuery);
-    sendList(res, out.items, out.nextCursor);
+    const out = await paymentsAdmin.listPayments(
+      req.query as unknown as s.AdminPaymentsQuery,
+      actor(req),
+    );
+    sendList(res, out.items, out.nextCursor, { summary: out.summary });
+  }),
+);
+adminPlansRouter.get(
+  '/payments/export.csv',
+  ...superOnly,
+  validate({ query: s.adminPaymentsQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const csv = await paymentsAdmin.exportPaymentsCsv(
+      req.query as unknown as s.AdminPaymentsQuery,
+      actor(req),
+    );
+    res
+      .status(200)
+      .type('text/csv; charset=utf-8')
+      .set('content-disposition', 'attachment; filename="payments.csv"')
+      .set('cache-control', 'no-store')
+      .send(csv);
   }),
 );
 adminPlansRouter.get(
@@ -228,8 +249,21 @@ adminPlansRouter.get(
   ...superOnly,
   validate({ params: s.orderParams }),
   asyncHandler(async (req: Request, res: Response) =>
-    sendResource(res, await payments.viewPayment(req.params.id!, actor(req))),
+    sendResource(res, await paymentsAdmin.viewPayment(req.params.id!, actor(req))),
   ),
+);
+adminPlansRouter.get(
+  '/users/:id/subscriptions',
+  ...superOnly,
+  validate({ params: s.userParams, query: s.userSubscriptionsQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const out = await paymentsAdmin.listUserSubscriptions(
+      req.params.id!,
+      req.query as unknown as s.UserSubscriptionsQuery,
+      actor(req),
+    );
+    sendList(res, out.items, out.nextCursor);
+  }),
 );
 adminPlansRouter.post(
   '/payments/:id/refund',

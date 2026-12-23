@@ -6511,25 +6511,83 @@ registry.registerPath({
     ...errors(400, 401),
   },
 });
+const paymentsNote =
+  ' Razorpay ids masked to the last 6 (****abc123); buyer phone / email masked. super only ' +
+  '(moderator / verifier → 403). Audited.';
 registry.registerPath({
   method: 'get',
   path: '/v1/admin/payments',
   tags: ADMIN,
-  summary: 'Payments (orders)',
-  description: 'Newest first; filter by status or userId. super only.',
+  summary: 'Payments (orders), with summary',
+  description:
+    'Newest first, cursor. Filters: status, from / to (createdAt, UTC ISO), planId, couponId or ' +
+    'couponCode, q (buyer name / email part, or phone digits), audience (buyer role), provider ' +
+    '(razorpay | coupon-100), userId. Each item: buyer, plan snapshot, coupon, amounts, the plan it ' +
+    'granted (subscription) and refund info. summary = the whole filter (all pages): byStatus, ' +
+    'successful (paid + granted + refunded), gross / discount / collected / refunded / net paise.' +
+    paymentsNote,
   security: adminSecured,
   request: { query: plansSchemas.adminPaymentsQuery },
-  responses: { 200: json(page(AdminPaymentItem), 'Payments'), ...adminErrors(400) },
+  responses: {
+    200: json(
+      z.object({
+        summary: plansSchemas.paymentsSummarySchema,
+        items: z.array(AdminPaymentItem),
+        nextCursor: z.string().nullable(),
+      }),
+      'Payments',
+    ),
+    ...adminErrors(400),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/payments/export.csv',
+  tags: ADMIN,
+  summary: 'Payments as CSV',
+  description:
+    'Same filters as the list (cursor / limit ignored), newest first, up to 5000 rows. Amounts in ' +
+    'paise, times UTC.' +
+    paymentsNote,
+  security: adminSecured,
+  request: { query: plansSchemas.adminPaymentsQuery },
+  responses: {
+    200: {
+      description: 'CSV file',
+      content: { 'text/csv': { schema: z.string() } },
+    },
+    ...adminErrors(400),
+  },
 });
 registry.registerPath({
   method: 'get',
   path: '/v1/admin/payments/{id}',
   tags: ADMIN,
   summary: 'One payment with its ledger',
-  description: 'Every event of the order (ledger rows never change). super only. Audited.',
+  description:
+    'The list item plus every event of the order (ledger rows never change; providerRef masked).' +
+    paymentsNote,
   security: adminSecured,
   request: { params: plansSchemas.orderParams },
   responses: { 200: json(AdminPaymentItem, 'Payment'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/users/{id}/subscriptions',
+  tags: ADMIN,
+  summary: "A user's plan history",
+  description:
+    'Every plan this user got, newest first: plan, status, active, validFrom / validUntil, and the ' +
+    'source order (coupon, paidVia). Unknown user → 404. super only. Audited.',
+  security: adminSecured,
+  request: { params: plansSchemas.userParams, query: plansSchemas.userSubscriptionsQuery },
+  responses: {
+    200: json(
+      page(registry.register('AdminUserSubscription', plansSchemas.userSubscriptionSchema)),
+      'Plan history',
+    ),
+    ...adminErrors(400, 404),
+  },
 });
 registry.registerPath({
   method: 'post',

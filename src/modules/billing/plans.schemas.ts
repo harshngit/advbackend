@@ -322,10 +322,28 @@ export const verifyBody = exactObject({
 });
 export type VerifyBody = z.infer<typeof verifyBody>;
 
+export const PAYMENT_PROVIDERS = ['razorpay', 'coupon-100'] as const;
 export const adminPaymentsQuery = z
   .object({
     status: z.enum(ORDER_STATUSES).optional(),
     userId: z.string().uuid().optional(),
+    from: time.optional().describe('createdAt ≥ from (UTC ISO; show IST in the panel)'),
+    to: time.optional().describe('createdAt < to (UTC ISO)'),
+    planId: z.string().uuid().optional(),
+    couponId: z.string().uuid().optional(),
+    couponCode: z.string().trim().min(1).max(32).optional().describe('Exact code, any case.'),
+    q: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .optional()
+      .describe('Buyer name or email (part), or phone digits.'),
+    audience: z.enum(['client', 'advocate']).optional().describe('Buyer role.'),
+    provider: z
+      .enum(PAYMENT_PROVIDERS)
+      .optional()
+      .describe('razorpay = paid online; coupon-100 = nothing to pay (granted without Razorpay).'),
     cursor: z.string().max(500).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
@@ -342,12 +360,101 @@ export const ledgerRowSchema = z.object({
   createdAt: time,
 });
 
+const maskedRzp = (what: string) =>
+  z.string().nullable().describe(`Razorpay ${what} id, masked to the last 6: ****abc123.`);
 export const adminOrderSchema = orderSchema.extend({
   userId: z.string().uuid(),
-  providerOrderId: z.string().nullable().describe('Razorpay order id.'),
-  providerPaymentId: z.string().nullable().describe('Razorpay payment id.'),
-  ledger: z.array(ledgerRowSchema).optional(),
+  providerOrderId: maskedRzp('order'),
+  providerPaymentId: maskedRzp('payment'),
+  providerRefundId: maskedRzp('refund'),
+  failedAt: time.nullable(),
+  paidVia: z
+    .enum(['razorpay', 'coupon-100', 'none'])
+    .describe('coupon-100 = nothing to pay (100% coupon); none = free plan without coupon.'),
+  originalPaise: z.string().describe('= pricePaise (plan price when ordered).'),
+  finalPaise: z.string().describe('= amountPaise (what was to be paid).'),
+  user: z.object({
+    id: z.string().uuid(),
+    name: z.string(),
+    role: z.string(),
+    phone: z.string().nullable().describe('Masked: ******1234'),
+    email: z.string().nullable().describe('Masked: a***@example.com'),
+  }),
+  plan: z.object({
+    id: z.string().uuid(),
+    name: z.string(),
+    period: z.string(),
+    audience: z.string(),
+    pricePaise: z.string().describe('Price snapshot at order time.'),
+  }),
+  coupon: z
+    .object({ id: z.string().uuid().nullable(), code: z.string(), discountPaise: z.string() })
+    .nullable(),
+  subscription: z
+    .object({
+      id: z.string().uuid(),
+      status: z.enum(['active', 'expired', 'refunded']),
+      active: z.boolean().describe('status active and not past validUntil.'),
+      validFrom: time,
+      validUntil: time.nullable().describe('null = one-time plan, no end.'),
+      endedAt: time.nullable(),
+    })
+    .nullable()
+    .describe('The plan this order granted; null when nothing was granted.'),
+  refund: z
+    .object({
+      refundedAt: time,
+      refundId: maskedRzp('refund'),
+      amountPaise: z.string(),
+      reason: z.string().nullable().describe('Admin reason; null for a dashboard refund.'),
+    })
+    .nullable(),
+  ledger: z.array(ledgerRowSchema).optional().describe('Detail only. Read-only.'),
 });
+export type AdminOrder = z.infer<typeof adminOrderSchema>;
+
+export const paymentsSummarySchema = z.object({
+  orders: z.number().int().describe('All orders matching the filter (all pages).'),
+  byStatus: z.record(z.enum(ORDER_STATUSES), z.number().int()),
+  successful: z.number().int().describe('Paid at some point: paid + granted + refunded.'),
+  grossPaise: z.string().describe('Sum of original prices of successful orders.'),
+  discountPaise: z.string().describe('Sum of coupon discounts of successful orders.'),
+  collectedPaise: z.string().describe('gross − discount.'),
+  refundedPaise: z.string(),
+  netPaise: z.string().describe('collected − refunded.'),
+});
+
+export const userSubscriptionsQuery = z
+  .object({
+    cursor: z.string().max(500).optional(),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+  })
+  .strict();
+export type UserSubscriptionsQuery = z.infer<typeof userSubscriptionsQuery>;
+export const userParams = idParam;
+export const userSubscriptionSchema = z.object({
+  id: z.string().uuid(),
+  plan: z.object({
+    id: z.string().uuid(),
+    name: z.string(),
+    period: z.string(),
+    audience: z.string(),
+  }),
+  status: z.enum(['active', 'expired', 'refunded']),
+  active: z.boolean(),
+  validFrom: time,
+  validUntil: time.nullable(),
+  endedAt: time.nullable(),
+  pricePaise: z.string(),
+  paidPaise: z.string(),
+  source: z.object({
+    orderId: z.string().uuid(),
+    orderStatus: z.enum(ORDER_STATUSES),
+    couponCode: z.string().nullable(),
+    paidVia: z.enum(['razorpay', 'coupon-100', 'none']),
+  }),
+});
+export type UserSubscription = z.infer<typeof userSubscriptionSchema>;
 
 export const refundBody = exactObject({ reason: z.string().trim().min(3).max(300) });
 export type RefundBody = z.infer<typeof refundBody>;

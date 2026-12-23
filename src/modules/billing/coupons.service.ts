@@ -219,8 +219,8 @@ const filtersOf = (q: Record<string, unknown>) =>
 
 // --- Redemptions (List 2) ---------------------------------------------------------------------
 
-const maskPhone = (p: string | null) => (p ? `******${p.slice(-4)}` : null);
-const maskEmail = (e: string | null) => {
+export const maskPhone = (p: string | null) => (p ? `******${p.slice(-4)}` : null);
+export const maskEmail = (e: string | null) => {
   if (!e) return null;
   const at = e.indexOf('@');
   return at < 1 ? '***' : `${e[0]}***${e.slice(at)}`;

@@ -1,14 +1,14 @@
 import { sql } from 'kysely';
 import { db } from '../../db/kysely.js';
-import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { paymentProvider } from '../../lib/providers/payments.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
-import { fulfilOrder, getOrder, mask, toOrder, writeLedger } from './orders.service.js';
+import { fulfilOrder, getOrder, mask, writeLedger } from './orders.service.js';
+import { loadAdminOrder } from './payments.admin.js';
 import type { AdminActor } from './plans.service.js';
-import type { AdminPaymentsQuery, Order, RefundBody, VerifyBody } from './plans.schemas.js';
+import type { Order, RefundBody, VerifyBody } from './plans.schemas.js';
 
 /**
  * Razorpay payments (plans/22-monetisation-recording.md §3). Two ways to learn a payment was made:
@@ -183,84 +183,6 @@ export async function receiveRazorpayEvent(eventId: string, evt: RazorpayEvent):
 }
 
 // --- Admin -----------------------------------------------------------------------------------------
-
-type OrderRow = Parameters<typeof toOrder>[0] & { user_id: string; created_text: string };
-
-const toAdminOrder = (r: OrderRow) => ({
-  ...toOrder(r),
-  userId: r.user_id,
-  providerOrderId: r.provider_order_id,
-  providerPaymentId: r.provider_payment_id,
-});
-
-const isTime = (v: string | null) => v !== null && !Number.isNaN(Date.parse(v));
-
-/** GET /v1/admin/payments: newest first. */
-export async function listPayments(q: AdminPaymentsQuery) {
-  const c = q.cursor ? decodeCursor(q.cursor, [isTime, isUuidValue]) : undefined;
-  const rows = await db
-    .selectFrom('payment_orders')
-    .selectAll()
-    .select(sql<string>`created_at::text`.as('created_text'))
-    .$if(q.status !== undefined, (qb) => qb.where('status', '=', q.status!))
-    .$if(q.userId !== undefined, (qb) => qb.where('user_id', '=', q.userId!))
-    .$if(c !== undefined, (qb) =>
-      qb.where(sql<boolean>`(created_at, id) < (${c![0]}::timestamptz, ${c![1]}::uuid)`),
-    )
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .limit(q.limit + 1)
-    .execute();
-  const page = rows.slice(0, q.limit) as OrderRow[];
-  const last = page.at(-1);
-  return {
-    items: page.map(toAdminOrder),
-    nextCursor: rows.length > q.limit && last ? encodeCursor([last.created_text, last.id]) : null,
-  };
-}
-
-async function loadAdminOrder(ex: Executor, id: string) {
-  const row = await ex
-    .selectFrom('payment_orders')
-    .selectAll()
-    .select(sql<string>`created_at::text`.as('created_text'))
-    .where('id', '=', id)
-    .executeTakeFirst();
-  if (!row) throw AppError.notFound('Payment not found.');
-  const ledger = await ex
-    .selectFrom('payment_ledger')
-    .selectAll()
-    .where('order_id', '=', id)
-    .orderBy('created_at')
-    .orderBy('id')
-    .execute();
-  return {
-    ...toAdminOrder(row as OrderRow),
-    ledger: ledger.map((l) => ({
-      id: l.id,
-      kind: l.kind,
-      amountPaise: String(l.amount_paise),
-      currency: 'INR' as const,
-      provider: l.provider,
-      providerRef: l.provider_ref,
-      createdAt: new Date(l.created_at).toISOString(),
-    })),
-  };
-}
-
-/** GET /v1/admin/payments/{id}: audited. */
-export async function viewPayment(id: string, actor: AdminActor) {
-  const out = await loadAdminOrder(db, id);
-  await insertAudit(db, {
-    actorType: 'admin',
-    actorId: actor.adminId,
-    action: 'payment.view',
-    targetType: 'payment_order',
-    targetId: id,
-    ip: actor.ip,
-  });
-  return out;
-}
 
 /**
  * POST /v1/admin/payments/{id}/refund: full refund through Razorpay; plan access ends at once.

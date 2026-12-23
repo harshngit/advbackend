@@ -366,7 +366,7 @@ describe('admin payments', () => {
     expect(page2.body.items.map((x: { id: string }) => x.id)).toEqual([a.order.id]);
     const granted = await admin.get('/v1/admin/payments?status=granted');
     expect(granted.body.items).toHaveLength(1);
-    expect(granted.body.items[0]).toMatchObject({ userId: c2.id, providerPaymentId: 'pay_LIST' });
+    expect(granted.body.items[0]).toMatchObject({ userId: c2.id, providerPaymentId: '****y_LIST' });
     const one = await admin.get(`/v1/admin/payments/${b.order.id}`);
     expect(one.body.ledger.map((l: { kind: string }) => l.kind)).toEqual([
       'order_created',
@@ -387,6 +387,340 @@ describe('admin payments', () => {
     // a pending order cannot be refunded
     const pend = await admin.post(`/v1/admin/payments/${a.order.id}/refund`, { reason: 'test' });
     expect(pend.body.error.code).toBe('ORDER_NOT_REFUNDABLE');
+  });
+});
+
+describe('admin payments list (filters, summary, masking, subscriptions, CSV)', () => {
+  const failed = (orderId: string, paymentId: string, amount = 19900) => ({
+    event: 'payment.failed',
+    payload: {
+      payment: { entity: { id: paymentId, order_id: orderId, amount, status: 'failed' } },
+    },
+  });
+  type Item = Record<string, unknown> & { id: string; user: { id: string } };
+
+  /** c: PCT20 paid; c2: one failed + one paid then refunded; a1: FREE100 (no Razorpay). */
+  async function scene() {
+    const { admin, planId, c } = await setup();
+    await db
+      .updateTable('users')
+      .set({ email: 'priya.client@example.com', full_name: 'Priya Sharma' })
+      .where('id', '=', c.id)
+      .execute();
+    const adv = await admin.post('/v1/admin/plans', {
+      name: 'Adv Pro',
+      pricePaise: 49900,
+      billingPeriod: 'monthly',
+      audience: 'advocate',
+      entitlements: {},
+    });
+    expect(adv.status).toBe(201);
+    const advPlanId = adv.body.id as string;
+    const pct = await admin.post('/v1/admin/coupons', {
+      code: 'PCT20',
+      kind: 'percent',
+      value: 20,
+      maxDiscountPaise: 10000,
+      planIds: [planId],
+    });
+    const free = await admin.post('/v1/admin/coupons', {
+      code: 'FREE100',
+      kind: 'percent',
+      value: 100,
+      planIds: [advPlanId],
+    });
+    expect([pct.status, free.status]).toEqual([201, 201]);
+
+    const o1 = await startOrder(c, { planId, couponCode: 'PCT20' });
+    expect(
+      (await verify(c, o1.order.id, goodVerify(o1.checkout.orderId, 'pay_AAA111222333'))).status,
+    ).toBe(200);
+
+    const c2 = await person(app, 'client', 'Rahul Verma');
+    const f = await startOrder(c2, { planId });
+    expect((await webhook(failed(f.checkout.orderId, 'pay_FAIL00998877'))).status).toBe(200);
+    const o2 = await startOrder(c2, { planId });
+    await verify(c2, o2.order.id, goodVerify(o2.checkout.orderId, 'pay_BBB444555666'));
+    const ref = await admin.post(`/v1/admin/payments/${o2.order.id}/refund`, {
+      reason: 'Asked by user',
+    });
+    expect(ref.status, JSON.stringify(ref.body)).toBe(200);
+
+    const a1 = await person(app, 'advocate', 'Adv Kumar');
+    const g = await startOrder(a1, { planId: advPlanId, couponCode: 'FREE100' });
+    expect(g.checkout).toBeNull();
+    return {
+      admin,
+      planId,
+      advPlanId,
+      c,
+      c2,
+      a1,
+      ids: { o1: o1.order.id, failed: f.order.id, o2: o2.order.id, free: g.order.id },
+      coupons: { pct: pct.body.id as string, free: free.body.id as string },
+    };
+  }
+  const idsOf = (b: { items: Item[] }) => b.items.map((x) => x.id);
+
+  it('items, masking, summary math, filters, audited; super only', async () => {
+    const s = await scene();
+    const all = await s.admin.get('/v1/admin/payments');
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(idsOf(all.body)).toEqual([s.ids.free, s.ids.o2, s.ids.failed, s.ids.o1]);
+    expect(all.body.summary).toEqual({
+      orders: 4,
+      byStatus: { created: 0, paid: 0, granted: 2, failed: 1, refunded: 1, expired: 0 },
+      successful: 3,
+      grossPaise: String(19900 + 19900 + 49900),
+      discountPaise: String(3980 + 49900),
+      collectedPaise: String(15920 + 19900),
+      refundedPaise: '19900',
+      netPaise: '15920',
+    });
+    const text = JSON.stringify(all.body);
+    for (const full of [
+      'pay_AAA111222333',
+      'pay_BBB444555666',
+      'order_TEST',
+      'rfnd_TEST',
+      'priya.client@',
+      s.c.phone,
+    ]) {
+      expect(text).not.toContain(full);
+    }
+    const one = all.body.items.find((x: Item) => x.id === s.ids.o1);
+    expect(one).toMatchObject({
+      status: 'granted',
+      paidVia: 'razorpay',
+      originalPaise: '19900',
+      discountPaise: '3980',
+      finalPaise: '15920',
+      providerPaymentId: '****222333',
+      user: {
+        id: s.c.id,
+        name: 'Priya Sharma',
+        role: 'client',
+        phone: `******${s.c.phone.slice(-4)}`,
+        email: 'p***@example.com',
+      },
+      plan: {
+        id: s.planId,
+        name: 'Test Plan',
+        period: 'monthly',
+        audience: 'client',
+        pricePaise: '19900',
+      },
+      coupon: { id: s.coupons.pct, code: 'PCT20', discountPaise: '3980' },
+      subscription: { status: 'active', active: true },
+      refund: null,
+    });
+    expect(one.providerOrderId).toMatch(/^\*{4}.{6}$/);
+    expect(one.subscription.validUntil).not.toBeNull();
+    const refunded = all.body.items.find((x: Item) => x.id === s.ids.o2);
+    expect(refunded).toMatchObject({
+      status: 'refunded',
+      coupon: null,
+      subscription: { status: 'refunded', active: false },
+      refund: { refundId: '****_TEST1', amountPaise: '19900', reason: 'Asked by user' },
+    });
+    const free = all.body.items.find((x: Item) => x.id === s.ids.free);
+    expect(free).toMatchObject({
+      paidVia: 'coupon-100',
+      provider: 'none',
+      finalPaise: '0',
+      providerOrderId: null,
+    });
+    expect(all.body.items.find((x: Item) => x.id === s.ids.failed)).toMatchObject({
+      status: 'failed',
+      subscription: null,
+    });
+    expect(all.body.items.find((x: Item) => x.id === s.ids.failed).failedAt).not.toBeNull();
+
+    const f = async (qs: string) => {
+      const r = await s.admin.get(`/v1/admin/payments?${qs}`);
+      expect(r.status, `${qs} ${JSON.stringify(r.body)}`).toBe(200);
+      return r.body as { items: Item[]; summary: { orders: number; netPaise: string } };
+    };
+    expect(idsOf(await f('status=failed'))).toEqual([s.ids.failed]);
+    expect(idsOf(await f('provider=coupon-100'))).toEqual([s.ids.free]);
+    expect(idsOf(await f('provider=razorpay'))).toEqual([s.ids.o2, s.ids.failed, s.ids.o1]);
+    expect(idsOf(await f('couponCode=pct20'))).toEqual([s.ids.o1]);
+    expect(idsOf(await f(`couponId=${s.coupons.free}`))).toEqual([s.ids.free]);
+    expect(idsOf(await f(`planId=${s.advPlanId}`))).toEqual([s.ids.free]);
+    expect(idsOf(await f('audience=advocate'))).toEqual([s.ids.free]);
+    expect(idsOf(await f(`userId=${s.c2.id}`))).toEqual([s.ids.o2, s.ids.failed]);
+    expect(idsOf(await f('q=priya'))).toEqual([s.ids.o1]);
+    expect(idsOf(await f('q=CLIENT%40example'))).toEqual([s.ids.o1]);
+    expect(idsOf(await f(`q=${s.c2.phone.slice(-6)}`))).toEqual([s.ids.o2, s.ids.failed]);
+    expect(idsOf(await f('q=100%25'))).toEqual([]); // % is literal
+    const c2only = await f(`userId=${s.c2.id}`);
+    expect(c2only.summary).toMatchObject({ orders: 2, successful: 1, netPaise: '0' });
+    const future = await f(`from=${new Date(Date.now() + 3_600_000).toISOString()}`);
+    expect(future.items).toEqual([]);
+    expect(future.summary).toMatchObject({ orders: 0, netPaise: '0' });
+    expect((await f(`to=${new Date(Date.now() - 3_600_000).toISOString()}`)).items).toEqual([]);
+    expect(idsOf(await f(`from=${new Date(Date.now() - 3_600_000).toISOString()}`))).toHaveLength(
+      4,
+    );
+    // paging keeps the summary of the whole filter
+    const p1 = await f('limit=3');
+    expect(idsOf(p1)).toEqual([s.ids.free, s.ids.o2, s.ids.failed]);
+    const p2 = await f(`limit=3&cursor=${(p1 as unknown as { nextCursor: string }).nextCursor}`);
+    expect(idsOf(p2)).toEqual([s.ids.o1]);
+    expect(p2.summary.orders).toBe(4);
+
+    for (const bad of [
+      'status=bogus',
+      'provider=stripe',
+      'audience=admin',
+      'from=yesterday',
+      'planId=x',
+      'nope=1',
+    ]) {
+      const r = await s.admin.get(`/v1/admin/payments?${bad}`);
+      expect(r.status, bad).toBe(400);
+      expect(r.body.error.code).toBe('VALIDATION_FAILED');
+    }
+
+    const detail = await s.admin.get(`/v1/admin/payments/${s.ids.o2}`);
+    expect(detail.body).toMatchObject({ status: 'refunded', refund: { reason: 'Asked by user' } });
+    expect(
+      detail.body.ledger.map((l: { kind: string; providerRef: string | null }) => [
+        l.kind,
+        l.providerRef,
+      ]),
+    ).toEqual([
+      ['order_created', null],
+      ['payment_captured', '****555666'],
+      ['granted', null],
+      ['refunded', '****_TEST1'],
+    ]);
+
+    const audits = await db
+      .selectFrom('audit_logs')
+      .select(['action', 'meta'])
+      .where('action', 'in', ['payment.list', 'payment.view'])
+      .orderBy('created_at')
+      .execute();
+    expect(audits.filter((a) => a.action === 'payment.list')).toHaveLength(19);
+    expect(audits.at(-1)!.action).toBe('payment.view');
+    expect(audits.map((a) => a.meta)).toContainEqual({ filters: { status: 'failed' }, count: 1 });
+  });
+
+  it('user subscriptions: plan history with source order, paging, 404, audited', async () => {
+    const s = await scene();
+    // c's first plan ends; then c buys again without a coupon
+    await db
+      .updateTable('plan_subscriptions')
+      .set({ status: 'expired', ended_at: new Date() })
+      .where('user_id', '=', s.c.id)
+      .execute();
+    const again = await startOrder(s.c, { planId: s.planId });
+    await verify(s.c, again.order.id, goodVerify(again.checkout.orderId, 'pay_CCC777888999'));
+
+    const r = await s.admin.get(`/v1/admin/users/${s.c.id}/subscriptions`);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.items).toHaveLength(2);
+    expect(r.body.items[0]).toMatchObject({
+      plan: { id: s.planId, name: 'Test Plan', period: 'monthly', audience: 'client' },
+      status: 'active',
+      active: true,
+      pricePaise: '19900',
+      paidPaise: '19900',
+      source: {
+        orderId: again.order.id,
+        orderStatus: 'granted',
+        couponCode: null,
+        paidVia: 'razorpay',
+      },
+    });
+    expect(r.body.items[1]).toMatchObject({
+      status: 'expired',
+      active: false,
+      paidPaise: '15920',
+      source: { orderId: s.ids.o1, couponCode: 'PCT20' },
+    });
+    // the payments list links the same subscription
+    const list = await s.admin.get(`/v1/admin/payments?userId=${s.c.id}`);
+    expect(list.body.items[0].subscription.id).toBe(r.body.items[0].id);
+
+    const p1 = await s.admin.get(`/v1/admin/users/${s.c.id}/subscriptions?limit=1`);
+    const p2 = await s.admin.get(
+      `/v1/admin/users/${s.c.id}/subscriptions?limit=1&cursor=${p1.body.nextCursor}`,
+    );
+    expect([...p1.body.items, ...p2.body.items].map((x: Item) => x.id)).toEqual(
+      r.body.items.map((x: Item) => x.id),
+    );
+    expect(p2.body.nextCursor).toBeNull();
+
+    const refunded = await s.admin.get(`/v1/admin/users/${s.c2.id}/subscriptions`);
+    expect(refunded.body.items).toMatchObject([
+      { status: 'refunded', active: false, source: { orderStatus: 'refunded' } },
+    ]);
+    const free = await s.admin.get(`/v1/admin/users/${s.a1.id}/subscriptions`);
+    expect(free.body.items).toMatchObject([
+      { paidPaise: '0', source: { paidVia: 'coupon-100', couponCode: 'FREE100' } },
+    ]);
+    expect((await s.admin.get(`/v1/admin/users/${randomUUID()}/subscriptions`)).status).toBe(404);
+    expect((await s.admin.get('/v1/admin/users/x/subscriptions')).status).toBe(400);
+    const audits = await db
+      .selectFrom('audit_logs')
+      .select(['target_id'])
+      .where('action', '=', 'user.subscriptions.view')
+      .execute();
+    expect(audits.map((a) => a.target_id)).toContain(s.c.id);
+  });
+
+  it('CSV export: filtered, masked, formula-safe, audited', async () => {
+    const s = await scene();
+    await db
+      .updateTable('users')
+      .set({ full_name: '=HYPERLINK("x")' })
+      .where('id', '=', s.c2.id)
+      .execute();
+    const r = await s.admin.get('/v1/admin/payments/export.csv?provider=razorpay');
+    expect(r.status).toBe(200);
+    expect(r.headers['content-type']).toMatch(/^text\/csv/);
+    expect(r.headers['content-disposition']).toContain('payments.csv');
+    const lines = r.text.trim().split('\r\n');
+    expect(lines[0]).toBe(
+      'orderId,createdAt,status,paidVia,userName,userRole,userPhone,userEmail,plan,period,originalPaise,discountPaise,finalPaise,couponCode,razorpayOrderId,razorpayPaymentId,paidAt,grantedAt,refundedAt,validUntil',
+    );
+    expect(lines).toHaveLength(4);
+    expect(lines[1]).toContain(s.ids.o2);
+    expect(lines[1]).toContain(`"'=HYPERLINK(""x"")"`);
+    expect(r.text).toContain('****222333');
+    expect(r.text).not.toContain('pay_AAA111222333');
+    expect(r.text).not.toContain(s.c.phone);
+    const a = await db
+      .selectFrom('audit_logs')
+      .select('meta')
+      .where('action', '=', 'payment.export')
+      .execute();
+    expect(a.map((x) => x.meta)).toEqual([{ filters: { provider: 'razorpay' }, count: 3 }]);
+  });
+
+  it('non-super → 403; app token / none → 401', async () => {
+    const { c } = await setup();
+    const paths = [
+      '/v1/admin/payments',
+      '/v1/admin/payments/export.csv',
+      `/v1/admin/payments/${randomUUID()}`,
+      `/v1/admin/users/${c.id}/subscriptions`,
+    ];
+    for (const role of ['moderator', 'verifier'] as const) {
+      const a = asAdmin(await signedInAdmin(app, [role]));
+      for (const p of paths) expect((await a.get(p)).status, `${role} ${p}`).toBe(403);
+    }
+    for (const p of paths) {
+      expect((await request(app).get(p).set('authorization', `Bearer ${c.token}`)).status).toBe(
+        401,
+      );
+      expect((await request(app).get(p)).status).toBe(401);
+    }
+    expect(
+      await db.selectFrom('audit_logs').select('id').where('action', 'like', 'payment.%').execute(),
+    ).toEqual([]);
   });
 });
 
