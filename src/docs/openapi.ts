@@ -5975,12 +5975,18 @@ const BookmarkItem = registry.register('Bookmark', librarySchemas.bookmarkItem);
 const libId = { params: librarySchemas.idParams };
 const anyApp = ' Any signed-in app user.';
 const libEditorNote = ' moderator or super (verifier → 403). Audited.';
+const libWriterNote =
+  " Any admin role. A blog (sourceType editorial) is its author's: only they (and super) see and " +
+  "change it, someone else's → 404. Imported news: moderator or super (verifier → 403). Audited.";
 registry.registerPath({
   method: 'get',
   path: '/v1/updates',
   tags: LIB_TAGS,
   summary: 'Legal updates',
-  description: 'Published, newest first. q searches title, excerpt and court.' + anyApp,
+  description:
+    'Published, newest first. q searches title, excerpt and court. sourceType: editorial = the ' +
+    "Blogs tab (admins' blogs: author, coverImage), news = the News tab; leave out for both." +
+    anyApp,
   security: secured,
   request: { query: librarySchemas.listUpdatesQuery },
   responses: { 200: json(page(UpdateCard), 'Updates'), ...errors(400, 401) },
@@ -6046,7 +6052,7 @@ registry.registerPath({
   description:
     'Newest first. Filters: status (draft, published, archived, pending, rejected) and sourceType ' +
     '(editorial, news); the review queue is ?sourceType=news&status=pending.' +
-    libEditorNote,
+    libWriterNote,
   security: adminSecured,
   request: { query: librarySchemas.adminUpdatesQuery },
   responses: { 200: json(page(AdminLegalUpdate), 'Updates'), ...adminErrors(400) },
@@ -6055,11 +6061,13 @@ registry.registerPath({
   method: 'post',
   path: '/v1/admin/updates',
   tags: ADMIN,
-  summary: 'New legal update (draft)',
+  summary: 'New blog / legal update (draft)',
   description:
     'Our own words only: no copied articles, no scraping. Markdown without HTML; links https. ' +
-    'fileId: a PDF from /v1/admin/files/uploads. Accepts Idempotency-Key.' +
-    libEditorNote,
+    'fileId: a PDF, coverFileId: a cover image (purpose blog_cover), both from ' +
+    '/v1/admin/files/uploads; sourceUrl: an optional https link. The author is the signed-in admin. ' +
+    'Accepts Idempotency-Key.' +
+    libWriterNote,
   security: adminSecured,
   request: { ...idempotencyHeader, ...body(librarySchemas.createUpdateBody) },
   responses: { 201: json(AdminLegalUpdate, 'Draft'), ...adminErrors(400, 422) },
@@ -6069,7 +6077,7 @@ registry.registerPath({
   path: '/v1/admin/updates/{id}',
   tags: ADMIN,
   summary: 'One legal update',
-  description: libEditorNote.trim(),
+  description: libWriterNote.trim(),
   security: adminSecured,
   request: libId,
   responses: { 200: json(AdminLegalUpdate, 'Update'), ...adminErrors(400, 404) },
@@ -6081,8 +6089,9 @@ registry.registerPath({
   summary: 'Edit (a new version)',
   description:
     'Send the version you edited; another save meanwhile → 409 VERSION_CONFLICT. The old content ' +
-    'is kept (GET …/revisions). Imported news: only category and court (else 422 NEWS_FIELD_READ_ONLY).' +
-    libEditorNote,
+    'is kept (GET …/revisions). coverFileId / fileId: null removes it. Imported news is never edited: ' +
+    '422 NEWS_FIELD_READ_ONLY (archive, unpublish or delete it instead).' +
+    libWriterNote,
   security: adminSecured,
   request: { ...libId, ...body(librarySchemas.updateUpdateBody) },
   responses: { 200: json(AdminLegalUpdate, 'Saved'), ...adminErrors(400, 404, 409, 422) },
@@ -6093,7 +6102,8 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'Delete a draft or archived update',
   description:
-    'Published → 409 (archive first). Its bookmarks, revisions and PDF go too.' + libEditorNote,
+    'Published → 409 (archive first). Its bookmarks, revisions, PDF and cover go too.' +
+    libWriterNote,
   security: adminSecured,
   request: libId,
   responses: { 204: { description: 'Deleted' }, ...adminErrors(400, 404, 409) },
@@ -6103,7 +6113,7 @@ registry.registerPath({
   path: '/v1/admin/updates/{id}/revisions',
   tags: ADMIN,
   summary: 'Earlier versions',
-  description: 'Newest first, the content as it was before each edit.' + libEditorNote,
+  description: 'Newest first, the content as it was before each edit.' + libWriterNote,
   security: adminSecured,
   request: libId,
   responses: {
@@ -6120,7 +6130,7 @@ registry.registerPath({
     'originalContent must be true (our own words). notify (default true): push "New legal update" ' +
     'to users who turned it on, at most one a day each. Already published → 409. Imported news → 422 ' +
     'NEWS_USE_APPROVE.' +
-    libEditorNote,
+    libWriterNote,
   security: adminSecured,
   request: { ...libId, ...body(librarySchemas.publishBody) },
   responses: { 200: json(AdminLegalUpdate, 'Published'), ...adminErrors(400, 404, 409) },
@@ -6134,7 +6144,7 @@ for (const [path, summary] of [
     path: `/v1/admin/updates/{id}/${path}`,
     tags: ADMIN,
     summary,
-    description: libEditorNote.trim(),
+    description: libWriterNote.trim(),
     security: adminSecured,
     request: libId,
     responses: { 200: json(AdminLegalUpdate, 'Saved'), ...adminErrors(400, 404) },
@@ -6192,10 +6202,11 @@ registry.registerPath({
   method: 'post',
   path: '/v1/admin/files/uploads',
   tags: ADMIN,
-  summary: 'Upload a PDF for a legal update',
+  summary: 'Upload a PDF or a blog cover image',
   description:
-    'PUT the bytes to uploadUrl, then POST /v1/admin/files/{id}/complete, then use fileId.' +
-    libEditorNote,
+    'purpose legal_update: a PDF ≤ 20 MB (use as fileId). purpose blog_cover: JPEG / PNG / WebP ' +
+    '≤ 5 MB (use as coverFileId). PUT the bytes to uploadUrl, then POST /v1/admin/files/{id}/complete.' +
+    libWriterNote,
   security: adminSecured,
   request: body(librarySchemas.adminUploadBody),
   responses: { 201: json(librarySchemas.uploadTicket, 'Ticket'), ...adminErrors(400, 503) },
@@ -6205,7 +6216,7 @@ registry.registerPath({
   path: '/v1/admin/files/{id}/complete',
   tags: ADMIN,
   summary: 'Confirm the PDF upload',
-  description: libEditorNote.trim(),
+  description: libWriterNote.trim(),
   security: adminSecured,
   request: libId,
   responses: {

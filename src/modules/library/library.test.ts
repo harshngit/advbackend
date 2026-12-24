@@ -179,12 +179,12 @@ describe('legal updates (Module 20a)', () => {
     expect((await call(app, c.token).get('/v1/bookmarks')).body.items).toHaveLength(0);
   });
 
-  it('permissions: 401 without sign-in, verifier 403, app user on admin routes 401/403', async () => {
+  it('permissions: 401 without sign-in, a verifier writes own blogs (20d), app user 401/403', async () => {
     expect((await request(app).get('/v1/updates')).status).toBe(401);
     expect((await request(app).get('/v1/bookmarks')).status).toBe(401);
     const ver = await signedInAdmin(app, ['verifier'], 'Ver');
-    expect((await adm(ver).get('/v1/admin/updates')).status).toBe(403);
-    expect((await adm(ver).post('/v1/admin/updates', draft())).status).toBe(403);
+    expect((await adm(ver).get('/v1/admin/updates')).status).toBe(200);
+    expect((await adm(ver).post('/v1/admin/updates', draft())).status).toBe(201);
     const r = await call(app, a.token).get('/v1/admin/updates');
     expect([401, 403]).toContain(r.status);
     const sup = await signedInAdmin(app, ['super'], 'Sup');

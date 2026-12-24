@@ -568,7 +568,10 @@ describe('legal news: review and app fields (20c-2)', () => {
     expect((await call(app, c.token).get(`/v1/updates/${ids[0]}`)).status).toBe(404);
     // roles
     expect((await adm(ver).post(`/v1/admin/updates/${ids[1]}/approve`)).status).toBe(403);
-    expect((await adm(ver).get('/v1/admin/updates?sourceType=news')).status).toBe(403);
+    // 20d: a verifier may list (their own blogs), but never sees news.
+    const verList = await adm(ver).get('/v1/admin/updates?sourceType=news');
+    expect(verList.status).toBe(200);
+    expect(verList.body.items).toEqual([]);
     expect(
       (
         await request(app)
@@ -587,22 +590,19 @@ describe('legal news: review and app fields (20c-2)', () => {
     expect((await adm(mod).post(`/v1/admin/updates/${unknown}/approve`)).status).toBe(404);
   });
 
-  it('news: only category / court editable, publish refused, unpublish → back to pending; editorial approve → 404', async () => {
+  it('news: never editable (20d), publish refused, unpublish → back to pending; editorial approve → 404', async () => {
     const [id] = await imported(1);
     const mod = await signedInAdmin(app, ['moderator'], 'Mod');
     const ro = await adm(mod).patch(`/v1/admin/updates/${id}`, { version: 1, title: 'Changed' });
     expect(ro.status).toBe(422);
     expect(ro.body.error.code).toBe('NEWS_FIELD_READ_ONLY');
-    const okEdit = await adm(mod).patch(`/v1/admin/updates/${id}`, {
+    const noEdit = await adm(mod).patch(`/v1/admin/updates/${id}`, {
       version: 1,
       category: 'supreme_court',
       court: 'Supreme Court of India',
     });
-    expect(okEdit.status).toBe(200);
-    expect(okEdit.body).toMatchObject({
-      category: 'supreme_court',
-      court: 'Supreme Court of India',
-    });
+    expect(noEdit.status).toBe(422);
+    expect(noEdit.body.error.code).toBe('NEWS_FIELD_READ_ONLY');
     const pub = await adm(mod).post(`/v1/admin/updates/${id}/publish`, {
       originalContent: true,
       notify: true,

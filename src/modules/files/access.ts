@@ -25,7 +25,9 @@ type ReadRule = (db: Executor, reader: FileReader, file: FileRow) => Promise<boo
 
 const RULES: ReadRule[] = [
   // Module 20a: the PDF of a published legal update, for every signed-in user.
-  (db, _reader, file) => file.purpose === 'legal_update' && isPublishedUpdateFile(db, file.id),
+  (db, _reader, file) =>
+    (file.purpose === 'legal_update' || file.purpose === 'blog_cover') &&
+    isPublishedUpdateFile(db, file.id),
   // The uploader.
   (_db, reader, file) => file.owner_id === reader.userId,
   // Purposes any signed-in user may see once uploaded (profile photos).

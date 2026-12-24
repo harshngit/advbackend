@@ -67,24 +67,31 @@ bookmarksRouter.delete(
   }),
 );
 
-/** Mounted by the admin router at /v1/admin: moderator + super, audited. */
+/**
+ * Mounted by the admin router at /v1/admin, audited. Module 20d: blogs (editorial) by every admin
+ * role, each their own (super: all; checked in the service); news review by moderator + super.
+ */
 export const adminLibraryRouter = Router();
 const editors = [authenticateAdmin(), allowAdmin(['moderator', 'super'])];
-const actor = (req: Request) => ({ adminId: requireAdmin(req).adminId, ip: req.ip ?? null });
+const writers = [authenticateAdmin(), allowAdmin(['verifier', 'moderator', 'super'])];
+const actor = (req: Request) => {
+  const a = requireAdmin(req);
+  return { adminId: a.adminId, roles: a.roles, ip: req.ip ?? null };
+};
 const byId = { params: s.idParams };
 
 adminLibraryRouter.get(
   '/updates',
-  ...editors,
+  ...writers,
   validate({ query: s.adminUpdatesQuery }),
   asyncHandler(async (req: Request, res: Response) => {
-    const out = await lib.adminList(req.query as unknown as s.AdminUpdatesQuery);
+    const out = await lib.adminList(req.query as unknown as s.AdminUpdatesQuery, actor(req));
     sendList(res, out.items, out.nextCursor);
   }),
 );
 adminLibraryRouter.post(
   '/updates',
-  ...editors,
+  ...writers,
   validate({ body: s.createUpdateBody }),
   idempotency({ scope: 'admin' }),
   asyncHandler(async (req: Request, res: Response) =>
@@ -93,15 +100,15 @@ adminLibraryRouter.post(
 );
 adminLibraryRouter.get(
   '/updates/:id',
-  ...editors,
+  ...writers,
   validate(byId),
   asyncHandler(async (req: Request, res: Response) =>
-    sendResource(res, await lib.adminGet(req.params.id!)),
+    sendResource(res, await lib.adminGet(req.params.id!, actor(req))),
   ),
 );
 adminLibraryRouter.patch(
   '/updates/:id',
-  ...editors,
+  ...writers,
   validate({ ...byId, body: s.updateUpdateBody }),
   asyncHandler(async (req: Request, res: Response) =>
     sendResource(
@@ -112,7 +119,7 @@ adminLibraryRouter.patch(
 );
 adminLibraryRouter.delete(
   '/updates/:id',
-  ...editors,
+  ...writers,
   validate(byId),
   asyncHandler(async (req: Request, res: Response) => {
     await lib.deleteUpdate(req.params.id!, actor(req));
@@ -121,15 +128,15 @@ adminLibraryRouter.delete(
 );
 adminLibraryRouter.get(
   '/updates/:id/revisions',
-  ...editors,
+  ...writers,
   validate(byId),
   asyncHandler(async (req: Request, res: Response) =>
-    sendResource(res, { items: await lib.listRevisions(req.params.id!) }),
+    sendResource(res, { items: await lib.listRevisions(req.params.id!, actor(req)) }),
   ),
 );
 adminLibraryRouter.post(
   '/updates/:id/publish',
-  ...editors,
+  ...writers,
   validate({ ...byId, body: s.publishBody }),
   asyncHandler(async (req: Request, res: Response) =>
     sendResource(
@@ -144,7 +151,7 @@ for (const [path, to] of [
 ] as const) {
   adminLibraryRouter.post(
     `/updates/:id/${path}`,
-    ...editors,
+    ...writers,
     validate(byId),
     asyncHandler(async (req: Request, res: Response) =>
       sendResource(res, await lib.setStatus(req.params.id!, to, actor(req))),
@@ -212,7 +219,7 @@ adminLibraryRouter.post(
 );
 adminLibraryRouter.post(
   '/files/uploads',
-  ...editors,
+  ...writers,
   validate({ body: s.adminUploadBody }),
   asyncHandler(async (req: Request, res: Response) =>
     sendResource(res, await lib.createAdminUpload(req.body as s.AdminUploadBody, actor(req)), 201),
@@ -220,7 +227,7 @@ adminLibraryRouter.post(
 );
 adminLibraryRouter.post(
   '/files/:id/complete',
-  ...editors,
+  ...writers,
   validate(byId),
   asyncHandler(async (req: Request, res: Response) =>
     sendResource(res, await lib.completeAdminUpload(req.params.id!)),

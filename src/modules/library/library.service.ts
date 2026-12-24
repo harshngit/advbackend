@@ -12,7 +12,7 @@ import { uuidv7 } from '../../lib/uuid.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
 import * as filesRepo from '../files/files.repo.js';
-import { releaseFile } from '../files/files.service.js';
+import { releaseFile, signedFile } from '../files/files.service.js';
 import { notify } from '../notifications/notify.js';
 import type {
   AdminUpdate,
@@ -37,6 +37,8 @@ import type {
  */
 export interface Actor {
   adminId: string;
+  /** Module 20d: blogs are their author's (super: all); news review is moderator + super. */
+  roles: readonly string[];
   ip: string | null;
 }
 const notFound = () => AppError.notFound('Update not found.');
@@ -48,8 +50,9 @@ const rows = (executor: Executor) =>
   executor
     .selectFrom('legal_updates as u')
     .leftJoin('files as f', (j) => j.onRef('f.id', '=', 'u.file_id').on('f.deleted_at', 'is', null))
+    .leftJoin('admin_users as au', 'au.id', 'u.created_by')
     .selectAll('u')
-    .select(['f.size_bytes as file_size', 'f.sha256 as file_sha256'])
+    .select(['f.size_bytes as file_size', 'f.sha256 as file_sha256', 'au.name as author_name'])
     .select([
       sql<string>`u.published_at::text`.as('published_text'),
       sql<string>`u.created_at::text`.as('created_text'),
@@ -68,8 +71,33 @@ export function setNewsShowImagesForTests(v: boolean | null): void {
 }
 const showImages = () => showImagesOverride ?? env.LEGAL_NEWS_SHOW_IMAGES;
 
-function toCard(r: Row, bookmarked: boolean): UpdateCard {
+type Cover = NonNullable<UpdateCard['coverImage']>;
+/** Module 20d: short-lived signed links for the blogs' cover images. */
+async function coversOf(list: Row[]): Promise<Map<string, Cover>> {
+  const out = new Map<string, Cover>();
+  for (const r of list) {
+    if (!r.cover_file_id || out.has(r.cover_file_id)) continue;
+    const f = await signedFile(r.cover_file_id);
+    if (f)
+      out.set(r.cover_file_id, {
+        fileId: r.cover_file_id,
+        url: f.url,
+        expiresAt: f.expiresAt,
+        mime: f.mime,
+      });
+  }
+  return out;
+}
+const authorOf = (r: Row) =>
+  r.source_type !== 'news' && r.created_by && r.author_name !== null
+    ? { id: r.created_by, name: r.author_name }
+    : null;
+const coverOf = (r: Row, covers: Map<string, Cover>) =>
+  r.source_type !== 'news' && r.cover_file_id ? (covers.get(r.cover_file_id) ?? null) : null;
+
+function toCard(r: Row, bookmarked: boolean, covers: Map<string, Cover>): UpdateCard {
   const news = r.source_type === 'news';
+  const cover = coverOf(r, covers);
   return {
     id: r.id,
     title: r.title,
@@ -83,14 +111,16 @@ function toCard(r: Row, bookmarked: boolean): UpdateCard {
     sourceType: news ? 'news' : 'editorial',
     publisher: r.source,
     originalUrl: r.source_url,
-    imageUrl: news && showImages() ? r.image_url : null,
+    imageUrl: news ? (showImages() ? r.image_url : null) : (cover?.url ?? null),
     attribution: news ? LEGAL_NEWS.attribution : null,
+    author: authorOf(r),
+    coverImage: cover,
   };
 }
 
-function toDetail(r: Row, bookmarked: boolean): UpdateDetail {
+function toDetail(r: Row, bookmarked: boolean, covers: Map<string, Cover>): UpdateDetail {
   return {
-    ...toCard(r, bookmarked),
+    ...toCard(r, bookmarked, covers),
     bodyMd: r.body_md,
     sourceUrl: r.source_url,
     file: fileOf(r),
@@ -98,7 +128,8 @@ function toDetail(r: Row, bookmarked: boolean): UpdateDetail {
   };
 }
 
-function toAdmin(r: Row): AdminUpdate {
+function toAdmin(r: Row, covers: Map<string, Cover>): AdminUpdate {
+  const cover = coverOf(r, covers);
   return {
     id: r.id,
     title: r.title,
@@ -119,8 +150,10 @@ function toAdmin(r: Row): AdminUpdate {
     sourceType: r.source_type === 'news' ? 'news' : 'editorial',
     publisher: r.source,
     originalUrl: r.source_url,
-    imageUrl: r.image_url,
+    imageUrl: r.source_type === 'news' ? r.image_url : (cover?.url ?? null),
     attribution: r.source_type === 'news' ? LEGAL_NEWS.attribution : null,
+    author: authorOf(r),
+    coverImage: cover,
     matchedSearch: r.matched_search,
     importedAt: iso(r.imported_at),
     reviewedAt: iso(r.reviewed_at),
@@ -150,6 +183,7 @@ export async function listUpdates(me: string, q: ListUpdatesQuery) {
   const like = q.q ? containsPattern(q.q) : undefined;
   const found = await rows(db)
     .where('u.status', '=', 'published')
+    .$if(q.sourceType !== undefined, (qb) => qb.where('u.source_type', '=', q.sourceType!))
     .$if(q.category !== undefined, (qb) => qb.where('u.category', '=', q.category!))
     .$if(like !== undefined, (qb) =>
       qb.where((eb) =>
@@ -173,8 +207,9 @@ export async function listUpdates(me: string, q: ListUpdatesQuery) {
     page.map((r) => r.id),
   );
   const last = page.at(-1);
+  const covers = await coversOf(page);
   return {
-    items: page.map((r) => toCard(r, saved.has(r.id))),
+    items: page.map((r) => toCard(r, saved.has(r.id), covers)),
     nextCursor:
       found.length > q.limit && last ? encodeCursor([last.published_text, last.id]) : null,
   };
@@ -187,7 +222,7 @@ export async function getUpdate(me: string, id: string): Promise<UpdateDetail> {
     .where('u.status', '=', 'published')
     .executeTakeFirst();
   if (!r) throw notFound();
-  return toDetail(r, (await bookmarkedSet(me, [id])).has(id));
+  return toDetail(r, (await bookmarkedSet(me, [id])).has(id), await coversOf([r]));
 }
 
 /** True when the file belongs to a published update (any signed-in user may open it). */
@@ -195,7 +230,7 @@ export async function isPublishedUpdateFile(executor: Executor, fileId: string) 
   const r = await executor
     .selectFrom('legal_updates')
     .select('id')
-    .where('file_id', '=', fileId)
+    .where((eb) => eb.or([eb('file_id', '=', fileId), eb('cover_file_id', '=', fileId)]))
     .where('status', '=', 'published')
     .executeTakeFirst();
   return r !== undefined;
@@ -264,7 +299,7 @@ export async function listBookmarks(me: string, q: BookmarksQuery, only?: string
 }
 
 // ---------------------------------------------------------------------------------------------
-// Admin (moderator + super)
+// Admin: blogs by any admin (their own; super all), news by moderator + super
 // ---------------------------------------------------------------------------------------------
 
 const audit = (trx: Executor, actor: Actor, action: string, id: string, meta = {}) =>
@@ -289,9 +324,45 @@ async function assertPdf(trx: Executor, fileId: string | null | undefined) {
   }
 }
 
-export async function adminList(q: AdminUpdatesQuery) {
+async function assertCover(trx: Executor, fileId: string | null | undefined) {
+  if (!fileId) return;
+  const f = await filesRepo.findLiveFile(trx, fileId);
+  if (!f || f.purpose !== 'blog_cover' || f.upload_status !== 'uploaded') {
+    throw AppError.businessRule(
+      'FILE_NOT_READY',
+      'Upload the cover image first (admin upload with purpose blog_cover, then complete).',
+    );
+  }
+}
+
+const isSuper = (a: Actor) => a.roles.includes('super');
+const isModerator = (a: Actor) => isSuper(a) || a.roles.includes('moderator');
+
+/**
+ * Module 20d: a blog (editorial) is its author's; super sees and changes all of them; anyone
+ * else's → 404. News is reviewed by moderator + super only (a verifier → 403).
+ */
+function assertAccess(r: { source_type: string; created_by: string | null }, a: Actor) {
+  if (r.source_type === 'news') {
+    if (!isModerator(a)) {
+      throw AppError.forbidden('Only moderators can manage imported news.');
+    }
+  } else if (!isSuper(a) && r.created_by !== a.adminId) {
+    throw notFound();
+  }
+}
+
+export async function adminList(q: AdminUpdatesQuery, actor: Actor) {
   const c = q.cursor ? decodeCursor(q.cursor, [isTime, isUuidValue]) : undefined;
   const found = await rows(db)
+    .$if(!isSuper(actor), (qb) =>
+      qb.where((eb) =>
+        eb.or([
+          eb.and([eb('u.source_type', '=', 'editorial'), eb('u.created_by', '=', actor.adminId)]),
+          ...(isModerator(actor) ? [eb('u.source_type', '=', 'news')] : []),
+        ]),
+      ),
+    )
     .$if(q.sourceType !== undefined, (qb) => qb.where('u.source_type', '=', q.sourceType!))
     .$if(q.status !== undefined, (qb) => qb.where('u.status', '=', q.status!))
     .$if(c !== undefined, (qb) =>
@@ -303,22 +374,26 @@ export async function adminList(q: AdminUpdatesQuery) {
     .execute();
   const page = found.slice(0, q.limit);
   const last = page.at(-1);
+  const covers = await coversOf(page);
   return {
-    items: page.map(toAdmin),
+    items: page.map((r) => toAdmin(r, covers)),
     nextCursor: found.length > q.limit && last ? encodeCursor([last.created_text, last.id]) : null,
   };
 }
 
-export async function adminGet(id: string): Promise<AdminUpdate> {
+/** With an actor (GET /v1/admin/updates/:id): only what they may see (assertAccess). */
+export async function adminGet(id: string, actor?: Actor): Promise<AdminUpdate> {
   const r = await rows(db).where('u.id', '=', id).executeTakeFirst();
   if (!r) throw notFound();
-  return toAdmin(r);
+  if (actor) assertAccess(r, actor);
+  return toAdmin(r, await coversOf([r]));
 }
 
 /** POST /v1/admin/updates: a draft. */
 export async function createUpdate(b: CreateUpdateBody, actor: Actor): Promise<AdminUpdate> {
   const id = await db.transaction().execute(async (trx) => {
     await assertPdf(trx, b.fileId);
+    await assertCover(trx, b.coverFileId);
     const row = await trx
       .insertInto('legal_updates')
       .values({
@@ -330,6 +405,7 @@ export async function createUpdate(b: CreateUpdateBody, actor: Actor): Promise<A
         court: b.court ?? null,
         source_url: b.sourceUrl ?? null,
         file_id: b.fileId ?? null,
+        cover_file_id: b.coverFileId ?? null,
         read_mins: readMins(b.bodyMd),
         status: 'draft',
         created_by: actor.adminId,
@@ -358,6 +434,19 @@ async function lock(trx: Executor, id: string) {
 export async function editUpdate(id: string, b: UpdateUpdateBody, actor: Actor) {
   await db.transaction().execute(async (trx) => {
     const r = await lock(trx, id);
+    assertAccess(r, actor);
+    // Module 20d: imported news is never edited (archive, unpublish or delete it instead).
+    if (r.source_type === 'news') {
+      throw AppError.businessRule(
+        'NEWS_FIELD_READ_ONLY',
+        "Imported news can't be edited. Archive or delete it instead.",
+        {
+          fields: Object.keys(b).filter(
+            (k) => k !== 'version' && b[k as keyof UpdateUpdateBody] !== undefined,
+          ),
+        },
+      );
+    }
     if (r.version !== b.version) {
       throw AppError.conflict(
         'VERSION_CONFLICT',
@@ -367,19 +456,8 @@ export async function editUpdate(id: string, b: UpdateUpdateBody, actor: Actor) 
         },
       );
     }
-    if (r.source_type === 'news') {
-      const locked = (
-        ['title', 'source', 'excerpt', 'bodyMd', 'sourceUrl', 'fileId'] as const
-      ).filter((k) => b[k] !== undefined);
-      if (locked.length) {
-        throw AppError.businessRule(
-          'NEWS_FIELD_READ_ONLY',
-          "Imported news keeps the publisher's title, description and link. Only the category and court can change.",
-          { fields: locked },
-        );
-      }
-    }
     await assertPdf(trx, b.fileId);
+    await assertCover(trx, b.coverFileId);
     const set = {
       title: b.title,
       category: b.category,
@@ -389,6 +467,7 @@ export async function editUpdate(id: string, b: UpdateUpdateBody, actor: Actor) 
       court: b.court,
       source_url: b.sourceUrl,
       file_id: b.fileId,
+      cover_file_id: b.coverFileId,
     };
     const changed = Object.entries(set).filter(
       ([k, v]) => v !== undefined && (r as Record<string, unknown>)[k] !== v,
@@ -419,6 +498,9 @@ export async function editUpdate(id: string, b: UpdateUpdateBody, actor: Actor) 
     if (b.fileId !== undefined && r.file_id && r.file_id !== b.fileId) {
       await releaseFile(trx, r.file_id);
     }
+    if (b.coverFileId !== undefined && r.cover_file_id && r.cover_file_id !== b.coverFileId) {
+      await releaseFile(trx, r.cover_file_id);
+    }
     await audit(trx, actor, 'legal_update.edit', id, {
       version: r.version + 1,
       fields: changed.map(([k]) => k),
@@ -427,8 +509,8 @@ export async function editUpdate(id: string, b: UpdateUpdateBody, actor: Actor) 
   return adminGet(id);
 }
 
-export async function listRevisions(id: string) {
-  await adminGet(id);
+export async function listRevisions(id: string, actor: Actor) {
+  await adminGet(id, actor);
   const found = await db
     .selectFrom('library_revisions')
     .selectAll()
@@ -449,6 +531,7 @@ export async function listRevisions(id: string) {
 export async function publishUpdate(id: string, b: PublishBody, actor: Actor) {
   const send = await db.transaction().execute(async (trx) => {
     const r = await lock(trx, id);
+    assertAccess(r, actor);
     if (r.source_type === 'news') {
       throw AppError.businessRule(
         'NEWS_USE_APPROVE',
@@ -488,6 +571,7 @@ export async function publishUpdate(id: string, b: PublishBody, actor: Actor) {
 export async function setStatus(id: string, to: 'archived' | 'draft', actor: Actor) {
   await db.transaction().execute(async (trx) => {
     const r = await lock(trx, id);
+    assertAccess(r, actor);
     // Unpublished news goes back to the review queue, not to draft.
     const next = r.source_type === 'news' && to === 'draft' ? 'pending' : to;
     if (r.status === next) return;
@@ -515,6 +599,7 @@ export async function setStatus(id: string, to: 'archived' | 'draft', actor: Act
 export async function deleteUpdate(id: string, actor: Actor): Promise<void> {
   await db.transaction().execute(async (trx) => {
     const r = await lock(trx, id);
+    assertAccess(r, actor);
     if (r.status === 'published') {
       throw AppError.conflict(
         'UPDATE_STATE_CONFLICT',
@@ -533,6 +618,7 @@ export async function deleteUpdate(id: string, actor: Actor): Promise<void> {
       .execute();
     await trx.deleteFrom('legal_updates').where('id', '=', id).execute();
     if (r.file_id) await releaseFile(trx, r.file_id);
+    if (r.cover_file_id) await releaseFile(trx, r.cover_file_id);
     await audit(trx, actor, 'legal_update.delete', id, { title: r.title });
   });
 }
@@ -670,12 +756,14 @@ export async function purgeNews() {
 
 // --- Admin PDF upload ---------------------------------------------------------------------------
 
-/** POST /v1/admin/files/uploads: an upload ticket for a PDF with no app owner, no quota. */
+/** POST /v1/admin/files/uploads: a ticket for a PDF or a blog cover, no app owner, no quota. */
 export async function createAdminUpload(b: AdminUploadBody, actor: Actor) {
   storage.requireStorage();
   await storage.checkCapacity(b.sizeBytes);
   const id = uuidv7();
-  const key = `${b.purpose}/admin/${id}`;
+  // `{purpose}/{uuid}/{uuid}` like every stored file (storagePath refuses anything else): the
+  // uploading admin's id in the owner slot. (Was `{purpose}/admin/{id}`, which storage refused.)
+  const key = `${b.purpose}/${actor.adminId}/${id}`;
   const encryption = storage.encryptionFor('main');
   const put = storage.uploadTarget({
     id,
@@ -721,7 +809,7 @@ export async function createAdminUpload(b: AdminUploadBody, actor: Actor) {
 /** POST /v1/admin/files/:id/complete */
 export async function completeAdminUpload(id: string) {
   const f = await filesRepo.findLiveFile(db, id);
-  if (!f || f.owner_id !== null || f.purpose !== 'legal_update')
+  if (!f || f.owner_id !== null || (f.purpose !== 'legal_update' && f.purpose !== 'blog_cover'))
     throw AppError.notFound('File not found.');
   if (f.upload_status !== 'uploaded') {
     const size = await storage.storedSize(storage.toStoredFile(f));

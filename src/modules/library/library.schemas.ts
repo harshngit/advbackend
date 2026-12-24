@@ -15,7 +15,10 @@ export const UPDATE_CATEGORIES = [
   ...NEWS_CATEGORIES,
 ] as const;
 export const UPDATE_STATUSES = ['draft', 'published', 'archived', 'pending', 'rejected'] as const;
-/** editorial = written by us; news = imported (Module 20c), title + short description + link only. */
+/**
+ * editorial = an admin's blog (Module 20d: the Blogs tab), written by us; news = imported
+ * (Module 20c), title + short description + link only, never edited.
+ */
 export const SOURCE_TYPES = ['editorial', 'news'] as const;
 export const BOOKMARK_TARGETS = ['legal_update'] as const;
 
@@ -51,6 +54,8 @@ const fields = {
   sourceUrl: httpsUrl.nullable(),
   /** A PDF uploaded through /v1/admin/files/uploads. */
   fileId: z.string().uuid().nullable(),
+  /** Module 20d: the cover image (purpose blog_cover, /v1/admin/files/uploads). */
+  coverFileId: z.string().uuid().nullable(),
 };
 
 export const createUpdateBody = exactObject({
@@ -59,6 +64,7 @@ export const createUpdateBody = exactObject({
   court: fields.court.optional(),
   sourceUrl: fields.sourceUrl.optional(),
   fileId: fields.fileId.optional(),
+  coverFileId: fields.coverFileId.optional(),
 });
 export type CreateUpdateBody = z.infer<typeof createUpdateBody>;
 
@@ -73,6 +79,7 @@ export const updateUpdateBody = exactObject({
   court: fields.court.optional(),
   sourceUrl: fields.sourceUrl.optional(),
   fileId: fields.fileId.optional(),
+  coverFileId: fields.coverFileId.optional(),
 });
 export type UpdateUpdateBody = z.infer<typeof updateUpdateBody>;
 
@@ -87,6 +94,8 @@ export type PublishBody = z.infer<typeof publishBody>;
 export const listUpdatesQuery = z
   .object({
     category: z.enum(UPDATE_CATEGORIES).optional(),
+    /** Module 20d: `editorial` = the Blogs tab, `news` = the News tab. Leave out for both. */
+    sourceType: z.enum(SOURCE_TYPES).optional(),
     q: z.string().trim().min(2).max(80).optional(),
     ...page,
   })
@@ -134,15 +143,29 @@ export const bookmarksQuery = z
   .strict();
 export type BookmarksQuery = z.infer<typeof bookmarksQuery>;
 
+const COVER_MIMES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+/** legal_update: a PDF ≤ 20 MB. blog_cover (Module 20d): JPEG / PNG / WebP ≤ 5 MB. */
 export const adminUploadBody = exactObject({
-  purpose: z.literal('legal_update'),
-  mime: z.literal('application/pdf'),
+  purpose: z.enum(['legal_update', 'blog_cover']),
+  mime: z.enum(['application/pdf', ...COVER_MIMES]),
   sizeBytes: z
     .number()
     .int()
     .min(1)
     .max(20 * 1024 * 1024),
   sha256: z.string().regex(/^[a-f0-9]{64}$/, 'Lower-case hex SHA-256.'),
+}).superRefine((b, ctx) => {
+  const cover = b.purpose === 'blog_cover';
+  if (cover !== (COVER_MIMES as readonly string[]).includes(b.mime)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['mime'],
+      message: cover ? 'A cover must be JPEG, PNG or WebP.' : 'Only PDF files are allowed.',
+    });
+  }
+  if (cover && b.sizeBytes > 5 * 1024 * 1024) {
+    ctx.addIssue({ code: 'custom', path: ['sizeBytes'], message: 'The limit is 5 MB.' });
+  }
 });
 export type AdminUploadBody = z.infer<typeof adminUploadBody>;
 
@@ -168,10 +191,24 @@ export const updateCard = z.object({
   publisher: z.string(),
   /** News: the article on the publisher's site ("Read on <publisher>"). Editorial: its source link. */
   originalUrl: z.string().nullable(),
-  /** News only, a link to the publisher's image (never copied); null when images are off. */
+  /**
+   * News: a link to the publisher's image (never copied); null when images are off.
+   * Blogs: the cover's signed link (same as coverImage.url); null without a cover.
+   */
   imageUrl: z.string().nullable(),
   /** News: "Powered by NewsData.io" (show it small). Editorial: null. */
   attribution: z.string().nullable(),
+  /** Blogs (editorial): the admin who wrote it. News: null. */
+  author: z.object({ id: z.string().uuid(), name: z.string() }).nullable(),
+  /** Blogs: the cover image, a short-lived signed link (also in imageUrl). News: null. */
+  coverImage: z
+    .object({
+      fileId: z.string().uuid(),
+      url: z.string(),
+      expiresAt: instant,
+      mime: z.string(),
+    })
+    .nullable(),
 });
 export type UpdateCard = z.infer<typeof updateCard>;
 

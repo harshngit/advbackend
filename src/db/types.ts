@@ -684,6 +684,7 @@ export interface LegalUpdates {
   body_md: string | null;
   category: string;
   court: string | null;
+  cover_file_id: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   excerpt: string | null;

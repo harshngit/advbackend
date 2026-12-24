@@ -47,6 +47,13 @@ export const PURPOSES = {
     countsTowardQuota: false,
     bucket: 'main',
   },
+  /** Module 20d: a blog's cover image, uploaded by admins only (/v1/admin/files/uploads). */
+  blog_cover: {
+    mimes: each(['image/jpeg', 'image/png', 'image/webp'], { maxBytes: 5 * MB }),
+    uploaders: 'system',
+    countsTowardQuota: false,
+    bucket: 'main',
+  },
   /** Module 16c: a group chat's photo; read by the group's members (files/access.ts). */
   chat_group_photo: {
     mimes: each(IMAGES, { maxBytes: 5 * MB }),

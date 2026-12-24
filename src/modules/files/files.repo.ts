@@ -181,6 +181,8 @@ export async function isAttached(db: Executor, fileId: string): Promise<boolean>
       or exists (select 1 from bare_acts where file_id = ${fileId}::uuid)
       -- Module 20a: an update's PDF.
       or exists (select 1 from legal_updates where file_id = ${fileId}::uuid)
+      -- Module 20d: a blog's cover.
+      or exists (select 1 from legal_updates where cover_file_id = ${fileId}::uuid)
       or exists (select 1 from broadcast_lists where source_file_id = ${fileId}::uuid)
       or exists (select 1 from broadcasts where attachment_file_id = ${fileId}::uuid)
       -- Module 13: a note's voice, also while the note is deleted but still restorable.
