@@ -6066,6 +6066,8 @@ registry.registerPath({
     'Our own words only: no copied articles, no scraping. Markdown without HTML; links https. ' +
     'fileId: a PDF, coverFileId: a cover image (purpose blog_cover), both from ' +
     '/v1/admin/files/uploads; sourceUrl: an optional https link. The author is the signed-in admin. ' +
+    'SEO (optional, admin only, never in the app): metaTitle ≤ 70, metaDescription ≤ 160, ' +
+    'canonicalUrl (https), metaLinks: up to 10 { label ≤ 80, url https }. ' +
     'Accepts Idempotency-Key.' +
     libWriterNote,
   security: adminSecured,
@@ -6089,7 +6091,8 @@ registry.registerPath({
   summary: 'Edit (a new version)',
   description:
     'Send the version you edited; another save meanwhile → 409 VERSION_CONFLICT. The old content ' +
-    'is kept (GET …/revisions). coverFileId / fileId: null removes it. Imported news is never edited: ' +
+    'is kept (GET …/revisions). coverFileId / fileId / metaTitle / metaDescription / canonicalUrl: ' +
+    'null removes it; metaLinks: send the whole list ([] clears). Imported news is never edited: ' +
     '422 NEWS_FIELD_READ_ONLY (archive, unpublish or delete it instead).' +
     libWriterNote,
   security: adminSecured,

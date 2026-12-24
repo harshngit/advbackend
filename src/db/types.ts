@@ -684,6 +684,7 @@ export interface LegalUpdates {
   body_md: string | null;
   category: string;
   court: string | null;
+  canonical_url: string | null;
   cover_file_id: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
@@ -693,6 +694,9 @@ export interface LegalUpdates {
   image_url: string | null;
   imported_at: Timestamp | null;
   matched_search: string | null;
+  meta_description: string | null;
+  meta_links: Generated<Json>;
+  meta_title: string | null;
   notified_at: Timestamp | null;
   notify: Generated<boolean>;
   provider: string | null;

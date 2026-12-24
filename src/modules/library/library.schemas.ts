@@ -56,6 +56,25 @@ const fields = {
   fileId: z.string().uuid().nullable(),
   /** Module 20d: the cover image (purpose blog_cover, /v1/admin/files/uploads). */
   coverFileId: z.string().uuid().nullable(),
+  /** Module 20d-2, SEO (admin only): title for search engines / link previews. */
+  metaTitle: optionalLine(70, 'Meta title'),
+  /** Module 20d-2, SEO (admin only): description for search engines / link previews. */
+  metaDescription: optionalLine(160, 'Meta description'),
+  /** Module 20d-2, SEO (admin only): the canonical page of this blog. */
+  canonicalUrl: httpsUrl.nullable(),
+  /** Module 20d-2, SEO (admin only): up to 10 related links. [] clears them. */
+  metaLinks: z
+    .array(exactObject({ label: requiredLine(80, 'Label'), url: httpsUrl }))
+    .max(10)
+    .refine((v) => new Set(v.map((l) => l.url)).size === v.length, {
+      message: 'The same link is listed twice.',
+    }),
+};
+const metaOptional = {
+  metaTitle: fields.metaTitle.optional(),
+  metaDescription: fields.metaDescription.optional(),
+  canonicalUrl: fields.canonicalUrl.optional(),
+  metaLinks: fields.metaLinks.optional(),
 };
 
 export const createUpdateBody = exactObject({
@@ -65,6 +84,7 @@ export const createUpdateBody = exactObject({
   sourceUrl: fields.sourceUrl.optional(),
   fileId: fields.fileId.optional(),
   coverFileId: fields.coverFileId.optional(),
+  ...metaOptional,
 });
 export type CreateUpdateBody = z.infer<typeof createUpdateBody>;
 
@@ -80,6 +100,7 @@ export const updateUpdateBody = exactObject({
   sourceUrl: fields.sourceUrl.optional(),
   fileId: fields.fileId.optional(),
   coverFileId: fields.coverFileId.optional(),
+  ...metaOptional,
 });
 export type UpdateUpdateBody = z.infer<typeof updateUpdateBody>;
 
@@ -232,6 +253,11 @@ export const adminUpdate = updateDetail.omit({ bookmarked: true, publishedAt: tr
   importedAt: instant.nullable(),
   reviewedAt: instant.nullable(),
   rejectReason: z.string().nullable(),
+  /** Module 20d-2, SEO (blogs; admin only, not in the app). null / [] for news. */
+  metaTitle: z.string().nullable(),
+  metaDescription: z.string().nullable(),
+  canonicalUrl: z.string().nullable(),
+  metaLinks: z.array(z.object({ label: z.string(), url: z.string() })),
 });
 export type AdminUpdate = z.infer<typeof adminUpdate>;
 

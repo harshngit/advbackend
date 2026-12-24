@@ -253,6 +253,107 @@ describe('admin blogs (Module 20d)', () => {
     ).toEqual([id]);
   });
 
+  it('SEO meta fields (20d-2): saved, edited, cleared, revisioned; admin only, never in the app', async () => {
+    const meta = {
+      metaTitle: 'First year at the Bar | Advo360',
+      metaDescription: 'Five practical lessons from a first year in court.',
+      canonicalUrl: 'https://advsos360.com/blog/first-year',
+      metaLinks: [
+        { label: 'Bar Council rules', url: 'https://example.com/rules' },
+        { label: 'Court calendar', url: 'https://example.com/calendar' },
+      ],
+    };
+    const d = await adm(ver).post('/v1/admin/updates', blog(meta));
+    expect(d.status).toBe(201);
+    expect(d.body).toMatchObject(meta);
+    const plain = await adm(ver).post('/v1/admin/updates', blog({ title: 'No meta' }));
+    expect(plain.body).toMatchObject({
+      metaTitle: null,
+      metaDescription: null,
+      canonicalUrl: null,
+      metaLinks: [],
+    });
+    // Same links again → no new version.
+    const same = await adm(ver).patch(`/v1/admin/updates/${d.body.id}`, {
+      version: 1,
+      metaLinks: meta.metaLinks,
+    });
+    expect(same.body.version).toBe(1);
+    const e = await adm(ver).patch(`/v1/admin/updates/${d.body.id}`, {
+      version: 1,
+      metaTitle: 'New meta title',
+      metaLinks: [{ label: 'Only one', url: 'https://example.com/one' }],
+      canonicalUrl: null,
+    });
+    expect(e.status).toBe(200);
+    expect(e.body).toMatchObject({
+      version: 2,
+      metaTitle: 'New meta title',
+      metaDescription: meta.metaDescription,
+      canonicalUrl: null,
+      metaLinks: [{ label: 'Only one', url: 'https://example.com/one' }],
+    });
+    const rev = await adm(ver).get(`/v1/admin/updates/${d.body.id}/revisions`);
+    expect(rev.body.items[0].snapshot).toMatchObject({ meta_title: meta.metaTitle });
+    const cleared = await adm(ver).patch(`/v1/admin/updates/${d.body.id}`, {
+      version: 2,
+      metaTitle: '',
+      metaLinks: [],
+    });
+    expect(cleared.body).toMatchObject({ metaTitle: null, metaLinks: [] });
+    await publish(ver, d.body.id);
+    const app1 = await call(app, c.token).get(`/v1/updates/${d.body.id}`);
+    const card = (await call(app, a.token).get('/v1/updates?sourceType=editorial')).body.items[0];
+    for (const x of [app1.body, card]) {
+      for (const k of ['metaTitle', 'metaDescription', 'canonicalUrl', 'metaLinks']) {
+        expect(x).not.toHaveProperty(k);
+      }
+    }
+  });
+
+  it('SEO meta validation: lengths, https only, ≤ 10 links, no duplicates, unknown fields', async () => {
+    const bad = async (over: object, path: string) => {
+      const r = await adm(ver).post('/v1/admin/updates', blog(over));
+      expect(r.status).toBe(400);
+      expect(r.body.error.details.fields.map((f: { path: string }) => f.path)).toContain(path);
+    };
+    await bad({ metaTitle: 'x'.repeat(71) }, 'metaTitle');
+    await bad({ metaDescription: 'x'.repeat(161) }, 'metaDescription');
+    await bad({ canonicalUrl: 'http://example.com/a' }, 'canonicalUrl');
+    await bad({ metaLinks: [{ label: 'A', url: 'ftp://example.com' }] }, 'metaLinks.0.url');
+    await bad({ metaLinks: [{ label: '', url: 'https://example.com' }] }, 'metaLinks.0.label');
+    await bad(
+      {
+        metaLinks: Array.from({ length: 11 }, (_, i) => ({
+          label: `L${i}`,
+          url: `https://example.com/${i}`,
+        })),
+      },
+      'metaLinks',
+    );
+    await bad(
+      {
+        metaLinks: [
+          { label: 'A', url: 'https://example.com/a' },
+          { label: 'B', url: 'https://example.com/a' },
+        ],
+      },
+      'metaLinks',
+    );
+    await bad({ metaLinks: [{ label: 'A', url: 'https://example.com/a', x: 1 }] }, 'metaLinks.0.x');
+    const id = await newsItem();
+    const n = await adm(mod).patch(`/v1/admin/updates/${id}`, {
+      version: 1,
+      metaTitle: 'News SEO',
+    });
+    expect(n.status).toBe(422);
+    expect(n.body.error.code).toBe('NEWS_FIELD_READ_ONLY');
+    expect((await adm(mod).get(`/v1/admin/updates/${id}`)).body).toMatchObject({
+      metaTitle: null,
+      metaLinks: [],
+    });
+  });
+
   it('401 not signed in; an app user on admin routes 401/403; validation 400', async () => {
     expect((await request(app).get('/v1/admin/updates')).status).toBe(401);
     expect((await request(app).post('/v1/admin/updates').send(blog())).status).toBe(401);

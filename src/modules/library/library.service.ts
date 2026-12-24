@@ -158,6 +158,10 @@ function toAdmin(r: Row, covers: Map<string, Cover>): AdminUpdate {
     importedAt: iso(r.imported_at),
     reviewedAt: iso(r.reviewed_at),
     rejectReason: r.reject_reason,
+    metaTitle: r.meta_title,
+    metaDescription: r.meta_description,
+    canonicalUrl: r.canonical_url,
+    metaLinks: (r.meta_links ?? []) as { label: string; url: string }[],
   };
 }
 
@@ -406,6 +410,10 @@ export async function createUpdate(b: CreateUpdateBody, actor: Actor): Promise<A
         source_url: b.sourceUrl ?? null,
         file_id: b.fileId ?? null,
         cover_file_id: b.coverFileId ?? null,
+        meta_title: b.metaTitle ?? null,
+        meta_description: b.metaDescription ?? null,
+        canonical_url: b.canonicalUrl ?? null,
+        meta_links: JSON.stringify(b.metaLinks ?? []),
         read_mins: readMins(b.bodyMd),
         status: 'draft',
         created_by: actor.adminId,
@@ -468,10 +476,22 @@ export async function editUpdate(id: string, b: UpdateUpdateBody, actor: Actor) 
       source_url: b.sourceUrl,
       file_id: b.fileId,
       cover_file_id: b.coverFileId,
+      meta_title: b.metaTitle,
+      meta_description: b.metaDescription,
+      canonical_url: b.canonicalUrl,
+      meta_links: b.metaLinks === undefined ? undefined : JSON.stringify(b.metaLinks),
     };
-    const changed = Object.entries(set).filter(
-      ([k, v]) => v !== undefined && (r as Record<string, unknown>)[k] !== v,
-    );
+    const changed = Object.entries(set).filter(([k, v]) => {
+      if (v === undefined) return false;
+      const before = (r as Record<string, unknown>)[k];
+      if (k !== 'meta_links') return before !== v;
+      // jsonb reorders keys: compare in the same shape.
+      const old = ((before ?? []) as { label: string; url: string }[]).map((l) => ({
+        label: l.label,
+        url: l.url,
+      }));
+      return JSON.stringify(old) !== v;
+    });
     if (changed.length === 0) return;
     const { id: _id, created_at: _c, ...snapshot } = r;
     await trx
