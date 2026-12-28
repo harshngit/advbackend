@@ -6776,6 +6776,7 @@ const settingsNumbers = z.object({
   syncDefaultDays: z.number().nullable(),
   syncDisposedDays: z.number().nullable(),
   disposedSyncMonths: z.number().nullable(),
+  orderPdfSource: z.enum(['order-md', 'order']).nullable(),
 });
 const courtSettingsView = z.object({
   effective: settingsNumbers,
@@ -6881,6 +6882,59 @@ registry.registerPath({
   responses: {
     200: json(courtDataAdmin.establishmentItem, 'Saved'),
     ...adminErrors(400, 404),
+  },
+});
+
+// 17-2 court orders
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}/court-orders',
+  tags: COURT_DATA,
+  summary: 'Court orders of a linked case (newest first)',
+  description:
+    'From the shared court record (no cost). pdf.stored = the certified copy is already with us ' +
+    '(opening it is free). 404 when the case is not linked or not yours.' +
+    courtNote,
+  security: secured,
+  request: { params: courtDataSchemas.caseIdParams },
+  responses: {
+    200: json(courtDataSchemas.courtOrderList, 'Orders'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/court/orders/{id}',
+  tags: COURT_DATA,
+  summary: 'One court order with its full text (free)',
+  description:
+    'Only advocates with an active link to this CNR (else 404). text = the order text from the ' +
+    'court record (markdown), null if the court has not published it.' +
+    courtNote,
+  security: secured,
+  request: { params: courtDataSchemas.orderIdParams },
+  responses: {
+    200: json(courtDataSchemas.courtOrderDetail, 'Order'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/court/orders/{id}/pdf',
+  tags: COURT_DATA,
+  summary: 'Certified copy (PDF) of a court order: a 5-minute signed link',
+  description:
+    'First tap by anyone: fetched once from the court (counts to courtOrderDownloadsPerMonth, ' +
+    '402 PLAN_LIMIT_REACHED) and stored; every later tap by any linked advocate is served from ' +
+    'our storage at no cost and is not counted. Open `url` (GET, no auth header) before ' +
+    'expiresAt. 422 COURT_ORDER_UNAVAILABLE (no copy published); 503 COURT_ORDER_PREPARING ' +
+    '(retry after 60 s, not charged).' +
+    courtNote,
+  security: secured,
+  request: { params: courtDataSchemas.orderIdParams },
+  responses: {
+    200: json(courtDataSchemas.courtOrderPdf, 'Signed link'),
+    ...courtErrors(402, 404, 422, 429),
   },
 });
 

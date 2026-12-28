@@ -4,8 +4,9 @@ import type { EndpointKey } from '../../../config/court-data-prices.js';
 /**
  * THE eCourtsIndia allowlist (docs/vendor/ecourtsindia-api-v4.md Part A, table A1): method + path.
  * Anything not here is refused before a request is made. Later options (order-ai, FIR) are listed
- * but only work when their flag is on. NEVER: /legal-check*, /electoral/*, order-md, v1 /search,
- * fir/catalog, fir/states (privacy / cost; tests check they can never match).
+ * but only work when their flag is on. NEVER: /legal-check*, /electoral/*, v1 /search,
+ * fir/catalog, fir/states (privacy / cost; tests check they can never match). order-md is allowed
+ * only as the certified-PDF source (17-2, signed=true).
  */
 const P = '/api/partner';
 /** One path segment from our own data (CNR, codes, file names, act parts). */
@@ -50,6 +51,8 @@ export const ENDPOINTS: Record<EndpointKey, EndpointDef> = {
   'causelist.cnrBatch': { method: 'POST', path: re('/causelist/cnr/batch') },
   'causelist.search': { method: 'GET', path: re('/causelist/search') },
   'order.pdf': { method: 'GET', path: re(`/case/${CNR}/order/${SEG}`) },
+  // The conversion can take minutes: 524 / timeout are not charged, the app is asked to retry.
+  'order.md': { method: 'GET', path: re(`/case/${CNR}/order-md/${SEG}`), timeoutSec: 130 },
   'case.provisions': { method: 'GET', path: re(`/case/${CNR}/provisions`) },
   'acts.section': { method: 'GET', path: re(`/acts/${ACT_KEY}/sections/${SEG}`) },
   'acts.sectionsBatch': { method: 'POST', path: re('/acts/sections/batch') },
@@ -75,7 +78,6 @@ export const ENDPOINTS: Record<EndpointKey, EndpointDef> = {
 const NEVER: readonly RegExp[] = [
   /\/legal-check/i,
   /\/electoral(\/|$)/i,
-  /\/order-md\//i,
   /^\/api\/partner\/search(\?|$)/,
   /\/fir\/catalog/i,
   /\/fir\/states/i,
@@ -126,6 +128,7 @@ export const paths = {
   availableDates: () => `${P}/causelist/available-dates`,
   cnrBatch: () => `${P}/causelist/cnr/batch`,
   orderPdf: (cnr: string, filename: string) => `${P}/case/${cnr}/order/${seg(filename)}`,
+  orderMd: (cnr: string, filename: string) => `${P}/case/${cnr}/order-md/${seg(filename)}`,
   orderAi: (cnr: string, filename: string) => `${P}/case/${cnr}/order-ai/${seg(filename)}`,
   provisions: (cnr: string) => `${P}/case/${cnr}/provisions`,
   actSection: (actKey: string, number: string) => `${P}/acts/${actKey}/sections/${seg(number)}`,

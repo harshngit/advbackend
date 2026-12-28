@@ -1,11 +1,12 @@
 import { Router, type Request, type Response } from 'express';
-import { asyncHandler, sendNoContent, sendResource } from '../../lib/http.js';
+import { asyncHandler, sendList, sendNoContent, sendResource } from '../../lib/http.js';
 import { rateLimit } from '../../lib/rateLimit.js';
 import { allow, authenticate, requireAuth } from '../../middleware/auth.js';
 import { idempotency } from '../../middleware/idempotency.js';
 import { validate } from '../../middleware/validate.js';
 import * as s from './court-data.schemas.js';
 import * as svc from './court-data.service.js';
+import * as orders from './orders.js';
 
 /**
  * Module 17-1 app routes. Verified advocates only (client → 403, unverified → 403
@@ -87,5 +88,36 @@ caseCourtRouter.post(
   validate({ params: s.caseIdParams }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     sendResource(res, await svc.refreshNow(caller(req), req.params.id));
+  }),
+);
+
+// --- 17-2 court orders -------------------------------------------------------------------------
+caseCourtRouter.get(
+  '/:id/court-orders',
+  ...guard,
+  validate({ params: s.caseIdParams }),
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    const list = await orders.listCaseOrders(requireAuth(req).userId, req.params.id);
+    sendList(res, list.items, list.nextCursor);
+  }),
+);
+
+/** Mounted at /v1/court/orders. Only advocates with an active link to the order's CNR (else 404). */
+export const courtOrdersRouter = Router();
+courtOrdersRouter.get(
+  '/:id',
+  ...guard,
+  validate({ params: s.orderIdParams }),
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    sendResource(res, await orders.getOrder(requireAuth(req).userId, req.params.id));
+  }),
+);
+courtOrdersRouter.get(
+  '/:id/pdf',
+  ...guard,
+  tapLimit,
+  validate({ params: s.orderIdParams }),
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    sendResource(res, await orders.getOrderPdf(requireAuth(req).userId, req.params.id));
   }),
 );

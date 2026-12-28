@@ -248,6 +248,12 @@ const schema = z
     COURT_DATA_DAILY_BUDGET_PAISE: z.coerce.number().int().min(0).default(10000),
     COURT_DATA_JOB_SHARE_PCT: z.coerce.number().int().min(0).max(100).default(60),
     COURT_REFRESH_COOLDOWN_HOURS: z.coerce.number().int().min(1).max(168).default(6),
+    ORDER_PDF_SOURCE: z
+      .string()
+      .optional()
+      .transform((v): 'order-md' | 'order' =>
+        v?.trim().toLowerCase() === 'order' ? 'order' : 'order-md',
+      ),
     COURT_ORDER_AI: z
       .string()
       .optional()

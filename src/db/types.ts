@@ -425,6 +425,7 @@ export interface CourtDataSettings {
   disposed_sync_months: number | null;
   id: Generated<number>;
   job_share_pct: number | null;
+  order_pdf_source: string | null;
   refresh_cooldown_hours: number | null;
   snapshot_fresh_hours: number | null;
   sync_default_days: number | null;
@@ -472,6 +473,38 @@ export interface CourtHolidays {
   name: string;
   source_url: string | null;
   state: string | null;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface CourtOrderDownloads {
+  call_id: string | null;
+  case_id: string | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  order_id: string;
+  served_from: string;
+  user_id: string | null;
+}
+
+export interface CourtOrders {
+  cnr: string;
+  created_at: Generated<Timestamp>;
+  fetched_at: Timestamp | null;
+  fetched_by: string | null;
+  file_id: string | null;
+  filename: string;
+  id: Generated<string>;
+  kind: string;
+  last_unlinked_at: Timestamp | null;
+  order_date: string | null;
+  pdf_source: string | null;
+  purged_at: Timestamp | null;
+  sha256: string | null;
+  signed: Generated<boolean>;
+  size_bytes: Int8 | null;
+  text_md: string | null;
+  text_source: string | null;
+  title: string | null;
   updated_at: Generated<Timestamp>;
 }
 
@@ -1503,6 +1536,8 @@ export interface DB {
   court_data_spend_days: CourtDataSpendDays;
   court_establishments: CourtEstablishments;
   court_holidays: CourtHolidays;
+  court_order_downloads: CourtOrderDownloads;
+  court_orders: CourtOrders;
   court_requests: CourtRequests;
   courts: Courts;
   credit_accounts: CreditAccounts;

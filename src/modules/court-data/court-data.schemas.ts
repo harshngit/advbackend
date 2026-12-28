@@ -106,3 +106,43 @@ export const refreshResponse = courtDataView.extend({
         'unavailable = court data is off',
     ),
 });
+
+// --- 17-2 court orders ---------------------------------------------------------------------------
+export const orderIdParams = z.object({ id: z.string().uuid() }).strict();
+
+export const courtOrderItem = z.object({
+  id: z.string().uuid(),
+  cnr: z.string(),
+  kind: z.enum(['judgment', 'interim']),
+  date: nul.describe('Order date (YYYY-MM-DD)'),
+  title: nul,
+  hasText: z.boolean().describe('Full order text is available (free) on GET /v1/court/orders/{id}'),
+  pdf: z.object({
+    stored: z
+      .boolean()
+      .describe('true = the certified copy is already with us: opening it costs nothing'),
+    certified: z.literal(true),
+    sizeBytes: z.number().nullable(),
+    label: z.string(),
+  }),
+  source: z.literal('eCourts (via eCourtsIndia)'),
+});
+export const courtOrderList = z.object({
+  items: z.array(courtOrderItem),
+  nextCursor: z.null(),
+});
+export const courtOrderDetail = courtOrderItem.extend({
+  caseId: z.string().uuid().nullable(),
+  text: nul.describe('Full order text (markdown) from the court record; null when not published'),
+  textSource: z.enum(['case_detail', 'order_md']).nullable(),
+});
+export const courtOrderPdf = z.object({
+  url: z.string().describe('Signed link to the certified PDF; valid 5 minutes'),
+  expiresAt: z.string(),
+  servedFrom: z
+    .enum(['provider', 'storage'])
+    .describe('provider = fetched now (counted to courtOrderDownloadsPerMonth); storage = free'),
+  certified: z.literal(true),
+  sizeBytes: z.number(),
+  label: z.string(),
+});

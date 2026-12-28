@@ -10,7 +10,11 @@ import { todayIst } from '../../lib/istDate.js';
 import { allowAdmin, authenticateAdmin, requireAdmin } from '../../middleware/adminAuth.js';
 import { validate } from '../../middleware/validate.js';
 import { insertAudit } from '../audit/audit.repo.js';
-import { COURT_DATA_PRICES, type EndpointPrice } from '../../config/court-data-prices.js';
+import {
+  COURT_DATA_PRICES,
+  type EndpointPrice,
+  ORDER_PDF_SOURCES,
+} from '../../config/court-data-prices.js';
 import { budgetToday } from './provider/budget.js';
 import { settingsView, updateSettings } from './settings.js';
 
@@ -153,6 +157,7 @@ export const settingsBody = exactObject(
     syncDefaultDays: hours(60),
     syncDisposedDays: hours(120),
     disposedSyncMonths: z.number().int().min(0).max(24).nullable().optional(),
+    orderPdfSource: z.enum(ORDER_PDF_SOURCES).nullable().optional(),
   },
   { atLeastOne: true },
 );

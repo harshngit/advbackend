@@ -12,7 +12,11 @@ import {
 import { connectionsRouter, followsRouter } from './modules/network/network.routes.js';
 import { authRouter, jwksRouter, meAuthRouter } from './modules/auth/auth.routes.js';
 import { casesRouter } from './modules/cases/cases.routes.js';
-import { caseCourtRouter, courtCasesRouter } from './modules/court-data/court-data.routes.js';
+import {
+  caseCourtRouter,
+  courtCasesRouter,
+  courtOrdersRouter,
+} from './modules/court-data/court-data.routes.js';
 import {
   advocateResumeRouter,
   jobsRouter,
@@ -65,6 +69,7 @@ apiRouter.use('/cases', casesRouter);
 // Module 17: court data (eCourtsIndia via the one gate).
 apiRouter.use('/cases', caseCourtRouter);
 apiRouter.use('/court-cases', courtCasesRouter);
+apiRouter.use('/court/orders', courtOrdersRouter);
 apiRouter.use('/documents', documentsRouter);
 apiRouter.use('/diary', diaryRouter);
 apiRouter.use('/limitation', limitationRouter);

@@ -1,4 +1,5 @@
 import { env } from '../../config/env.js';
+import type { OrderPdfSource } from '../../config/court-data-prices.js';
 import { db } from '../../db/kysely.js';
 import type { Executor } from '../auth/auth.repo.js';
 
@@ -22,6 +23,8 @@ export interface CourtSettings {
   syncDisposedDays: number;
   /** … for this many months after disposal, then never. */
   disposedSyncMonths: number;
+  /** 17-2: certified PDF from order-md (pdfBase64, default) or /order/ (not used yet). */
+  orderPdfSource: OrderPdfSource;
 }
 
 export const SETTING_DEFAULTS = {
@@ -53,6 +56,7 @@ export async function courtSettings(ex: Executor = db): Promise<CourtSettings> {
     syncDefaultDays: pick(r?.sync_default_days, SETTING_DEFAULTS.syncDefaultDays),
     syncDisposedDays: pick(r?.sync_disposed_days, SETTING_DEFAULTS.syncDisposedDays),
     disposedSyncMonths: pick(r?.disposed_sync_months, SETTING_DEFAULTS.disposedSyncMonths),
+    orderPdfSource: (r?.order_pdf_source as OrderPdfSource | null) ?? env.ORDER_PDF_SOURCE,
   };
 }
 
@@ -76,12 +80,14 @@ export async function settingsView() {
       syncDefaultDays: r?.sync_default_days ?? null,
       syncDisposedDays: r?.sync_disposed_days ?? null,
       disposedSyncMonths: r?.disposed_sync_months ?? null,
+      orderPdfSource: (r?.order_pdf_source as OrderPdfSource | null) ?? null,
     },
     envDefaults: {
       dailyBudgetPaise: env.COURT_DATA_DAILY_BUDGET_PAISE,
       jobSharePct: env.COURT_DATA_JOB_SHARE_PCT,
       refreshCooldownHours: env.COURT_REFRESH_COOLDOWN_HOURS,
       ...SETTING_DEFAULTS,
+      orderPdfSource: env.ORDER_PDF_SOURCE,
     },
     priceTier: env.COURT_DATA_PRICE_TIER,
     provider: env.COURT_DATA_PROVIDER,
@@ -90,7 +96,7 @@ export async function settingsView() {
   };
 }
 
-export type SettingsPatch = Partial<Record<keyof CourtSettings, number | null>>;
+export type SettingsPatch = { [K in keyof CourtSettings]?: CourtSettings[K] | null };
 
 const COLUMNS: Record<keyof CourtSettings, string> = {
   dailyBudgetPaise: 'daily_budget_paise',
@@ -102,6 +108,7 @@ const COLUMNS: Record<keyof CourtSettings, string> = {
   syncDefaultDays: 'sync_default_days',
   syncDisposedDays: 'sync_disposed_days',
   disposedSyncMonths: 'disposed_sync_months',
+  orderPdfSource: 'order_pdf_source',
 };
 
 export async function updateSettings(

@@ -61,16 +61,17 @@ const SETTINGS = {
   jobSharePct: 60,
   refreshCooldownHours: 6,
   ...SETTING_DEFAULTS,
+  orderPdfSource: 'order-md' as const,
 };
 
 // --- The gate: allowlist ---------------------------------------------------------------------
 describe('gate allowlist', () => {
-  it('never allows legal-check, electoral, order-md, v1 search or FIR catalog', () => {
+  it('never allows legal-check, electoral, v1 search or FIR catalog', () => {
     for (const [m, p] of [
       ['GET', '/api/partner/legal-check'],
       ['POST', '/api/partner/legal-check/person'],
       ['GET', '/api/partner/electoral/search'],
-      ['GET', `/api/partner/case/${CNR}/order-md/order-1.pdf`],
+      ['POST', `/api/partner/case/${CNR}/order-md/order-1.pdf`],
       ['GET', '/api/partner/search'],
       ['GET', '/api/partner/fir/catalog'],
       ['GET', '/api/partner/fir/states/MH'],
@@ -79,6 +80,11 @@ describe('gate allowlist', () => {
       expect(matchesAnyEndpoint(m, p)).toBe(false);
     }
     expect(matchesAnyEndpoint('GET', paths.caseDetail(CNR))).toBe(true);
+    // order-md (17-2 certified PDF) only through its own key.
+    expect(() => assertAllowed('order.md', 'GET', paths.orderMd(CNR, 'order-1.pdf'))).not.toThrow();
+    expect(() => assertAllowed('order.pdf', 'GET', paths.orderMd(CNR, 'order-1.pdf'))).toThrow(
+      CourtEndpointBlockedError,
+    );
     // Wrong method, flag off, wrong key → refused.
     expect(() => assertAllowed('case.detail', 'POST', paths.caseDetail(CNR))).toThrow(
       CourtEndpointBlockedError,

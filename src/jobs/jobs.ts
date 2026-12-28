@@ -24,6 +24,7 @@ import {
 import { PENDING_MAX_AGE_HOURS, runFileCleanup } from '../modules/files/files.cleanup.js';
 import { runVerificationOverdue } from '../modules/notifications/admin-notify.js';
 import { runCourtSyncJob } from '../modules/courts/sync/run.js';
+import { countOrdersToPurge, purgeOrders } from '../modules/court-data/orders.js';
 import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
 import { countFeedToPurge, purgeFeed } from '../modules/feed/feed.service.js';
 import { LEGAL_NEWS } from '../config/legal-news.js';
@@ -376,6 +377,18 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     enabled: env.LEGAL_NEWS_PROVIDER !== 'none' && Boolean(env.NEWSDATA_API_KEY),
     destructive: false,
     run: async () => ({ ...(await runNewsImport()) }),
+  },
+  {
+    name: 'purge.court_orders',
+    description:
+      'Remove stored court order PDFs 90 days after the last advocate unlinked the case (order rows stay)',
+    schedule: { kind: 'daily', at: '04:20' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return countOrdersToPurge();
+      return purgeOrders();
+    },
   },
   {
     name: 'courts.sync',

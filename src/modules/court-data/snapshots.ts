@@ -8,6 +8,7 @@ import { paths } from './provider/endpoints.js';
 import { courtSettings, type CourtSettings } from './settings.js';
 import { type CourtData, dataHash, isDisposed, normaliseCaseDetail } from './snapshot.js';
 import { AppError } from '../../lib/errors.js';
+import { markOrderLinks, syncOrders } from './orders.js';
 
 /** ONE snapshot per CNR, shared by every advocate who linked it (plans/17-court-data.md §3). */
 export interface SnapshotRow {
@@ -154,6 +155,7 @@ export async function saveCaseDetail(
     .onConflict((oc) => oc.column('cnr').doUpdateSet(values))
     .returning(COLS)
     .executeTakeFirstOrThrow();
+  await syncOrders(ex, cnr, data, raw);
   return {
     snapshot: toRow(r),
     changed: before === null || before.dataHash !== hash,
@@ -215,6 +217,7 @@ export async function rescheduleSync(ex: Executor, cnr: string): Promise<void> {
   if (!snap) return;
   const linked = await hasActiveLinks(ex, cnr);
   const next = linked ? nextSyncAt(snap.data, snap.disposedAt, await courtSettings(ex)) : null;
+  await markOrderLinks(ex, cnr, linked);
   await ex
     .updateTable('court_case_snapshots')
     .set({ next_sync_at: next, updated_at: new Date() })

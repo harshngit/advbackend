@@ -273,8 +273,10 @@ async function callLocked<T>(o: CallOptions<T>, transportName: string): Promise<
         await releaseSlot();
       }
       const retryable = res.status === 429 || res.status === 0;
-      // order-ai: 0 / 524 are handled by its job (retry after 60 s), not here.
-      if (!retryable || attempt >= 3 || o.endpoint === 'order.ai') break;
+      // order-ai / order-md: 0 / 524 / 429 TOO_MANY_CONVERSIONS mean "try again later" (the
+      // caller retries after 60 s or Retry-After), not retried here.
+      if (!retryable || attempt >= 3 || o.endpoint === 'order.ai' || o.endpoint === 'order.md')
+        break;
       const backoff = gateTiming.backoffBaseMs * 2 ** attempt;
       await sleep(res.retryAfterSec ? Math.min(res.retryAfterSec * 1000, 60_000) : backoff);
     }

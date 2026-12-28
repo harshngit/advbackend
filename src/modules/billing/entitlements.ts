@@ -202,7 +202,7 @@ const COUNTERS: Record<
         .executeTakeFirst(),
     ),
   courtRefreshesPerMonth: courtCalls('case.refresh'),
-  courtOrderDownloadsPerMonth: courtCalls('order.pdf'),
+  courtOrderDownloadsPerMonth: courtCalls('order.pdf', 'order.md'),
   actSectionLookupsPerMonth: courtCalls(
     'case.provisions',
     'acts.section',
