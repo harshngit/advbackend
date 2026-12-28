@@ -476,6 +476,30 @@ export interface CourtHolidays {
   updated_at: Generated<Timestamp>;
 }
 
+export interface CourtListingChecks {
+  checked_at: Generated<Timestamp>;
+  checked_day: string;
+  cnr: string;
+  has_listing: boolean;
+}
+
+export interface CourtListings {
+  bench: string | null;
+  checked_at: Generated<Timestamp>;
+  cnr: string;
+  court_name: string | null;
+  court_no: string | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  judges: Generated<string[]>;
+  list_type: string | null;
+  listing_date: string;
+  listing_for: string | null;
+  listing_no: number | null;
+  raw: Json | null;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface CourtOrderDownloads {
   call_id: string | null;
   case_id: string | null;
@@ -1536,6 +1560,8 @@ export interface DB {
   court_data_spend_days: CourtDataSpendDays;
   court_establishments: CourtEstablishments;
   court_holidays: CourtHolidays;
+  court_listing_checks: CourtListingChecks;
+  court_listings: CourtListings;
   court_order_downloads: CourtOrderDownloads;
   court_orders: CourtOrders;
   court_requests: CourtRequests;

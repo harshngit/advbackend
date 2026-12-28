@@ -898,6 +898,40 @@ export const NOTIFICATION_EVENTS = {
     inAppText: same({ title: 'Case updated', body: null }),
     pushText: same({ title: 'Case updated', body: 'Open Advo360 to see what changed.' }),
   },
+  'court.listed_today': {
+    recipients: "advocates linked to a CNR listed in today's cause list (Module 17-3, 06:30 IST)",
+    channels: ['push'],
+    priority: 'high',
+    inApp: true,
+    label: 'Cases listed today',
+    group: 'work',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: true,
+    deepLink: (d) => (d.caseId ? link(`cases/${str(d.caseId)}`) : null),
+    inAppText: (_d, c) => ({
+      title: 'Listed today',
+      body: join(
+        c.courtNo ? `Court room ${str(c.courtNo)}` : null,
+        c.listingNo !== null && c.listingNo !== undefined ? `Item ${str(c.listingNo)}` : null,
+        c.judge,
+        c.listType,
+      ),
+    }),
+    // Court room / item / judge only when the user shows details on the lock screen.
+    pushText: (_d, c, details) => ({
+      title: 'Your case is listed today',
+      body: details
+        ? join(
+            c.caseTitle,
+            c.courtNo ? `Court room ${str(c.courtNo)}` : null,
+            c.listingNo !== null && c.listingNo !== undefined ? `Item ${str(c.listingNo)}` : null,
+            c.judge,
+            c.listType,
+          )
+        : 'Open Advo360 for the court room and item number.',
+    }),
+  },
   'proxy.nearby': {
     recipients: 'advocates near the court',
     channels: ['push'],

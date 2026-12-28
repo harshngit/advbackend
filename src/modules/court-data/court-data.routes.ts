@@ -6,6 +6,7 @@ import { idempotency } from '../../middleware/idempotency.js';
 import { validate } from '../../middleware/validate.js';
 import * as s from './court-data.schemas.js';
 import * as svc from './court-data.service.js';
+import * as listings from './listings.js';
 import * as orders from './orders.js';
 
 /**
@@ -46,6 +47,17 @@ courtCasesRouter.post(
   idempotency(),
   asyncHandler(async (req: Request, res: Response) => {
     sendResource(res, await svc.linkNewCase(caller(req), req.body as s.LinkBody), 201);
+  }),
+);
+
+// 17-3: my cases listed today (from the 06:30 IST cause-list check; no cost per request).
+courtCasesRouter.get(
+  '/today',
+  ...guard,
+  validate({ query: listings.todayQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const q = req.query as { date?: string };
+    sendList(res, await listings.myListings(requireAuth(req).userId, q.date), null);
   }),
 );
 

@@ -44,6 +44,7 @@ import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
 import * as courtDataSchemas from '../modules/court-data/court-data.schemas.js';
 import * as courtDataAdmin from '../modules/court-data/court-data.admin.js';
+import { todayQuery as listingsQuery } from '../modules/court-data/listings.js';
 
 extendZodWithOpenApi(z);
 
@@ -6936,6 +6937,23 @@ registry.registerPath({
     200: json(courtDataSchemas.courtOrderPdf, 'Signed link'),
     ...courtErrors(402, 404, 422, 429),
   },
+});
+
+// 17-3 my cases today
+registry.registerPath({
+  method: 'get',
+  path: '/v1/court-cases/today',
+  tags: COURT_DATA,
+  summary: 'My linked cases in the cause list today (court room, item no., judge)',
+  description:
+    'Filled every morning at 06:30 IST from the court cause lists for linked cases with a ' +
+    'hearing today or tomorrow (a push "Your case is listed today" goes out at the same time). ' +
+    'No cost per request. date = YYYY-MM-DD, today .. today + 7 (default today, India date). ' +
+    'Sorted by court room, then item number.' +
+    courtNote,
+  security: secured,
+  request: { query: listingsQuery },
+  responses: { 200: json(courtDataSchemas.listingList, 'Listings'), ...errors(400, 401, 403) },
 });
 
 export function buildOpenApiDocument() {

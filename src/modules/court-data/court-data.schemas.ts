@@ -146,3 +146,20 @@ export const courtOrderPdf = z.object({
   sizeBytes: z.number(),
   label: z.string(),
 });
+
+// --- 17-3 my cases today -------------------------------------------------------------------------
+export const listingItem = z.object({
+  caseId: z.string().uuid(),
+  caseTitle: z.string(),
+  cnr: z.string(),
+  date: z.string(),
+  courtNo: nul.describe('Court room number'),
+  listingNo: z.number().nullable().describe('Item number in the cause list'),
+  judges: z.array(z.string()),
+  courtName: nul,
+  listType: nul.describe('e.g. CRIMINAL, CIVIL, DAILY'),
+  listingFor: nul.describe('e.g. EVIDENCE, ARGUMENTS'),
+  checkedAt: z.string(),
+  source: z.literal('eCourts (via eCourtsIndia)'),
+});
+export const listingList = z.object({ items: z.array(listingItem), nextCursor: z.null() });

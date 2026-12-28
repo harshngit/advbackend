@@ -25,6 +25,7 @@ import { PENDING_MAX_AGE_HOURS, runFileCleanup } from '../modules/files/files.cl
 import { runVerificationOverdue } from '../modules/notifications/admin-notify.js';
 import { runCourtSyncJob } from '../modules/courts/sync/run.js';
 import { countOrdersToPurge, purgeOrders } from '../modules/court-data/orders.js';
+import { runCauseListCheck } from '../modules/court-data/listings.js';
 import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
 import { countFeedToPurge, purgeFeed } from '../modules/feed/feed.service.js';
 import { LEGAL_NEWS } from '../config/legal-news.js';
@@ -389,6 +390,15 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
       if (mode === 'report') return countOrdersToPurge();
       return purgeOrders();
     },
+  },
+  {
+    name: 'court.cause_list',
+    description:
+      "Module 17-3: today's cause list for linked cases with a hearing today / tomorrow (one CNR batch per 100 CNRs; nothing while court data is off) → push court room, item, judge",
+    schedule: { kind: 'daily', at: '06:30' },
+    enabled: true,
+    destructive: false,
+    run: async () => ({ ...(await runCauseListCheck()) }),
   },
   {
     name: 'courts.sync',
