@@ -13,6 +13,8 @@ import { runSosStaleCheck, runSosTick } from '../modules/sos/sos.alerting.js';
 import { isDue, PERIODIC_JOBS, purgeMode, type PeriodicJob } from './jobs.js';
 import { withLock } from './lock.js';
 import { runRemindersTick } from './reminders.job.js';
+import { runCourtAutoSync } from '../modules/court-data/sync.job.js';
+import { providerEnabled } from '../modules/court-data/provider/gate.js';
 
 /**
  * Background job runner inside the API process (plans/09-notifications.md §2). PM2 runs one
@@ -136,6 +138,18 @@ export async function paymentsTick() {
   );
 }
 
+/**
+ * Module 17 court data auto-sync, every 20 s: paid refreshes that finished (free status poll) →
+ * Case Detail; due CNRs → one bulk refresh. Nothing at all while COURT_DATA_PROVIDER=none.
+ */
+const COURT_SYNC_EVERY_MS = 20_000;
+export async function courtSyncTick() {
+  if (!providerEnabled()) return { ran: false as const, reason: 'off' as const };
+  return withLock('court-sync', 10 * 60_000, () =>
+    recorded('court_data.sync', async () => ({ ...(await runCourtAutoSync()) })),
+  );
+}
+
 export async function deliveriesTick() {
   return withLock('deliveries', 30_000, () => runDeliveriesTick());
 }
@@ -202,6 +216,7 @@ export function startRunner(): void {
   every(OPEN_REQUESTS_EVERY_MS, 'proxy', proxyTick);
   every(OPEN_REQUESTS_EVERY_MS, 'payments', paymentsTick);
   every(60 * 60_000, 'network-digest', networkDigestTick);
+  every(COURT_SYNC_EVERY_MS, 'court-sync', courtSyncTick);
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {
     running = remindersTick().catch((err: unknown) =>

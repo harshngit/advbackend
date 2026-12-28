@@ -223,6 +223,40 @@ const schema = z
     COURTS_SYNC_ENABLED: booleanString,
     COURTS_SYNC_CACHE_DIR: z.string().default('plans/data/ecourts-raw'),
 
+    // Module 17 court data (plans/17-court-data.md). none (default) | log (fake data, no calls) |
+    // ecourtsindia (PAID API, token from ECOURTSINDIA_API_KEY_FILE). Anything else = none.
+    COURT_DATA_PROVIDER: z
+      .string()
+      .optional()
+      .transform((v): 'none' | 'log' | 'ecourtsindia' => {
+        const p = v?.trim().toLowerCase() ?? '';
+        if (p === 'none' || p === 'log' || p === 'ecourtsindia') return p;
+        if (p !== '') {
+          process.emitWarning(
+            `COURT_DATA_PROVIDER "${v}" is not none | log | ecourtsindia: court data is off.`,
+          );
+        }
+        return 'none';
+      }),
+    COURT_DATA_PRICE_TIER: z
+      .string()
+      .optional()
+      .transform((v): 'payg' | 'subscription' =>
+        v?.trim().toLowerCase() === 'subscription' ? 'subscription' : 'payg',
+      ),
+    // Defaults; a super admin can override them in the DB (court_data_settings).
+    COURT_DATA_DAILY_BUDGET_PAISE: z.coerce.number().int().min(0).default(10000),
+    COURT_DATA_JOB_SHARE_PCT: z.coerce.number().int().min(0).max(100).default(60),
+    COURT_REFRESH_COOLDOWN_HOURS: z.coerce.number().int().min(1).max(168).default(6),
+    COURT_ORDER_AI: z
+      .string()
+      .optional()
+      .transform((v) => ['on', 'true', '1'].includes(v?.trim().toLowerCase() ?? '')),
+    COURT_FIR_PDF: z
+      .string()
+      .optional()
+      .transform((v) => ['on', 'true', '1'].includes(v?.trim().toLowerCase() ?? '')),
+
     // SOS rules (spec §7.1).
     SOS_COUNTDOWN_DEFAULT_SEC: positiveInt(5),
     SOS_WIDEN_AFTER_SEC_A: positiveInt(90),

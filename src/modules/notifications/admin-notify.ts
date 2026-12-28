@@ -80,6 +80,18 @@ export const ADMIN_NOTIFICATION_EVENTS = {
       body: c.freeGb ? `${c.freeGb} GB free` : null,
     }),
   },
+  // Module 17: court data daily budget at 80 % / 100 % (once a day each).
+  'court_data.budget': {
+    roles: ['super'],
+    enabled: true,
+    text: (c) => ({
+      title:
+        c.level === '100'
+          ? 'Court data: daily budget reached, paid calls paused until midnight'
+          : 'Court data: 80% of the daily budget used',
+      body: c.cap ? `Daily cap ${c.cap}` : null,
+    }),
+  },
   'premium.payment_issue': {
     roles: ['super'],
     enabled: false,

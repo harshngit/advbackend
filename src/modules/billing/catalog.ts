@@ -64,6 +64,52 @@ export const ENTITLEMENT_CATALOG = {
     label: 'Video posts a month',
     missing: 0,
   },
+  // Module 17 court data (plans/17-court-data.md). Monthly keys count only actions that cost us
+  // money (a cached / stored answer is free). The AI summary and FIR PDF keys: missing = 0 (off).
+  linkedCourtCasesMax: {
+    audiences: ['advocate'],
+    kind: 'total',
+    unit: 'count',
+    label: 'Cases linked to court data',
+  },
+  courtRefreshesPerMonth: {
+    audiences: ['advocate'],
+    kind: 'monthly',
+    unit: 'count',
+    label: 'Court data refreshes a month',
+  },
+  courtOrderDownloadsPerMonth: {
+    audiences: ['advocate'],
+    kind: 'monthly',
+    unit: 'count',
+    label: 'Court order downloads a month',
+  },
+  actSectionLookupsPerMonth: {
+    audiences: ['advocate'],
+    kind: 'monthly',
+    unit: 'count',
+    label: 'Act section lookups a month',
+  },
+  orderAiSummariesPerMonth: {
+    audiences: ['advocate'],
+    kind: 'monthly',
+    unit: 'count',
+    label: 'AI order summaries a month',
+    missing: 0,
+  },
+  firPdfDownloadsPerMonth: {
+    audiences: ['advocate'],
+    kind: 'monthly',
+    unit: 'count',
+    label: 'FIR PDF downloads a month',
+    missing: 0,
+  },
+  courtCaseSearchesPerMonth: {
+    audiences: ['advocate'],
+    kind: 'monthly',
+    unit: 'count',
+    label: 'Court case searches a month',
+  },
   creditsIncluded: {
     audiences: ['advocate'],
     kind: 'fixed',

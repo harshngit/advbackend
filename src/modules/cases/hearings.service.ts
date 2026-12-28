@@ -29,6 +29,7 @@ export function toHearingItem(row: repo.HearingRow): HearingItem {
     courtroom: row.courtroom,
     itemNo: row.item_no,
     outcome: row.outcome,
+    source: row.source === 'court' ? 'court' : 'manual',
     createdAt: iso(row.created_at)!,
     updatedAt: iso(row.updated_at)!,
   };
@@ -59,7 +60,7 @@ export async function addHearing(
   advocateId: string,
   caseId: string,
   input: CreateHearingBody,
-  options: { skipDisposedCheck?: boolean } = {},
+  options: { skipDisposedCheck?: boolean; source?: 'manual' | 'court'; courtKey?: string } = {},
 ): Promise<repo.HearingRow> {
   const c = await findOwnLiveCase(trx, advocateId, caseId, { forUpdate: true });
   if (!c) throw caseNotFound();
@@ -70,6 +71,8 @@ export async function addHearing(
     purpose: input.purpose ?? null,
     courtroom: input.courtroom ?? null,
     item_no: input.itemNo ?? null,
+    ...(options.source && { source: options.source }),
+    ...(options.courtKey && { court_key: options.courtKey }),
   });
   await changed(trx, advocateId, row, 'created');
   return row;

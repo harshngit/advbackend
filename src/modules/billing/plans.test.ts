@@ -130,6 +130,13 @@ describe('catalog', () => {
       'jobPostsPerMonth',
       'proxyRequestsPerMonth',
       'videoPostsPerMonth',
+      'linkedCourtCasesMax',
+      'courtRefreshesPerMonth',
+      'courtOrderDownloadsPerMonth',
+      'actSectionLookupsPerMonth',
+      'orderAiSummariesPerMonth',
+      'firPdfDownloadsPerMonth',
+      'courtCaseSearchesPerMonth',
       'creditsIncluded',
     ]);
     for (const f of FEATURES) expect(f.toLowerCase()).not.toMatch(/sos|112|emergency|call/);

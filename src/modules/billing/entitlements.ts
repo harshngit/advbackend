@@ -99,6 +99,27 @@ const nextMonthStart = (now = new Date()) =>
 
 const n = (row: { n: string | number | bigint } | undefined) => Number(row?.n ?? 0);
 
+/**
+ * Module 17: a user's paid court data calls this month for these endpoints (charged, or still in
+ * flight). Cache / storage hits and calls that were not charged never count.
+ */
+const courtCalls =
+  (...endpoints: string[]) =>
+  async (ex: Executor, u: string) =>
+    n(
+      await ex
+        .selectFrom('court_api_calls')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('user_id', '=', u)
+        .where('trigger', '=', 'user')
+        .where('served_from', '=', 'provider')
+        .where('endpoint', 'in', endpoints)
+        .where('reserved_paise', '>', '0')
+        .where((eb) => eb.or([eb('charged', '=', true), eb('http_status', 'is', null)]))
+        .where('created_at', '>=', monthStart())
+        .executeTakeFirst(),
+    );
+
 /** What a user has used of each counted feature (storage in bytes). One place per feature. */
 const COUNTERS: Record<
   Exclude<Feature, 'creditsIncluded'>,
@@ -171,6 +192,28 @@ const COUNTERS: Record<
         .where('created_at', '>=', monthStart())
         .executeTakeFirst(),
     ),
+  linkedCourtCasesMax: async (ex, u) =>
+    n(
+      await ex
+        .selectFrom('cnr_watches')
+        .select((eb) => eb.fn.countAll<string>().as('n'))
+        .where('advocate_id', '=', u)
+        .where('status', '=', 'active')
+        .executeTakeFirst(),
+    ),
+  courtRefreshesPerMonth: courtCalls('case.refresh'),
+  courtOrderDownloadsPerMonth: courtCalls('order.pdf'),
+  actSectionLookupsPerMonth: courtCalls(
+    'case.provisions',
+    'acts.section',
+    'acts.sectionsBatch',
+    'acts.equivalents',
+    'acts.resolve',
+    'acts.search',
+  ),
+  orderAiSummariesPerMonth: courtCalls('order.ai'),
+  firPdfDownloadsPerMonth: courtCalls('fir.pdf'),
+  courtCaseSearchesPerMonth: courtCalls('search.v2'),
   proxyRequestsPerMonth: async (ex, u) =>
     n(
       await ex

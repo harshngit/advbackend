@@ -42,6 +42,8 @@ import * as barDirSchemas from '../modules/bar-directory/bar-directory.schemas.j
 import * as librarySchemas from '../modules/library/library.schemas.js';
 import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
+import * as courtDataSchemas from '../modules/court-data/court-data.schemas.js';
+import * as courtDataAdmin from '../modules/court-data/court-data.admin.js';
 
 extendZodWithOpenApi(z);
 
@@ -6629,6 +6631,257 @@ registry.registerPath({
     ...body(plansSchemas.refundBody),
   },
   responses: { 200: json(AdminPaymentItem, 'Refunded'), ...adminErrors(400, 404, 409, 422) },
+});
+
+// ---------------------------------------------------------------------------
+// Module 17: court data (eCourtsIndia, through the one gate; plans/17-court-data.md)
+// ---------------------------------------------------------------------------
+const COURT_DATA = ['Court data'];
+const courtNote =
+  ' Verified advocates only (client → 403, unverified → 403 ADVOCATE_NOT_VERIFIED). Court data ' +
+  'is shown apart from what the advocate typed, with `source` "eCourts (via eCourtsIndia)". ' +
+  'Paid live data can be paused for the day: 503 COURT_DATA_BUDGET_REACHED `details.resetsAt` ' +
+  '(saved court data is still served). 503 COURT_DATA_BUSY = try again in a minute; 502 ' +
+  'COURT_DATA_PROVIDER_ERROR; 422 COURT_DATA_NOT_ENABLED when court data is off.';
+const CourtDataView = registry.register('CourtDataView', courtDataSchemas.courtDataView);
+const courtErrors = (...codes: number[]) => ({
+  ...errors(400, 401, 403, ...codes),
+  502: json(ErrorBody, 'COURT_DATA_PROVIDER_ERROR'),
+  503: json(ErrorBody, 'COURT_DATA_BUDGET_REACHED (details.resetsAt) or COURT_DATA_BUSY'),
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/court-cases/lookup',
+  tags: COURT_DATA,
+  summary: 'Look up a case by CNR (preview + court match) before linking',
+  description:
+    'cnr: 4 letters + 12 digits (e.g. DLND020047882015; spaces / dashes removed). Served from the ' +
+    'shared copy when it is under 24 h old (no cost); else one live call. court.status = matched ' +
+    '(court) or needed (pick one of candidates, then send courtId to link). 422 CNR_NOT_FOUND; ' +
+    '402 PLAN_LIMIT_REACHED (linkedCourtCasesMax).' +
+    courtNote,
+  security: secured,
+  request: body(courtDataSchemas.lookupBody),
+  responses: {
+    200: json(courtDataSchemas.lookupResponse, 'Court data preview'),
+    ...courtErrors(402, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/court-cases/link',
+  tags: COURT_DATA,
+  summary: 'Create a new case from court data and link it',
+  description:
+    'Creates a Module 6 case (title "Petitioner vs Respondent", case no., court, judge, opponent, ' +
+    'filed on, stage, act from the court) and links it; the next court date becomes a hearing ' +
+    '(source court) with its diary entry + reminders. 409 COURT_MATCH_NEEDED details.candidates ' +
+    '→ send courtId; 409 CASE_CNR_EXISTS; 402 PLAN_LIMIT_REACHED (linkedCourtCasesMax / ' +
+    'activeCasesMax). Accepts Idempotency-Key.' +
+    courtNote,
+  security: secured,
+  request: { ...idempotencyHeader, ...body(courtDataSchemas.linkBody) },
+  responses: {
+    201: json(courtDataSchemas.linkResponse, 'Linked'),
+    ...courtErrors(402, 409, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/cases/{id}/court-link',
+  tags: COURT_DATA,
+  summary: 'Link an existing case to court data by CNR',
+  description:
+    'Only EMPTY case fields are filled from the court; nothing the advocate typed is changed. ' +
+    "The case's own court is kept (the matcher runs only when it has none). 409 COURT_LINK_EXISTS " +
+    '(already linked, or the case has a different CNR); 409 COURT_MATCH_NEEDED; 404 another ' +
+    "advocate's case. Accepts Idempotency-Key." +
+    courtNote,
+  security: secured,
+  request: {
+    params: courtDataSchemas.caseIdParams,
+    ...idempotencyHeader,
+    ...body(courtDataSchemas.attachBody),
+  },
+  responses: {
+    201: json(courtDataSchemas.linkResponse, 'Linked'),
+    ...courtErrors(402, 404, 409, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/cases/{id}/court-link',
+  tags: COURT_DATA,
+  summary: 'Unlink court data (the case, its notes and hearings stay)',
+  description: '404 when the case is not linked.' + courtNote,
+  security: secured,
+  request: { params: courtDataSchemas.caseIdParams },
+  responses: { 204: { description: 'Unlinked' }, ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}/court-data',
+  tags: COURT_DATA,
+  summary: '"From court" data of a linked case',
+  description:
+    'Always from our shared copy (no cost). lastSyncedAt = when we last got it; nextSyncAt = ' +
+    'next automatic check (more often near a hearing).' +
+    courtNote,
+  security: secured,
+  request: { params: courtDataSchemas.caseIdParams },
+  responses: { 200: json(CourtDataView, 'Court data'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/cases/{id}/court-data/refresh',
+  tags: COURT_DATA,
+  summary: 'Refresh now (at most once per case every few hours, shared)',
+  description:
+    'refresh = queued (asked the court; the new data arrives within about a minute, refetch ' +
+    'court-data), cooldown (refreshed recently by anyone: no cost, see nextRefreshAt), pending ' +
+    '(already running) or unavailable. Counts to courtRefreshesPerMonth only when it costs ' +
+    'money (402 PLAN_LIMIT_REACHED).' +
+    courtNote,
+  security: secured,
+  request: { params: courtDataSchemas.caseIdParams },
+  responses: {
+    200: json(courtDataSchemas.refreshResponse, 'Refresh result + current data'),
+    ...courtErrors(402, 404, 422),
+  },
+});
+
+// Admin
+const usageSpend = z.object({
+  spentPaise: z.number(),
+  cacheHitPct: z.number().nullable(),
+  byEndpoint: z.array(
+    z.object({
+      endpoint: z.string(),
+      calls: z.number(),
+      providerCalls: z.number(),
+      cacheHits: z.number(),
+      chargedCalls: z.number(),
+      paise: z.number(),
+    }),
+  ),
+  byTrigger: z.record(z.object({ calls: z.number(), paise: z.number() })),
+});
+const settingsNumbers = z.object({
+  dailyBudgetPaise: z.number().nullable(),
+  jobSharePct: z.number().nullable(),
+  refreshCooldownHours: z.number().nullable(),
+  snapshotFreshHours: z.number().nullable(),
+  syncHearingSoonDays: z.number().nullable(),
+  syncWeekDays: z.number().nullable(),
+  syncDefaultDays: z.number().nullable(),
+  syncDisposedDays: z.number().nullable(),
+  disposedSyncMonths: z.number().nullable(),
+});
+const courtSettingsView = z.object({
+  effective: settingsNumbers,
+  overrides: settingsNumbers,
+  envDefaults: settingsNumbers,
+  priceTier: z.enum(['payg', 'subscription']),
+  provider: z.enum(['none', 'log', 'ecourtsindia']),
+  flags: z.object({ orderAi: z.boolean(), firPdf: z.boolean() }),
+  updatedAt: z.string().nullable(),
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-data/usage',
+  tags: ADMIN,
+  summary: 'Court data usage + budget dashboard (super)',
+  description:
+    'budget = today (India day): cap, job share, committed (reserved + charged), left, alerts. ' +
+    'today / month: spend by endpoint and by trigger (job vs user), cache hit % (paid endpoints). ' +
+    'topUsers: most paid taps this month. All money in paise. Compare month.spentPaise with the ' +
+    'eCourtsIndia balance (each call has its request_id in our log).',
+  security: adminSecured,
+  responses: {
+    200: json(
+      z.object({
+        budget: z.object({
+          day: z.string(),
+          capPaise: z.number(),
+          jobSharePct: z.number(),
+          jobCapPaise: z.number(),
+          committedPaise: z.number(),
+          jobCommittedPaise: z.number(),
+          chargedPaise: z.number(),
+          leftPaise: z.number(),
+          calls: z.number(),
+          chargedCalls: z.number(),
+          refusedCalls: z.number(),
+          alerted80At: z.string().nullable(),
+          alerted100At: z.string().nullable(),
+          resetsAt: z.string(),
+        }),
+        today: usageSpend,
+        month: usageSpend.extend({ from: z.string() }),
+        topUsers: z.array(
+          z.object({
+            userId: z.string().uuid().nullable(),
+            name: z.string().nullable(),
+            paidTaps: z.number(),
+            paise: z.number(),
+          }),
+        ),
+        links: z.object({
+          activeLinks: z.number(),
+          linkedCnrs: z.number(),
+          snapshots: z.number(),
+          pendingRefreshes: z.number(),
+        }),
+      }),
+      'Usage',
+    ),
+    ...adminErrors(),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-data/settings',
+  tags: ADMIN,
+  summary: 'Court data settings (super): effective values, DB overrides, .env defaults',
+  security: adminSecured,
+  responses: { 200: json(courtSettingsView, 'Settings'), ...adminErrors() },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/admin/court-data/settings',
+  tags: ADMIN,
+  summary: 'Change court data settings without a deploy (super, audited)',
+  description: 'Send only the keys to change; null = back to the .env default.',
+  security: adminSecured,
+  request: body(courtDataAdmin.settingsBody),
+  responses: { 200: json(courtSettingsView, 'Settings'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-establishments',
+  tags: ADMIN,
+  summary: 'CNR prefix → court mappings (super, moderator), newest first',
+  description:
+    'source: auto (name match), advocate (picked after COURT_MATCH_NEEDED), admin (set here; ' +
+    'never overwritten). Check auto / advocate rows and fix wrong ones with PUT.',
+  security: adminSecured,
+  request: { query: courtDataAdmin.establishmentsQuery },
+  responses: { 200: json(page(courtDataAdmin.establishmentItem), 'Mappings'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/admin/court-establishments/{code}',
+  tags: ADMIN,
+  summary: 'Set the court for a CNR prefix (super, moderator; audited; wins over auto / advocate)',
+  security: adminSecured,
+  request: {
+    params: courtDataAdmin.establishmentParams,
+    ...body(courtDataAdmin.establishmentBody),
+  },
+  responses: {
+    200: json(courtDataAdmin.establishmentItem, 'Saved'),
+    ...adminErrors(400, 404),
+  },
 });
 
 export function buildOpenApiDocument() {

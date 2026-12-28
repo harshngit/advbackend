@@ -1,0 +1,91 @@
+import { Router, type Request, type Response } from 'express';
+import { asyncHandler, sendNoContent, sendResource } from '../../lib/http.js';
+import { rateLimit } from '../../lib/rateLimit.js';
+import { allow, authenticate, requireAuth } from '../../middleware/auth.js';
+import { idempotency } from '../../middleware/idempotency.js';
+import { validate } from '../../middleware/validate.js';
+import * as s from './court-data.schemas.js';
+import * as svc from './court-data.service.js';
+
+/**
+ * Module 17-1 app routes. Verified advocates only (client → 403, unverified → 403
+ * ADVOCATE_NOT_VERIFIED); another advocate's case → 404. The app never talks to the provider.
+ *   /v1/court-cases/lookup, /v1/court-cases/link
+ *   /v1/cases/:id/court-link, /v1/cases/:id/court-data, /v1/cases/:id/court-data/refresh
+ */
+const guard = [authenticate(), allow(['advocate'], { verified: true })];
+// Paid lookups: a per-user cap on top of the plan limits and the daily budget.
+const tapLimit = rateLimit({
+  name: 'court-data-tap',
+  limit: 30,
+  windowSec: 3600,
+  key: (req) => req.auth?.userId,
+});
+
+const caller = (req: Request): svc.Caller => ({
+  userId: requireAuth(req).userId,
+  ip: req.ip ?? null,
+});
+
+export const courtCasesRouter = Router();
+courtCasesRouter.post(
+  '/lookup',
+  ...guard,
+  tapLimit,
+  validate({ body: s.lookupBody }),
+  asyncHandler(async (req: Request, res: Response) => {
+    sendResource(res, await svc.lookup(caller(req), (req.body as s.LookupBody).cnr));
+  }),
+);
+courtCasesRouter.post(
+  '/link',
+  ...guard,
+  tapLimit,
+  validate({ body: s.linkBody }),
+  idempotency(),
+  asyncHandler(async (req: Request, res: Response) => {
+    sendResource(res, await svc.linkNewCase(caller(req), req.body as s.LinkBody), 201);
+  }),
+);
+
+/** Mounted at /v1/cases (next to the Module 6 case routes). */
+export const caseCourtRouter = Router();
+caseCourtRouter.post(
+  '/:id/court-link',
+  ...guard,
+  tapLimit,
+  validate({ params: s.caseIdParams, body: s.attachBody }),
+  idempotency(),
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    sendResource(
+      res,
+      await svc.attachToCase(caller(req), req.params.id, req.body as s.AttachBody),
+      201,
+    );
+  }),
+);
+caseCourtRouter.delete(
+  '/:id/court-link',
+  ...guard,
+  validate({ params: s.caseIdParams }),
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    await svc.unlink(caller(req), req.params.id);
+    sendNoContent(res);
+  }),
+);
+caseCourtRouter.get(
+  '/:id/court-data',
+  ...guard,
+  validate({ params: s.caseIdParams }),
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    sendResource(res, await svc.getCourtData(caller(req), req.params.id));
+  }),
+);
+caseCourtRouter.post(
+  '/:id/court-data/refresh',
+  ...guard,
+  validate({ params: s.caseIdParams }),
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    sendResource(res, await svc.refreshNow(caller(req), req.params.id));
+  }),
+);

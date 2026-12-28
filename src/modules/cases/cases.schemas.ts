@@ -209,6 +209,8 @@ export const hearingItem = z.object({
   courtroom: z.string().nullable(),
   itemNo: z.number().int().nullable(),
   outcome: z.string().nullable(),
+  /** Module 17: 'court' = added from court data (label "From court"); 'manual' = by the advocate. */
+  source: z.enum(['manual', 'court']),
   createdAt: z.string(),
   updatedAt: z.string(),
 });

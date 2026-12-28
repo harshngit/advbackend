@@ -296,12 +296,17 @@ export interface ChatThreads {
 
 export interface CnrWatches {
   advocate_id: string;
+  case_id: string | null;
   changed_at: Timestamp | null;
   cnr: string;
+  court_id: string | null;
   created_at: Generated<Timestamp>;
   id: Generated<string>;
   last_fetched_at: Timestamp | null;
   last_status: Json | null;
+  linked_at: Generated<Timestamp>;
+  status: Generated<string>;
+  unlinked_at: Timestamp | null;
   updated_at: Generated<Timestamp>;
 }
 
@@ -371,6 +376,88 @@ export interface Coupons {
   valid_from: Timestamp | null;
   valid_to: Timestamp | null;
   value: Int8;
+}
+
+export interface CourtApiCalls {
+  charged: Generated<boolean>;
+  created_at: Generated<Timestamp>;
+  day: string;
+  duration_ms: number | null;
+  endpoint: string;
+  http_status: number | null;
+  id: Generated<string>;
+  method: string;
+  price_paise: Generated<Int8>;
+  provider_code: string | null;
+  ref: string | null;
+  refunded_at: Timestamp | null;
+  request_id: string | null;
+  reserved_paise: Generated<Int8>;
+  served_from: Generated<string>;
+  trigger: string;
+  units: Generated<number>;
+  user_id: string | null;
+}
+
+export interface CourtCaseSnapshots {
+  cnr: string;
+  created_at: Generated<Timestamp>;
+  data: Json;
+  data_hash: string;
+  disposed_at: Timestamp | null;
+  fetched_at: Timestamp;
+  manual_refresh_at: Timestamp | null;
+  next_sync_at: Timestamp | null;
+  provider: Generated<string>;
+  provider_updated_at: Timestamp | null;
+  raw: Json | null;
+  refresh_call_id: string | null;
+  refresh_requested_at: Timestamp | null;
+  refresh_status: Generated<string>;
+  refresh_trigger: string | null;
+  refresh_user_id: string | null;
+  sync_failures: Generated<number>;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface CourtDataSettings {
+  daily_budget_paise: Int8 | null;
+  disposed_sync_months: number | null;
+  id: Generated<number>;
+  job_share_pct: number | null;
+  refresh_cooldown_hours: number | null;
+  snapshot_fresh_hours: number | null;
+  sync_default_days: number | null;
+  sync_disposed_days: number | null;
+  sync_hearing_soon_days: number | null;
+  sync_week_days: number | null;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+}
+
+export interface CourtDataSpendDays {
+  alerted_100_at: Timestamp | null;
+  alerted_80_at: Timestamp | null;
+  calls: Generated<number>;
+  charged_calls: Generated<number>;
+  charged_paise: Generated<Int8>;
+  committed_paise: Generated<Int8>;
+  day: string;
+  job_committed_paise: Generated<Int8>;
+  refused_calls: Generated<number>;
+  updated_at: Generated<Timestamp>;
+}
+
+export interface CourtEstablishments {
+  admin_id: string | null;
+  code: string;
+  court_id: string;
+  court_name: string | null;
+  created_at: Generated<Timestamp>;
+  district: string | null;
+  source: string;
+  state: string | null;
+  updated_at: Generated<Timestamp>;
 }
 
 export interface CourtHolidays {
@@ -557,6 +644,7 @@ export interface Follows {
 
 export interface Hearings {
   case_id: string;
+  court_key: string | null;
   courtroom: string | null;
   created_at: Generated<Timestamp>;
   date: string;
@@ -564,6 +652,7 @@ export interface Hearings {
   item_no: number | null;
   outcome: string | null;
   purpose: string | null;
+  source: Generated<string>;
   updated_at: Generated<Timestamp>;
 }
 
@@ -682,9 +771,9 @@ export interface LegalNewsCreditDays {
 
 export interface LegalUpdates {
   body_md: string | null;
+  canonical_url: string | null;
   category: string;
   court: string | null;
-  canonical_url: string | null;
   cover_file_id: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
@@ -1408,6 +1497,11 @@ export interface DB {
   consultation_requests: ConsultationRequests;
   coupon_redemptions: CouponRedemptions;
   coupons: Coupons;
+  court_api_calls: CourtApiCalls;
+  court_case_snapshots: CourtCaseSnapshots;
+  court_data_settings: CourtDataSettings;
+  court_data_spend_days: CourtDataSpendDays;
+  court_establishments: CourtEstablishments;
   court_holidays: CourtHolidays;
   court_requests: CourtRequests;
   courts: Courts;

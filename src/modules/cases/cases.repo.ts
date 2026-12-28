@@ -239,6 +239,8 @@ export async function insertHearing(
     purpose?: string | null;
     courtroom?: string | null;
     item_no?: number | null;
+    source?: 'manual' | 'court';
+    court_key?: string | null;
   },
 ) {
   return db.insertInto('hearings').values(values).returningAll().executeTakeFirstOrThrow();

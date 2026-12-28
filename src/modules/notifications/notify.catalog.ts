@@ -885,7 +885,7 @@ export const NOTIFICATION_EVENTS = {
     pushText: same({ title: 'Your item is near', body: 'Check the display board.' }),
   },
   'cnr.updated': {
-    recipients: 'watcher',
+    recipients: 'advocates linked to the CNR (Module 17)',
     channels: ['push'],
     priority: 'normal',
     inApp: true,
@@ -893,7 +893,7 @@ export const NOTIFICATION_EVENTS = {
     group: 'work',
     roles: ['advocate', 'client'],
     prefsEditable: true,
-    live: false,
+    live: true,
     deepLink: (d) => (d.caseId ? link(`cases/${str(d.caseId)}`) : null),
     inAppText: same({ title: 'Case updated', body: null }),
     pushText: same({ title: 'Case updated', body: 'Open Advo360 to see what changed.' }),
