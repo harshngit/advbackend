@@ -500,6 +500,21 @@ export interface CourtListings {
   updated_at: Generated<Timestamp>;
 }
 
+export interface CourtLiveStreams {
+  court_id: string;
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  deleted_at: Timestamp | null;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  kind: string;
+  sort_order: Generated<number>;
+  title: string;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+  url: string;
+}
+
 export interface CourtOrderDownloads {
   call_id: string | null;
   case_id: string | null;
@@ -1562,6 +1577,7 @@ export interface DB {
   court_holidays: CourtHolidays;
   court_listing_checks: CourtListingChecks;
   court_listings: CourtListings;
+  court_live_streams: CourtLiveStreams;
   court_order_downloads: CourtOrderDownloads;
   court_orders: CourtOrders;
   court_requests: CourtRequests;

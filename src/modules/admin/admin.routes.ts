@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { adminCourtRequestsRouter } from '../courts/court-requests.routes.js';
 import { adminCourtsRouter } from '../courts/courts.admin.routes.js';
+import { adminLiveStreamsRouter } from '../court-data/live-streams.js';
 import { adminCourtDataRouter } from '../court-data/court-data.admin.js';
 import { adminLimitationRouter } from '../limitation/limitation.routes.js';
 import { env } from '../../config/env.js';
@@ -258,4 +259,5 @@ adminRouter.post(
 adminRouter.use(adminCourtsRouter);
 adminRouter.use(adminCourtRequestsRouter);
 adminRouter.use(adminCourtDataRouter);
+adminRouter.use(adminLiveStreamsRouter);
 adminRouter.use(adminLimitationRouter);

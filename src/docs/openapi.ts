@@ -45,6 +45,7 @@ import * as sosSchemas from '../modules/sos/sos.schemas.js';
 import * as courtDataSchemas from '../modules/court-data/court-data.schemas.js';
 import * as courtDataAdmin from '../modules/court-data/court-data.admin.js';
 import { todayQuery as listingsQuery } from '../modules/court-data/listings.js';
+import * as liveStreams from '../modules/court-data/live-streams.js';
 
 extendZodWithOpenApi(z);
 
@@ -6954,6 +6955,68 @@ registry.registerPath({
   security: secured,
   request: { query: listingsQuery },
   responses: { 200: json(courtDataSchemas.listingList, 'Listings'), ...errors(400, 401, 403) },
+});
+
+// 17-4 official live-stream links
+const liveNote =
+  " Only official links: https on *.gov.in / *.nic.in, or the court's official YouTube channel " +
+  '(the admin confirms it with officialYoutube: true; anything else → 400 on url).';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/courts/{id}/live-streams',
+  tags: COURT_DATA,
+  summary: "A court's official live-stream links (advocates)",
+  description:
+    'Active links in admin order. kind = gov | nic | youtube. Open the url in the browser / ' +
+    'YouTube app. Verified advocates only (client → 403). 404 unknown court.' +
+    liveNote,
+  security: secured,
+  request: { params: liveStreams.courtParams },
+  responses: {
+    200: json(page(liveStreams.liveStreamItem), 'Links'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-live-streams',
+  tags: ADMIN,
+  summary: 'Court live-stream links (super, moderator), newest first',
+  security: adminSecured,
+  request: { query: liveStreams.adminStreamsQuery },
+  responses: { 200: json(page(liveStreams.adminLiveStreamItem), 'Links'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/court-live-streams',
+  tags: ADMIN,
+  summary: 'Add an official live-stream link to a court (super, moderator; audited)',
+  description: 'Accepts Idempotency-Key.' + liveNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(liveStreams.createStreamBody) },
+  responses: { 201: json(liveStreams.adminLiveStreamItem, 'Added'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/admin/court-live-streams/{id}',
+  tags: ADMIN,
+  summary: 'Change a live-stream link (super, moderator; audited)',
+  description: 'Send only what changes. A new url is checked again.' + liveNote,
+  security: adminSecured,
+  request: { params: liveStreams.streamParams, ...body(liveStreams.updateStreamBody) },
+  responses: {
+    200: json(liveStreams.adminLiveStreamItem, 'Saved'),
+    ...adminErrors(400, 404),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/admin/court-live-streams/{id}',
+  tags: ADMIN,
+  summary: 'Remove a live-stream link (soft delete; super, moderator; audited)',
+  security: adminSecured,
+  request: { params: liveStreams.streamParams },
+  responses: { 204: { description: 'Removed' }, ...adminErrors(404) },
 });
 
 export function buildOpenApiDocument() {

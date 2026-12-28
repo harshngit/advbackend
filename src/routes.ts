@@ -17,6 +17,7 @@ import {
   courtCasesRouter,
   courtOrdersRouter,
 } from './modules/court-data/court-data.routes.js';
+import { courtLiveRouter } from './modules/court-data/live-streams.js';
 import {
   advocateResumeRouter,
   jobsRouter,
@@ -63,6 +64,7 @@ apiRouter.use('/advocates/me/digital-id', myDigitalIdRouter);
 apiRouter.use('/advocates/me', advocateMeRouter);
 apiRouter.use('/advocates', advocatesRouter);
 apiRouter.use('/courts', courtsRouter);
+apiRouter.use('/courts', courtLiveRouter);
 apiRouter.use('/court-requests', courtRequestsRouter);
 apiRouter.use('/holidays', holidaysRouter);
 apiRouter.use('/cases', casesRouter);
