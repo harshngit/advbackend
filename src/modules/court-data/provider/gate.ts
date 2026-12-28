@@ -284,7 +284,9 @@ async function callLocked<T>(o: CallOptions<T>, transportName: string): Promise<
     const json = res.json as { data?: unknown; meta?: { request_id?: string } } | null;
     const result: ProviderResult = {
       status: res.status,
-      data: json?.data ?? null,
+      // Most answers are { data, meta }; a few free ones (facets) are the object itself.
+      data:
+        json && typeof json === 'object' && 'data' in json ? (json.data ?? null) : (json ?? null),
       bytes: res.bytes,
       requestId: json?.meta?.request_id ?? null,
     };

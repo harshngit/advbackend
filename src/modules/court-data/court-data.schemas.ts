@@ -163,3 +163,44 @@ export const listingItem = z.object({
   source: z.literal('eCourts (via eCourtsIndia)'),
 });
 export const listingList = z.object({ items: z.array(listingItem), nextCursor: z.null() });
+
+// --- 17-5 find my cases --------------------------------------------------------------------------
+export const searchHit = z.object({
+  cnr: z.string(),
+  title: z.string().describe('"Petitioner vs Respondent"'),
+  caseType: nul,
+  caseTypeLabel: nul,
+  caseStatus: nul,
+  registrationNumber: nul,
+  filingDate: nul,
+  nextHearingDate: nul,
+  decisionDate: nul,
+  courtCode: nul,
+  courtName: nul,
+  judges: z.array(z.string()),
+  petitioners: z.array(z.string()),
+  respondents: z.array(z.string()),
+  petitionerAdvocates: z.array(z.string()),
+  respondentAdvocates: z.array(z.string()),
+  existingCaseId: z
+    .string()
+    .uuid()
+    .nullable()
+    .describe('You already have a case with this CNR (show "Open" instead of "Add")'),
+});
+export const searchResponse = z.object({
+  items: z.array(searchHit),
+  nextCursor: z.string().nullable(),
+  totalHits: z.number().nullable(),
+  cached: z.boolean().describe('true = served from a search made in the last 24 h (no cost)'),
+  fetchedAt: z.string(),
+  source: z.literal('eCourts (via eCourtsIndia)'),
+});
+export const filterOption = z.object({
+  field: z.enum(['courtCode', 'stateCode', 'districtCode']),
+  value: z.string().describe('Send this as the filter value'),
+  label: z.string(),
+  key: nul,
+  stateCode: nul,
+});
+export const filterList = z.object({ items: z.array(filterOption), nextCursor: z.null() });

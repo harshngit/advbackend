@@ -7,6 +7,7 @@ import { validate } from '../../middleware/validate.js';
 import * as s from './court-data.schemas.js';
 import * as svc from './court-data.service.js';
 import * as listings from './listings.js';
+import * as search from './search.js';
 import * as orders from './orders.js';
 
 /**
@@ -58,6 +59,38 @@ courtCasesRouter.get(
   asyncHandler(async (req: Request, res: Response) => {
     const q = req.query as { date?: string };
     sendList(res, await listings.myListings(requireAuth(req).userId, q.date), null);
+  }),
+);
+
+// 17-5: find my cases (case search v2; same query cached 24 h for everyone).
+courtCasesRouter.get(
+  '/search',
+  ...guard,
+  tapLimit,
+  validate({ query: search.searchQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const r = await search.searchCases(
+      requireAuth(req).userId,
+      req.query as unknown as search.SearchQuery,
+    );
+    sendList(res, r.items, r.nextCursor, {
+      totalHits: r.totalHits,
+      cached: r.cached,
+      fetchedAt: r.fetchedAt,
+      source: r.source,
+    });
+  }),
+);
+courtCasesRouter.get(
+  '/search/filters',
+  ...guard,
+  validate({ query: search.filtersQuery }),
+  asyncHandler(async (req: Request, res: Response) => {
+    const r = await search.searchFilters(
+      requireAuth(req).userId,
+      req.query as unknown as Parameters<typeof search.searchFilters>[1],
+    );
+    sendList(res, r.items, null);
   }),
 );
 

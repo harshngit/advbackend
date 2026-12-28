@@ -602,6 +602,15 @@ export interface Courts {
   website_url: string | null;
 }
 
+export interface CourtSearchCache {
+  fetched_at: Generated<Timestamp>;
+  has_next: Generated<boolean>;
+  query: Json;
+  query_hash: string;
+  results: Json;
+  total_hits: number | null;
+}
+
 export interface CreditAccounts {
   advocate_id: string;
   balance: Generated<number>;
@@ -1581,6 +1590,7 @@ export interface DB {
   court_order_downloads: CourtOrderDownloads;
   court_orders: CourtOrders;
   court_requests: CourtRequests;
+  court_search_cache: CourtSearchCache;
   courts: Courts;
   credit_accounts: CreditAccounts;
   credit_ledger: CreditLedger;

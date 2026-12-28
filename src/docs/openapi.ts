@@ -46,6 +46,7 @@ import * as courtDataSchemas from '../modules/court-data/court-data.schemas.js';
 import * as courtDataAdmin from '../modules/court-data/court-data.admin.js';
 import { todayQuery as listingsQuery } from '../modules/court-data/listings.js';
 import * as liveStreams from '../modules/court-data/live-streams.js';
+import * as courtSearch from '../modules/court-data/search.js';
 
 extendZodWithOpenApi(z);
 
@@ -7017,6 +7018,42 @@ registry.registerPath({
   security: adminSecured,
   request: { params: liveStreams.streamParams },
   responses: { 204: { description: 'Removed' }, ...adminErrors(404) },
+});
+
+// 17-5 find my cases
+registry.registerPath({
+  method: 'get',
+  path: '/v1/court-cases/search',
+  tags: COURT_DATA,
+  summary: 'Find my cases in the court records (advocate / party name + filters)',
+  description:
+    'advocate and / or party (2+ letters) required; stateCode, districtCode, courtCode are exact ' +
+    'values from /v1/court-cases/search/filters (a wrong code finds nothing). filingYear, status ' +
+    'PENDING | DISPOSED. 20 results a page (cursor, up to 10 pages). The same search by anyone ' +
+    'in the last 24 h is served from our copy (cached: true, no cost, not counted); otherwise it ' +
+    'counts to courtCaseSearchesPerMonth (402 PLAN_LIMIT_REACHED). "Add" a result with POST ' +
+    '/v1/court-cases/link {cnr}.' +
+    courtNote,
+  security: secured,
+  request: { query: courtSearch.searchQuery },
+  responses: {
+    200: json(courtDataSchemas.searchResponse, 'Results'),
+    ...courtErrors(402, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/court-cases/search/filters',
+  tags: COURT_DATA,
+  summary: 'Court / state / district names → exact search filter values (free)',
+  description:
+    'q = 2+ letters of a name (e.g. "pune", "delhi high"); field narrows to courtCode, ' +
+    'stateCode or districtCode; stateCode narrows districts. Send `value` as that filter on ' +
+    '/v1/court-cases/search. No cost.' +
+    courtNote,
+  security: secured,
+  request: { query: courtSearch.filtersQuery },
+  responses: { 200: json(courtDataSchemas.filterList, 'Options'), ...courtErrors(422) },
 });
 
 export function buildOpenApiDocument() {

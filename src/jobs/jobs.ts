@@ -26,6 +26,7 @@ import { runVerificationOverdue } from '../modules/notifications/admin-notify.js
 import { runCourtSyncJob } from '../modules/courts/sync/run.js';
 import { countOrdersToPurge, purgeOrders } from '../modules/court-data/orders.js';
 import { runCauseListCheck } from '../modules/court-data/listings.js';
+import { countSearchCacheToPurge, purgeSearchCache } from '../modules/court-data/search.js';
 import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
 import { countFeedToPurge, purgeFeed } from '../modules/feed/feed.service.js';
 import { LEGAL_NEWS } from '../config/legal-news.js';
@@ -389,6 +390,17 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     run: async (mode) => {
       if (mode === 'report') return countOrdersToPurge();
       return purgeOrders();
+    },
+  },
+  {
+    name: 'purge.court_search_cache',
+    description: 'Remove court case search results cached more than 7 days ago (fresh for 24 h)',
+    schedule: { kind: 'daily', at: '04:25' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) => {
+      if (mode === 'report') return countSearchCacheToPurge();
+      return purgeSearchCache();
     },
   },
   {
