@@ -92,7 +92,33 @@ export const courtItem = z.object({
 });
 export type CourtItem = z.infer<typeof courtItem>;
 
+/** Module 17-4d: one official link of a court, light (no discovery details). */
+export const LIVE_LINK_TYPES = ['live_stream', 'vc_link', 'display_board'] as const;
+export const liveLink = z.object({
+  title: z.string(),
+  url: z.string(),
+  type: z.enum(LIVE_LINK_TYPES),
+  platform: z.enum(['website', 'youtube']).describe('youtube → open in the YouTube app'),
+  note: z.string().nullable(),
+});
+export type LiveLink = z.infer<typeof liveLink>;
+/** Links grouped by type, in app order: Watch live, Join hearing (VC), Live case status. */
+export const liveLinksByType = z.object({
+  live_stream: z.array(liveLink).describe('"Watch live"'),
+  vc_link: z.array(liveLink).describe('"Join hearing (VC)"'),
+  display_board: z.array(liveLink).describe('"Live case status"'),
+});
+export type LiveLinksByType = z.infer<typeof liveLinksByType>;
+export const liveFields = {
+  hasLiveStream: z.boolean().describe('At least one active official link (any type).'),
+  liveStreams: liveLinksByType.describe('Empty arrays when none.'),
+};
+/** A court item plus its live links (court lists in the app). */
+export const courtItemLive = courtItem.extend(liveFields);
+export type CourtItemLive = z.infer<typeof courtItemLive>;
+
 export const courtDetail = courtItem.extend({
+  ...liveFields,
   address: z.string().nullable(),
   pincode: z.string().nullable(),
   phone: z.string().nullable(),

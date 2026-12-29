@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { advocateCard } from '../advocates/nearby.schemas.js';
-import { courtItem } from '../courts/courts.schemas.js';
+import { courtItemLive } from '../courts/courts.schemas.js';
 
 /** Module 20b: the "Bar association" section of the Digital Diary, grouped by court. */
 const page = {
@@ -33,7 +33,7 @@ export const advocatesQuery = z
 export type AdvocatesQuery = z.infer<typeof advocatesQuery>;
 
 export const directoryCourt = z.object({
-  court: courtItem,
+  court: courtItemLive,
   /** Listed advocates you can see (you included). */
   advocateCount: z.number().int(),
   /** Your own primary court (always listed first). */

@@ -22,6 +22,8 @@ import {
 } from './directory.js';
 import { CourtProviderError, providerEnabled, providerFailed } from './provider/gate.js';
 import { COURT_SOURCE_LABEL } from './snapshot.js';
+import { liveFieldsOf, liveLinksFor } from './live-links.js';
+import { liveFields } from '../courts/courts.schemas.js';
 import { getSnapshot } from './snapshots.js';
 
 /**
@@ -124,9 +126,11 @@ export async function courtJudges(courtId: string, judge?: string) {
     }))
     .filter((b) => !judge || b.courtrooms.length > 0);
   const synced = complexes.map((c) => c.last_synced_at).filter(Boolean) as Date[];
+  const live = await liveLinksFor([court.id]);
   return {
     courtId: court.id,
     courtName: court.name,
+    ...liveFieldsOf(live, court.id),
     hasJudgeData: rooms.some((r) => (r.judge_names ?? []).length > 0),
     lastSyncedAt: synced.length
       ? iso(new Date(Math.max(...synced.map((d) => new Date(d).getTime()))))
@@ -595,6 +599,7 @@ export const courtroomItem = z.object({
 export const courtJudgesResponse = z.object({
   courtId: z.string().uuid(),
   courtName: z.string(),
+  ...liveFields,
   hasJudgeData: z.boolean(),
   lastSyncedAt: nul,
   source: z.literal('eCourts (via eCourtsIndia)'),

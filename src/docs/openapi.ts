@@ -47,6 +47,7 @@ import * as courtDataAdmin from '../modules/court-data/court-data.admin.js';
 import { todayQuery as listingsQuery } from '../modules/court-data/listings.js';
 import * as liveStreams from '../modules/court-data/live-streams.js';
 import * as streamDiscovery from '../modules/court-data/stream-discovery.js';
+import * as liveLinks from '../modules/court-data/live-links.js';
 import * as courtSearch from '../modules/court-data/search.js';
 import * as courtJudges from '../modules/court-data/judges.js';
 import * as courtActs from '../modules/court-data/acts.js';
@@ -870,6 +871,7 @@ registry.registerPath({
       z.object({
         items: z.array(
           Court.extend({
+            ...courtsSchemas.liveFields,
             hasJudgeData: z
               .boolean()
               .describe('Courtroom judges are listed (GET /v1/courts/{id}/judges; advocates)'),
@@ -1721,7 +1723,7 @@ registry.registerPath({
 // ---------------------------------------------------------------------------
 const CaseItemSchema = registry.register(
   'Case',
-  casesSchemas.caseItem.extend({ court: Court.nullable() }).openapi({
+  casesSchemas.caseItem.extend({ court: courtsSchemas.courtItemLive.nullable() }).openapi({
     description:
       'nextHearingOn = the earliest hearing without an outcome (null if none). hearingStatus: ' +
       'upcoming | today | overdue (date passed, outcome not recorded yet: prompt for it) | none ' +
@@ -7016,6 +7018,37 @@ registry.registerPath({
   security: adminSecured,
   request: { ...idempotencyHeader, ...body(liveStreams.createStreamBody) },
   responses: { 201: json(liveStreams.adminLiveStreamItem, 'Added'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/live-streams',
+  tags: ['Courts'],
+  summary: 'Live Streams screen: every court with official links, grouped by type',
+  description:
+    'Any signed-in user. Only active links. Sorted: Supreme Court first, then High Courts A→Z, ' +
+    'then other courts A→Z (not paged). links.live_stream = "Watch live", links.vc_link = ' +
+    '"Join hearing (VC)", links.display_board = "Live case status" (empty arrays when none). ' +
+    'type: only courts with that type (and only those links). state: exact, any case. q: part ' +
+    'of the court name (2+ characters). The same links come on every court list as ' +
+    'hasLiveStream + liveStreams. Cache-Control: private, max-age=300.',
+  security: secured,
+  request: { query: liveLinks.liveListQuery },
+  responses: { 200: json(page(liveLinks.liveCourtItem), 'Courts with links'), ...errors(400, 401) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/live-streams',
+  tags: ADMIN,
+  summary: 'Live Streams page: all courts with their links + status + discovery (any admin)',
+  description:
+    'Same order and grouping as GET /v1/live-streams, plus hidden (isActive=false) and broken ' +
+    'links, each with id (for PATCH / DELETE /v1/admin/court-live-streams/{id}), source, status, ' +
+    'failCount and lastCheckedAt, and the last automatic search of the court website ' +
+    '(discovery; null = never). Without type/status, courts the finder searched show even with ' +
+    'no links. status: active | broken | hidden.',
+  security: adminSecured,
+  request: { query: liveLinks.adminLiveListQuery },
+  responses: { 200: json(page(liveLinks.adminLiveCourtItem), 'Courts'), ...adminErrors(400) },
 });
 registry.registerPath({
   method: 'get',

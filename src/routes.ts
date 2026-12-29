@@ -18,6 +18,7 @@ import {
   courtOrdersRouter,
 } from './modules/court-data/court-data.routes.js';
 import { courtLiveRouter } from './modules/court-data/live-streams.js';
+import { liveStreamsRouter } from './modules/court-data/live-links.js';
 import { caseJudgesRouter, courtJudgesRouter } from './modules/court-data/judges.js';
 import { actsRouter, caseProvisionsRouter } from './modules/court-data/acts.js';
 import { orderAiRouter } from './modules/court-data/order-ai.js';
@@ -70,6 +71,7 @@ apiRouter.use('/advocates', advocatesRouter);
 apiRouter.use('/courts', courtsRouter);
 apiRouter.use('/courts', courtLiveRouter);
 apiRouter.use('/courts', courtJudgesRouter);
+apiRouter.use('/live-streams', liveStreamsRouter);
 apiRouter.use('/court-requests', courtRequestsRouter);
 apiRouter.use('/holidays', holidaysRouter);
 apiRouter.use('/cases', casesRouter);

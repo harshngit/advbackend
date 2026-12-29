@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { adminCourtRequestsRouter } from '../courts/court-requests.routes.js';
 import { adminCourtsRouter } from '../courts/courts.admin.routes.js';
 import { adminLiveStreamsRouter } from '../court-data/live-streams.js';
+import { adminLiveListRouter } from '../court-data/live-links.js';
 import { adminStreamDiscoveryRouter } from '../court-data/stream-discovery.js';
 import { adminDirectoryRouter } from '../court-data/judges.js';
 import { adminCourtDataRouter } from '../court-data/court-data.admin.js';
@@ -261,6 +262,7 @@ adminRouter.post(
 adminRouter.use(adminCourtsRouter);
 adminRouter.use(adminCourtRequestsRouter);
 adminRouter.use(adminCourtDataRouter);
+adminRouter.use(adminLiveListRouter);
 adminRouter.use(adminStreamDiscoveryRouter);
 adminRouter.use(adminLiveStreamsRouter);
 adminRouter.use(adminDirectoryRouter);

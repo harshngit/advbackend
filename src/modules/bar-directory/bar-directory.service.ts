@@ -8,6 +8,7 @@ import type { DirectoryRow } from '../advocates/locations.repo.js';
 import { toCards } from '../advocates/nearby.service.js';
 import { findCourtItemRows } from '../courts/courts.repo.js';
 import { toCourtItem } from '../courts/courts.service.js';
+import { liveFieldsOf, liveLinksFor } from '../court-data/live-links.js';
 import type {
   AdvocatesQuery,
   CourtsQuery,
@@ -75,13 +76,14 @@ export async function listCourts(me: string, q: CourtsQuery) {
   const more = rows.length > q.limit;
   const pageRows = rows.slice(0, q.limit);
   const all = first ? [first, ...pageRows] : pageRows;
+  const live = await liveLinksFor(all.map((r) => r.id));
   const courts = new Map(
     (
       await findCourtItemRows(
         db,
         all.map((r) => r.id),
       )
-    ).map((c) => [c.id, toCourtItem(c)]),
+    ).map((c) => [c.id, { ...toCourtItem(c), ...liveFieldsOf(live, c.id) }]),
   );
   const items: DirectoryCourt[] = all.map((r) => ({
     court: courts.get(r.id)!,

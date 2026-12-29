@@ -7,8 +7,9 @@ import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { isUniqueViolation } from '../auth/auth.errors.js';
 import { findCourtItemRows } from '../courts/courts.repo.js';
-import type { CourtItem } from '../courts/courts.schemas.js';
+import type { CourtItemLive } from '../courts/courts.schemas.js';
 import { findActiveCourt, toCourtItem } from '../courts/courts.service.js';
+import { liveFieldsOf, liveLinksFor } from '../court-data/live-links.js';
 import { publish } from '../../realtime/publish.js';
 import { avatarUrlFor } from '../files/files.service.js';
 import { notify } from '../notifications/notify.js';
@@ -53,7 +54,7 @@ function hearingStatus(row: repo.CaseRow, today: string): CaseItem['hearingStatu
 
 export function toCaseItem(
   row: repo.CaseRowWithNext,
-  court: CourtItem | null,
+  court: CourtItemLive | null,
   today = todayIst(),
 ): CaseItem {
   const hasClient =
@@ -96,8 +97,12 @@ export function toCaseItem(
 /** Serializes rows with one court lookup for the whole page (shared court serializer). */
 async function toCaseItems(executor: Executor, rows: repo.CaseRowWithNext[]): Promise<CaseItem[]> {
   const ids = [...new Set(rows.map((r) => r.court_id).filter((id): id is string => id !== null))];
+  const live = await liveLinksFor(ids);
   const courts = new Map(
-    (await findCourtItemRows(executor, ids)).map((c) => [c.id, toCourtItem(c)]),
+    (await findCourtItemRows(executor, ids)).map((c) => [
+      c.id,
+      { ...toCourtItem(c), ...liveFieldsOf(live, c.id) },
+    ]),
   );
   const today = todayIst();
   return rows.map((r) =>

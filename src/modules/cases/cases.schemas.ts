@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { exactObject } from '../../lib/exactObject.js';
 import { indianMobile } from '../../lib/phone.js';
 import { optionalLine, plainTextField, requiredLine, requiredText } from '../../lib/plainText.js';
-import { courtItem, isoDate } from '../courts/courts.schemas.js';
+import { courtItemLive, isoDate } from '../courts/courts.schemas.js';
 
 /** cases.case_type CHECK values (001_schema.sql). */
 export const CASE_TYPES = [
@@ -180,7 +180,7 @@ export const caseItem = z.object({
   title: z.string(),
   caseNo: z.string().nullable(),
   cnr: z.string().nullable(),
-  court: courtItem.nullable(),
+  court: courtItemLive.nullable(),
   courtroom: z.string().nullable(),
   judge: z.string().nullable(),
   type: z.enum(CASE_TYPES).nullable(),

@@ -3,10 +3,12 @@ import { AppError } from '../../lib/errors.js';
 import type { Executor } from '../auth/auth.repo.js';
 import * as repo from './courts.repo.js';
 import { judgeDataFlags } from '../court-data/judges.js';
+import { liveFieldsOf, liveLinksFor } from '../court-data/live-links.js';
 import type {
   CourtDetail,
   CourtHolidaysQuery,
   CourtItem,
+  CourtItemLive,
   HolidayAppliesTo,
   HolidayItem,
   HolidayKind,
@@ -77,9 +79,10 @@ export const findActiveCourt = repo.findActiveCourt;
  * GET /v1/courts. Sorted alphabetically by name, not newest first: this is a directory lookup,
  * not a feed.
  */
-export async function listCourts(
-  query: ListCourtsQuery,
-): Promise<{ items: (CourtItem & { hasJudgeData: boolean })[]; nextCursor: string | null }> {
+export async function listCourts(query: ListCourtsQuery): Promise<{
+  items: (CourtItemLive & { hasJudgeData: boolean })[];
+  nextCursor: string | null;
+}> {
   const rows = await repo.listCourts(db, {
     q: query.q || undefined,
     state: query.state,
@@ -94,9 +97,16 @@ export async function listCourts(
   const page = rows.slice(0, query.limit);
   const last = page[page.length - 1];
   // Module 17-6: the court directory has courtroom judges for this court.
-  const judged = await judgeDataFlags(page.map((r) => r.id));
+  const [judged, live] = await Promise.all([
+    judgeDataFlags(page.map((r) => r.id)),
+    liveLinksFor(page.map((r) => r.id)),
+  ]);
   return {
-    items: page.map((r) => ({ ...toCourtItem(r), hasJudgeData: judged.has(r.id) })),
+    items: page.map((r) => ({
+      ...toCourtItem(r),
+      ...liveFieldsOf(live, r.id),
+      hasJudgeData: judged.has(r.id),
+    })),
     nextCursor: rows.length > query.limit && last ? encodeCursor(last) : null,
   };
 }
@@ -109,11 +119,16 @@ export async function getCourtDetail(id: string): Promise<CourtDetail> {
   const full = await repo.findCourtFull(db, id);
   if (!itemRow || !full || !full.is_active) throw courtNotFound();
 
-  const [chain, supreme] = await Promise.all([repo.findChain(db, id), repo.findSupremeCourt(db)]);
+  const [chain, supreme, live] = await Promise.all([
+    repo.findChain(db, id),
+    repo.findSupremeCourt(db),
+    liveLinksFor([id]),
+  ]);
   const hc = chain.find((c) => c.depth > 0 && c.kind === 'high_court' && c.is_active);
 
   return {
     ...toCourtItem(itemRow),
+    ...liveFieldsOf(live, id),
     address: full.address,
     pincode: full.pincode,
     phone: full.phone,
