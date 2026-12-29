@@ -608,6 +608,7 @@ describe('GET /v1/courts', () => {
       city: null,
       taluka: null,
       highCourt: null,
+      hasJudgeData: false,
     });
     const page2 = await request(app)
       .get(`/v1/courts?limit=2&cursor=${page1.body.nextCursor}`)

@@ -47,6 +47,7 @@ import * as courtDataAdmin from '../modules/court-data/court-data.admin.js';
 import { todayQuery as listingsQuery } from '../modules/court-data/listings.js';
 import * as liveStreams from '../modules/court-data/live-streams.js';
 import * as courtSearch from '../modules/court-data/search.js';
+import * as courtJudges from '../modules/court-data/judges.js';
 
 extendZodWithOpenApi(z);
 
@@ -860,7 +861,19 @@ registry.registerPath({
   security: secured,
   request: { query: courtsSchemas.listCourtsQuery },
   responses: {
-    200: json(z.object({ items: z.array(Court), nextCursor: z.string().nullable() }), 'Courts'),
+    200: json(
+      z.object({
+        items: z.array(
+          Court.extend({
+            hasJudgeData: z
+              .boolean()
+              .describe('Courtroom judges are listed (GET /v1/courts/{id}/judges; advocates)'),
+          }),
+        ),
+        nextCursor: z.string().nullable(),
+      }),
+      'Courts',
+    ),
     ...errors(400, 401),
   },
 });
@@ -7054,6 +7067,96 @@ registry.registerPath({
   security: secured,
   request: { query: courtSearch.filtersQuery },
   responses: { 200: json(courtDataSchemas.filterList, 'Options'), ...courtErrors(422) },
+});
+
+// 17-6 judges + court directory
+registry.registerPath({
+  method: 'get',
+  path: '/v1/courts/{id}/judges',
+  tags: COURT_DATA,
+  summary: "Judges of a court's courtrooms (benches → courtrooms by court no.)",
+  description:
+    'From the court directory (public court-structure data, refreshed weekly and when older than ' +
+    '24 h; no cost). judge = 2+ letters to find a judge. An empty courtroom shows judgeLabel ' +
+    '"Judge not listed". No ratings. 404 unknown court.' +
+    courtNote,
+  security: secured,
+  request: { params: courtJudges.courtParams, query: courtJudges.judgesQuery },
+  responses: {
+    200: json(courtJudges.courtJudgesResponse, 'Judges'),
+    ...errors(400, 401, 403, 404),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}/court-judges',
+  tags: COURT_DATA,
+  summary: "Judges on a linked case (court record) + its courtroom's current judge",
+  description:
+    'caseJudges = the judges in the court record; hearingJudges = who heard each date (newest ' +
+    "first); courtroom = the room (court no.) in the case's court with its current judge from the " +
+    'court directory (null when unknown). No cost. 404 not linked / not yours.' +
+    courtNote,
+  security: secured,
+  request: { params: courtJudges.courtParams },
+  responses: { 200: json(courtJudges.caseJudgesResponse, 'Judges'), ...errors(400, 401, 403, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-directory/complexes',
+  tags: ADMIN,
+  summary: 'Court directory complexes and their mapping to our courts (super, moderator)',
+  description:
+    'mapped = true | false; state = provider state code; q = name or complex code. mappingSource ' +
+    'auto (matched by code) or admin (set by PUT; never overwritten by the walk).',
+  security: adminSecured,
+  request: { query: courtJudges.complexesQuery },
+  responses: { 200: json(page(courtJudges.complexItem), 'Complexes'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/admin/court-directory/complexes/{id}/court',
+  tags: ADMIN,
+  summary: 'Link a directory complex to our court (null = none); wins over auto (audited)',
+  security: adminSecured,
+  request: { params: courtJudges.complexParams, ...body(courtJudges.mappingBody) },
+  responses: { 200: json(courtJudges.complexItem, 'Saved'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/court-directory/complexes/{id}/refresh',
+  tags: ADMIN,
+  summary: "Refresh one complex's courtrooms + judges now (free call; super, moderator)",
+  description: '422 COURT_DATA_NOT_ENABLED when court data is off; 502 provider error.',
+  security: adminSecured,
+  request: { params: courtJudges.complexParams },
+  responses: {
+    200: json(courtJudges.complexItem, 'Refreshed'),
+    ...adminErrors(404, 422),
+    502: json(ErrorBody, 'COURT_DATA_PROVIDER_ERROR'),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/court-directory/sync',
+  tags: ADMIN,
+  summary: 'Start a court directory walk now (super); it also runs every Sunday 02:00 IST',
+  description:
+    'Runs in steps of ≤ 30 free requests a minute. 409 COURT_DIRECTORY_RUNNING; 422 ' +
+    'COURT_DATA_NOT_ENABLED.',
+  security: adminSecured,
+  responses: {
+    202: json(courtJudges.directoryStatusResponse, 'Started'),
+    ...adminErrors(409, 422),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-directory/status',
+  tags: ADMIN,
+  summary: 'Court directory sync status (super, moderator)',
+  security: adminSecured,
+  responses: { 200: json(courtJudges.directoryStatusResponse, 'Status'), ...adminErrors() },
 });
 
 export function buildOpenApiDocument() {

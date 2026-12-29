@@ -198,6 +198,7 @@ describe('GET /v1/courts', () => {
       city: null,
       taluka: null,
       highCourt: { id: ids.nagpurBench, name: 'Bombay High Court, Nagpur Bench' },
+      hasJudgeData: false,
     });
     const sc = (await get('/v1/courts?kind=supreme_court')).body.items[0];
     expect(sc.highCourt).toBeNull();

@@ -420,6 +420,23 @@ export interface CourtCaseSnapshots {
   updated_at: Generated<Timestamp>;
 }
 
+export interface CourtComplexesExt {
+  complex_code: string;
+  complex_name: string | null;
+  court_id: string | null;
+  created_at: Generated<Timestamp>;
+  district_code: string;
+  district_name: string | null;
+  id: Generated<string>;
+  last_synced_at: Timestamp | null;
+  mapped_by: string | null;
+  mapping_source: string | null;
+  state_code: string;
+  state_name: string | null;
+  sync_error: string | null;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface CourtDataSettings {
   daily_budget_paise: Int8 | null;
   disposed_sync_months: number | null;
@@ -447,6 +464,31 @@ export interface CourtDataSpendDays {
   job_committed_paise: Generated<Int8>;
   refused_calls: Generated<number>;
   updated_at: Generated<Timestamp>;
+}
+
+export interface CourtDirectoryQueue {
+  attempts: Generated<number>;
+  complex_code: string | null;
+  created_at: Generated<Timestamp>;
+  district_code: string | null;
+  district_name: string | null;
+  done_at: Timestamp | null;
+  error: string | null;
+  id: Generated<string>;
+  level: string;
+  run_id: string;
+  state_code: string | null;
+  state_name: string | null;
+}
+
+export interface CourtDirectoryRuns {
+  errors: Generated<number>;
+  finished_at: Timestamp | null;
+  id: Generated<string>;
+  requests: Generated<number>;
+  started_at: Generated<Timestamp>;
+  status: Generated<string>;
+  trigger: string;
 }
 
 export interface CourtEstablishments {
@@ -562,6 +604,29 @@ export interface CourtRequests {
   status: Generated<string>;
   updated_at: Generated<Timestamp>;
   user_id: string;
+}
+
+export interface CourtroomJudgeHistory {
+  courtroom_id: string;
+  id: Generated<string>;
+  judge_names: string[];
+  seen_from: Generated<Timestamp>;
+  seen_to: Timestamp | null;
+}
+
+export interface Courtrooms {
+  complex_ext_id: string;
+  court_division: string | null;
+  court_key: string;
+  court_name: string | null;
+  court_no: string | null;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  is_active: Generated<boolean>;
+  judge_names: Generated<string[]>;
+  judge_raw: string | null;
+  last_seen_at: Generated<Timestamp>;
+  updated_at: Generated<Timestamp>;
 }
 
 export interface Courts {
@@ -1580,8 +1645,11 @@ export interface DB {
   coupons: Coupons;
   court_api_calls: CourtApiCalls;
   court_case_snapshots: CourtCaseSnapshots;
+  court_complexes_ext: CourtComplexesExt;
   court_data_settings: CourtDataSettings;
   court_data_spend_days: CourtDataSpendDays;
+  court_directory_queue: CourtDirectoryQueue;
+  court_directory_runs: CourtDirectoryRuns;
   court_establishments: CourtEstablishments;
   court_holidays: CourtHolidays;
   court_listing_checks: CourtListingChecks;
@@ -1591,6 +1659,8 @@ export interface DB {
   court_orders: CourtOrders;
   court_requests: CourtRequests;
   court_search_cache: CourtSearchCache;
+  courtroom_judge_history: CourtroomJudgeHistory;
+  courtrooms: Courtrooms;
   courts: Courts;
   credit_accounts: CreditAccounts;
   credit_ledger: CreditLedger;

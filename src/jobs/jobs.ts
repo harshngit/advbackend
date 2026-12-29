@@ -26,6 +26,8 @@ import { runVerificationOverdue } from '../modules/notifications/admin-notify.js
 import { runCourtSyncJob } from '../modules/courts/sync/run.js';
 import { countOrdersToPurge, purgeOrders } from '../modules/court-data/orders.js';
 import { runCauseListCheck } from '../modules/court-data/listings.js';
+import { startDirectoryRun } from '../modules/court-data/directory.js';
+import { providerEnabled } from '../modules/court-data/provider/gate.js';
 import { countSearchCacheToPurge, purgeSearchCache } from '../modules/court-data/search.js';
 import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
 import { countFeedToPurge, purgeFeed } from '../modules/feed/feed.service.js';
@@ -401,6 +403,18 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     run: async (mode) => {
       if (mode === 'report') return countSearchCacheToPurge();
       return purgeSearchCache();
+    },
+  },
+  {
+    name: 'court.directory',
+    description:
+      'Module 17-6b: start the weekly court directory walk (free court-structure endpoints, ≤ 30 requests a minute; courtrooms + judges). Nothing while court data is off',
+    schedule: { kind: 'weekly', day: 0, at: '02:00' },
+    enabled: true,
+    destructive: false,
+    run: async () => {
+      if (!providerEnabled()) return { skipped: 'provider off' };
+      return { startedRun: await startDirectoryRun('job') };
     },
   },
   {

@@ -2,6 +2,7 @@ import { db } from '../../db/kysely.js';
 import { AppError } from '../../lib/errors.js';
 import type { Executor } from '../auth/auth.repo.js';
 import * as repo from './courts.repo.js';
+import { judgeDataFlags } from '../court-data/judges.js';
 import type {
   CourtDetail,
   CourtHolidaysQuery,
@@ -78,7 +79,7 @@ export const findActiveCourt = repo.findActiveCourt;
  */
 export async function listCourts(
   query: ListCourtsQuery,
-): Promise<{ items: CourtItem[]; nextCursor: string | null }> {
+): Promise<{ items: (CourtItem & { hasJudgeData: boolean })[]; nextCursor: string | null }> {
   const rows = await repo.listCourts(db, {
     q: query.q || undefined,
     state: query.state,
@@ -91,8 +92,10 @@ export async function listCourts(
   });
   const page = rows.slice(0, query.limit);
   const last = page[page.length - 1];
+  // Module 17-6: the court directory has courtroom judges for this court.
+  const judged = await judgeDataFlags(page.map((r) => r.id));
   return {
-    items: page.map(toCourtItem),
+    items: page.map((r) => ({ ...toCourtItem(r), hasJudgeData: judged.has(r.id) })),
     nextCursor: rows.length > query.limit && last ? encodeCursor(last) : null,
   };
 }

@@ -15,6 +15,7 @@ import { withLock } from './lock.js';
 import { runRemindersTick } from './reminders.job.js';
 import { runCourtAutoSync } from '../modules/court-data/sync.job.js';
 import { providerEnabled } from '../modules/court-data/provider/gate.js';
+import { directoryTick } from '../modules/court-data/directory.js';
 
 /**
  * Background job runner inside the API process (plans/09-notifications.md §2). PM2 runs one
@@ -150,6 +151,12 @@ export async function courtSyncTick() {
   );
 }
 
+/** Module 17-6b: one step of the court directory walk, every minute while a run is open. */
+export async function courtDirectoryTick() {
+  if (!providerEnabled()) return { ran: false as const, reason: 'off' as const };
+  return withLock('court-directory', 5 * 60_000, () => directoryTick());
+}
+
 export async function deliveriesTick() {
   return withLock('deliveries', 30_000, () => runDeliveriesTick());
 }
@@ -217,6 +224,7 @@ export function startRunner(): void {
   every(OPEN_REQUESTS_EVERY_MS, 'payments', paymentsTick);
   every(60 * 60_000, 'network-digest', networkDigestTick);
   every(COURT_SYNC_EVERY_MS, 'court-sync', courtSyncTick);
+  every(60_000, 'court-directory', courtDirectoryTick);
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {
     running = remindersTick().catch((err: unknown) =>
