@@ -581,9 +581,31 @@ async function recheckMissing(courtId: string, seenHrefs: Set<string>, s: Sessio
   }
 }
 
+/** Stored discovered links that today's rules reject → removed, even if the page no longer lists them. */
+async function sweepStoredNoise(courtId: string) {
+  const rows = await db
+    .selectFrom('court_live_streams')
+    .select(['id', 'title', 'found_href', 'url'])
+    .where('court_id', '=', courtId)
+    .where('source', '=', 'discovered')
+    .where('deleted_at', 'is', null)
+    .execute();
+  const ids = rows
+    .filter((r) => noiseReason(r.title ?? '', r.found_href ?? r.url, r.url))
+    .map((r) => r.id);
+  if (!ids.length) return;
+  const now = new Date();
+  await db
+    .updateTable('court_live_streams')
+    .set({ deleted_at: now, updated_at: now })
+    .where('id', 'in', ids)
+    .execute();
+}
+
 export async function runForCourt(w: CourtWebsite, s = new Session()) {
   const court = await courtFor(w);
   if (!court) return { key: w.key, courtId: null, status: 'missing_court' as const };
+  await sweepStoredNoise(court.id);
   const homepage = homepageFor(w, court.website_url);
   const r = await discoverCourt(homepage, s);
   await save(court.id, homepage, r);
@@ -627,7 +649,7 @@ export async function runStreamDiscovery() {
 }
 
 /** When the finding rules last changed: a deploy re-runs discovery once if no run is newer. */
-export const DISCOVERY_RULES_AT = new Date('2026-12-29T10:50:00Z');
+export const DISCOVERY_RULES_AT = new Date('2026-12-29T12:00:00Z');
 /** After a deploy: run now when never run, or when every run is older than the current rules. */
 export async function runStreamDiscoveryIfNeverRun() {
   const last = await db

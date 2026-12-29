@@ -147,6 +147,34 @@ describe('17-4b live-stream link discovery', () => {
     );
   });
 
+  it('stored noise is removed even when the page no longer lists it (homepage down)', async () => {
+    const id = await court('High Court of Delhi', 'Delhi');
+    pages['https://delhihighcourt.nic.in/'] = new Error('ETIMEDOUT');
+    const row = (title: string, url: string) => ({
+      court_id: id,
+      title,
+      url,
+      kind: 'youtube',
+      source: 'discovered',
+      found_href: url,
+    });
+    await db
+      .insertInto('court_live_streams')
+      .values([
+        row('COURT NO: 1 - Click to View Live Streaming', 'https://www.youtube.com/watch?v=a1'),
+        row('District And Sessions Court, Anand', 'https://www.youtube.com/@courtsofanand'),
+        row('Live Streaming', 'https://www.youtube.com/channel/UCkeep'),
+      ])
+      .execute();
+    expect(await runForCourt(DELHI)).toMatchObject({ status: 'error' });
+    const live = await db
+      .selectFrom('court_live_streams')
+      .select('url')
+      .where('deleted_at', 'is', null)
+      .execute();
+    expect(live.map((r) => r.url)).toEqual(['https://www.youtube.com/channel/UCkeep']);
+  });
+
   it('robots.txt disallow → blocked, homepage never fetched; parser picks our group', async () => {
     await court('High Court of Delhi', 'Delhi');
     pages['https://delhihighcourt.nic.in/robots.txt'] = {
