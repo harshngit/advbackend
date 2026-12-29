@@ -608,6 +608,8 @@ describe('GET /v1/courts', () => {
       city: null,
       taluka: null,
       highCourt: null,
+      hasLiveStream: false,
+      liveStreams: { live_stream: [], vc_link: [], display_board: [] },
       hasJudgeData: false,
     });
     const page2 = await request(app)
