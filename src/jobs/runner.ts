@@ -19,6 +19,7 @@ import { providerEnabled } from '../modules/court-data/provider/gate.js';
 import { directoryTick } from '../modules/court-data/directory.js';
 import { processOrderAi } from '../modules/court-data/order-ai.js';
 import { pollFirFetches } from '../modules/court-data/fir.js';
+import { runStreamDiscoveryIfNeverRun } from '../modules/court-data/stream-discovery.js';
 
 /**
  * Background job runner inside the API process (plans/09-notifications.md §2). PM2 runs one
@@ -244,6 +245,13 @@ export function startRunner(): void {
   every(60_000, 'court-directory', courtDirectoryTick);
   every(30_000, 'court-order-ai', courtOrderAiTick);
   every(30_000, 'court-fir', courtFirTick);
+  // Module 17-4b: the first live-stream discovery right after the deploy that adds it (once).
+  const firstStreams = setTimeout(() => {
+    void withLock('court-live-streams-first', 30 * 60_000, () =>
+      runStreamDiscoveryIfNeverRun(),
+    ).catch((err: unknown) => logger.warn({ err }, 'first live-stream discovery failed'));
+  }, 60_000);
+  firstStreams.unref();
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {
     running = remindersTick().catch((err: unknown) =>

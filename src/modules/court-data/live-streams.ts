@@ -19,7 +19,7 @@ import { insertAudit } from '../audit/audit.repo.js';
  *   GET / POST /v1/admin/court-live-streams, PATCH / DELETE /v1/admin/court-live-streams/:id
  */
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']);
-export type StreamKind = 'gov' | 'nic' | 'youtube';
+export type StreamKind = 'gov' | 'nic' | 'youtube' | 'web';
 
 const linkRefused = (message: string) =>
   AppError.validation([{ location: 'body', path: 'url', message, code: 'custom' }]);
@@ -133,15 +133,22 @@ export const adminStreamsQuery = z
   })
   .strict();
 
-export const liveStreamItem = z.object({
+const baseItem = z.object({
   id: z.string().uuid(),
   courtId: z.string().uuid(),
   title: z.string(),
   url: z.string(),
-  kind: z.enum(['gov', 'nic', 'youtube']),
+  kind: z
+    .enum(['gov', 'nic', 'youtube', 'web'])
+    .describe("web = a link found on the court's official page (Module 17-4b)"),
   sortOrder: z.number(),
 });
-export const adminLiveStreamItem = liveStreamItem.extend({
+export const liveStreamItem = baseItem.extend({
+  platform: z.enum(['website', 'youtube']).describe('youtube → open in the YouTube app'),
+  note: z.string().nullable(),
+  label: z.string().describe('"Official live stream from <court name>"'),
+});
+export const adminLiveStreamItem = baseItem.extend({
   isActive: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -161,7 +168,7 @@ courtLiveRouter.get(
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const court = await db
       .selectFrom('courts')
-      .select('id')
+      .select(['id', 'name'])
       .where('id', '=', req.params.id)
       .executeTakeFirst();
     if (!court) throw courtMissing();
@@ -170,6 +177,7 @@ courtLiveRouter.get(
       .select(COLS)
       .where('s.court_id', '=', req.params.id)
       .where('s.is_active', '=', true)
+      .where('s.status', '=', 'active')
       .where('s.deleted_at', 'is', null)
       .orderBy('s.sort_order')
       .orderBy('s.created_at')
@@ -177,7 +185,17 @@ courtLiveRouter.get(
       .execute();
     sendList(
       res,
-      rows.map((r) => appItem(r as Row)),
+      rows.map((r) => {
+        const youtube = r.kind === 'youtube';
+        return {
+          ...appItem(r as Row),
+          platform: youtube ? ('youtube' as const) : ('website' as const),
+          note: youtube
+            ? null
+            : "Opens the court's own page. Some courts ask for your mobile number (OTP) there: that is the court's login, not Advo360's.",
+          label: `Official live stream from ${court.name}`,
+        };
+      }),
       null,
     );
   }),

@@ -27,6 +27,7 @@ import { runCourtSyncJob } from '../modules/courts/sync/run.js';
 import { countOrdersToPurge, purgeOrders } from '../modules/court-data/orders.js';
 import { runCauseListCheck } from '../modules/court-data/listings.js';
 import { startDirectoryRun } from '../modules/court-data/directory.js';
+import { runStreamDiscovery } from '../modules/court-data/stream-discovery.js';
 import { providerEnabled } from '../modules/court-data/provider/gate.js';
 import { countSearchCacheToPurge, purgeSearchCache } from '../modules/court-data/search.js';
 import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
@@ -416,6 +417,15 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
       if (!providerEnabled()) return { skipped: 'provider off' };
       return { startedRun: await startDirectoryRun('job') };
     },
+  },
+  {
+    name: 'court.live_streams',
+    description:
+      'Module 17-4b: find live-stream links on the Supreme Court / High Court official websites (no eCourtsIndia calls; robots.txt, 1 request / 3 s per site); new links added, a link failing 2 checks in a row → broken',
+    schedule: { kind: 'weekly', day: 0, at: '03:00' },
+    enabled: true,
+    destructive: false,
+    run: async () => ({ ...(await runStreamDiscovery()) }),
   },
   {
     name: 'court.cause_list',

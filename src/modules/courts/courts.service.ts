@@ -86,6 +86,7 @@ export async function listCourts(
     district: query.district,
     kind: query.kind,
     highCourtId: query.highCourtId,
+    hasLiveStream: query.hasLiveStream === 'true',
     active: true,
     after: query.cursor ? decodeCursor(query.cursor) : undefined,
     limit: query.limit,

@@ -63,6 +63,10 @@ export const listCourtsQuery = z
     district: z.string().trim().min(1).max(100).optional(),
     kind: kindList.optional(),
     highCourtId: z.string().uuid().optional(),
+    hasLiveStream: z
+      .enum(['true', 'false'])
+      .optional()
+      .describe('true = only courts with an official live-stream link (Module 17-4b)'),
     cursor: z.string().max(400).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(20),
   })

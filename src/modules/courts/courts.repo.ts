@@ -24,6 +24,7 @@ const itemQuery = (db: Executor) =>
 export type CourtItemRow = Awaited<ReturnType<typeof findCourtItemRows>>[number];
 
 export interface CourtListFilters {
+  hasLiveStream?: boolean;
   q?: string;
   state?: string;
   district?: string;
@@ -57,6 +58,12 @@ export async function listCourts(db: Executor, f: CourtListFilters) {
   if (f.state) query = query.where(sql<boolean>`lower(c.state) = lower(${f.state})`);
   if (f.district) query = query.where(sql<boolean>`lower(c.district) = lower(${f.district})`);
   if (f.kind?.length) query = query.where('c.kind', 'in', f.kind);
+  // Module 17-4b: only courts with at least one active, working live-stream link.
+  if (f.hasLiveStream) {
+    query = query.where(
+      sql<boolean>`exists (select 1 from court_live_streams ls where ls.court_id = c.id and ls.is_active and ls.status = 'active' and ls.deleted_at is null)`,
+    );
+  }
   if (f.highCourtId) {
     const id = f.highCourtId;
     query = query.where((eb) => eb.or([eb('c.id', '=', id), eb('c.parent_court_id', '=', id)]));

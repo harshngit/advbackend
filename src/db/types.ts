@@ -610,10 +610,17 @@ export interface CourtLiveStreams {
   created_at: Generated<Timestamp>;
   created_by: string | null;
   deleted_at: Timestamp | null;
+  fail_count: Generated<number>;
+  found_at: Timestamp | null;
+  found_href: string | null;
   id: Generated<string>;
   is_active: Generated<boolean>;
   kind: string;
+  last_checked_at: Timestamp | null;
   sort_order: Generated<number>;
+  source: Generated<string>;
+  source_page_url: string | null;
+  status: Generated<string>;
   title: string;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;
@@ -751,6 +758,15 @@ export interface CourtSearchCache {
   query_hash: string;
   results: Json;
   total_hits: number | null;
+}
+
+export interface CourtStreamDiscovery {
+  court_id: string;
+  error: string | null;
+  homepage_url: string | null;
+  last_run_at: Generated<Timestamp>;
+  links_found: Generated<number>;
+  status: string;
 }
 
 export interface CreditAccounts {
@@ -1742,6 +1758,7 @@ export interface DB {
   court_orders: CourtOrders;
   court_requests: CourtRequests;
   court_search_cache: CourtSearchCache;
+  court_stream_discovery: CourtStreamDiscovery;
   courtroom_judge_history: CourtroomJudgeHistory;
   courtrooms: Courtrooms;
   courts: Courts;

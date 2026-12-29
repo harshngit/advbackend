@@ -46,6 +46,7 @@ import * as courtDataSchemas from '../modules/court-data/court-data.schemas.js';
 import * as courtDataAdmin from '../modules/court-data/court-data.admin.js';
 import { todayQuery as listingsQuery } from '../modules/court-data/listings.js';
 import * as liveStreams from '../modules/court-data/live-streams.js';
+import * as streamDiscovery from '../modules/court-data/stream-discovery.js';
 import * as courtSearch from '../modules/court-data/search.js';
 import * as courtJudges from '../modules/court-data/judges.js';
 import * as courtActs from '../modules/court-data/acts.js';
@@ -859,7 +860,8 @@ registry.registerPath({
     'Any signed-in user. q: at least 2 characters; every word must appear in the name, district, ' +
     'taluka, city or state (any order, any case). state, ' +
     'district: exact, any case. kind: one or more (kind=a&kind=b or kind=a,b). highCourtId: that ' +
-    'court plus the courts directly under it. Sorted by name (A→Z); page with nextCursor.' +
+    'court plus the courts directly under it. hasLiveStream=true: only courts with an official ' +
+    'live-stream link (the Live stream picker). Sorted by name (A→Z); page with nextCursor.' +
     courtCacheNote,
   security: secured,
   request: { query: courtsSchemas.listCourtsQuery },
@@ -7012,6 +7014,29 @@ registry.registerPath({
   security: adminSecured,
   request: { ...idempotencyHeader, ...body(liveStreams.createStreamBody) },
   responses: { 201: json(liveStreams.adminLiveStreamItem, 'Added'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-live-streams/discovery',
+  tags: ADMIN,
+  summary:
+    'Live-stream discovery results per court (Supreme Court + High Courts; super, moderator)',
+  description:
+    'status found | not_found (add by hand with POST /v1/admin/court-live-streams) | blocked | ' +
+    'error | skipped | not_run | missing_court. Each link shows the official page it was found ' +
+    'on. Hide a link with PATCH /v1/admin/court-live-streams/{id} isActive=false (kept hidden).',
+  security: adminSecured,
+  responses: { 200: json(page(streamDiscovery.discoveryItem), 'Courts'), ...adminErrors() },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/court-live-streams/discovery/{courtId}/run',
+  tags: ADMIN,
+  summary: 'Re-run live-stream discovery for one court now (its official website; ₹0)',
+  description: 'Takes up to about a minute (one request every 3 s to the court site). Audited.',
+  security: adminSecured,
+  request: { params: streamDiscovery.discoveryCourtParams },
+  responses: { 200: json(streamDiscovery.discoveryItem, 'Result'), ...adminErrors(404) },
 });
 registry.registerPath({
   method: 'patch',
