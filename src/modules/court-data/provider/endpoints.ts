@@ -67,6 +67,11 @@ export const ENDPOINTS: Record<EndpointKey, EndpointDef> = {
     timeoutSec: 130,
   },
   'fir.lookup': { method: 'GET', path: re('/fir/lookup'), enabled: () => courtFlags.firPdf() },
+  'fir.requestStatus': {
+    method: 'GET',
+    path: re(`/fir/requests/${SEG}`),
+    enabled: () => courtFlags.firPdf(),
+  },
   'fir.pdf': {
     method: 'GET',
     path: new RegExp(`^${P}(?:/fir/pdf|/fir/firs/${SEG}/pdf)$`),
@@ -139,4 +144,6 @@ export const paths = {
   actsStatus: () => `${P}/acts/status`,
   firLookup: () => `${P}/fir/lookup`,
   firPdf: () => `${P}/fir/pdf`,
+  firPdfById: (firId: string) => `${P}/fir/firs/${seg(firId)}/pdf`,
+  firRequest: (id: string) => `${P}/fir/requests/${seg(id)}`,
 };

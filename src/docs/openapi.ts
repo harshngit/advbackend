@@ -50,6 +50,7 @@ import * as courtSearch from '../modules/court-data/search.js';
 import * as courtJudges from '../modules/court-data/judges.js';
 import * as courtActs from '../modules/court-data/acts.js';
 import * as orderAi from '../modules/court-data/order-ai.js';
+import * as fir from '../modules/court-data/fir.js';
 
 extendZodWithOpenApi(z);
 
@@ -7264,6 +7265,45 @@ registry.registerPath({
   security: secured,
   request: { params: orderAi.orderParams },
   responses: { 200: json(orderAi.aiSummaryResponse, 'Summary'), ...errors(400, 401, 403, 404) },
+});
+const firNote =
+  ' Advocates only (verified), only for a case linked to court data whose court record has FIR ' +
+  'details. Off unless COURT_FIR_PDF=on (422 COURT_DATA_NOT_ENABLED). Show the label.';
+registry.registerPath({
+  method: 'post',
+  path: '/v1/cases/{id}/fir/lookup',
+  tags: COURT_DATA,
+  summary: 'Check whether an FIR copy exists (free)',
+  description:
+    'Uses the FIR number / police station / year from the court record; send station, ' +
+    'stationCode or district to correct them (422 AMBIGUOUS_STATION | UNKNOWN_STATION with ' +
+    'details.candidates). No cost.' +
+    firNote,
+  security: secured,
+  request: {
+    params: fir.caseParams,
+    body: { content: { 'application/json': { schema: fir.firBody } } },
+  },
+  responses: { 200: json(fir.firView, 'FIR'), ...courtErrors(404, 422, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}/fir/pdf',
+  tags: COURT_DATA,
+  summary: 'Get the FIR copy (stored once, 5-minute link)',
+  description:
+    '200 with a signed link. If not stored yet it is bought once (counts to ' +
+    'firPdfDownloadsPerMonth, 402 PLAN_LIMIT_REACHED). 202 status fetching: it is being fetched ' +
+    'from the police portal; a push "FIR copy ready" follows. 422 FIR_NOT_IN_CASE | ' +
+    'FIR_UNAVAILABLE; 503 FIR_DAILY_LIMIT.' +
+    firNote,
+  security: secured,
+  request: { params: fir.caseParams },
+  responses: {
+    200: json(fir.firPdfResponse, 'Link'),
+    202: json(fir.firFetchingResponse, 'Being fetched'),
+    ...courtErrors(402, 404, 422, 429),
+  },
 });
 
 export function buildOpenApiDocument() {

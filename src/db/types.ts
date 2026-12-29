@@ -529,6 +529,43 @@ export interface CourtEstablishments {
   updated_at: Generated<Timestamp>;
 }
 
+export interface CourtFirDownloads {
+  case_id: string | null;
+  created_at: Generated<Timestamp>;
+  fir_id: string;
+  id: Generated<string>;
+  served_from: string;
+  user_id: string | null;
+}
+
+export interface CourtFirs {
+  created_at: Generated<Timestamp>;
+  district: string | null;
+  error: string | null;
+  fetch_request_id: string | null;
+  fetch_started_at: Timestamp | null;
+  fetched_at: Timestamp | null;
+  file_id: string | null;
+  fir_key: string;
+  fir_number: string;
+  fir_year: number | null;
+  id: Generated<string>;
+  looked_up_at: Timestamp | null;
+  lookup: Json | null;
+  lookup_status: string | null;
+  next_poll_at: Timestamp | null;
+  provider_fir_id: string | null;
+  requested_by: string | null;
+  sha256: string | null;
+  size_bytes: Int8 | null;
+  state_code: string;
+  station: string | null;
+  station_code: string | null;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  waiting_users: Generated<string[]>;
+}
+
 export interface CourtHolidays {
   applies_to: Generated<string>;
   court_id: string | null;
@@ -1694,6 +1731,8 @@ export interface DB {
   court_directory_queue: CourtDirectoryQueue;
   court_directory_runs: CourtDirectoryRuns;
   court_establishments: CourtEstablishments;
+  court_fir_downloads: CourtFirDownloads;
+  court_firs: CourtFirs;
   court_holidays: CourtHolidays;
   court_listing_checks: CourtListingChecks;
   court_listings: CourtListings;

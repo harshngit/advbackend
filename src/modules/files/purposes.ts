@@ -64,6 +64,13 @@ export const PURPOSES = {
     countsTowardQuota: false,
     bucket: 'main',
   },
+  /** Module 17-9: an FIR PDF true copy, written by the server only (bought once, shared). */
+  fir_pdf: {
+    mimes: { [PDF]: { maxBytes: 25 * MB } },
+    uploaders: 'system',
+    countsTowardQuota: false,
+    bucket: 'main',
+  },
   /** Module 16c: a group chat's photo; read by the group's members (files/access.ts). */
   chat_group_photo: {
     mimes: each(IMAGES, { maxBytes: 5 * MB }),

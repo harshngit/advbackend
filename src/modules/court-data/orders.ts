@@ -227,7 +227,7 @@ const fileCols = [
 ] as const;
 
 /** The stored PDF when it is still there and whole (size matches), else null. */
-async function storedPdf(fileId: string | null) {
+export async function storedPdf(fileId: string | null) {
   if (!fileId) return null;
   const f = await db
     .selectFrom('files')
@@ -241,7 +241,10 @@ async function storedPdf(fileId: string | null) {
 }
 
 /** Writes the PDF once into our storage (files row, purpose court_order, no owner). */
-async function savePdf(bytes: Buffer): Promise<{ id: string; sha256: string }> {
+export async function savePdf(
+  bytes: Buffer,
+  purpose: 'court_order' | 'fir_pdf' = 'court_order',
+): Promise<{ id: string; sha256: string }> {
   await storage.checkCapacity(bytes.length);
   const id = uuidv7();
   const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -249,7 +252,7 @@ async function savePdf(bytes: Buffer): Promise<{ id: string; sha256: string }> {
   const file: storage.StoredFile = {
     id,
     bucket: 'main',
-    key: `court_order/${id}/${id}`,
+    key: `${purpose}/${id}/${id}`,
     mime: 'application/pdf',
     sizeBytes: bytes.length,
     sha256,
@@ -267,7 +270,7 @@ async function savePdf(bytes: Buffer): Promise<{ id: string; sha256: string }> {
       mime: file.mime,
       size_bytes: bytes.length,
       sha256,
-      purpose: 'court_order',
+      purpose,
       upload_status: 'uploaded',
       scan_status: 'clean',
       encrypted: enc.encrypted,
@@ -278,7 +281,7 @@ async function savePdf(bytes: Buffer): Promise<{ id: string; sha256: string }> {
   return { id, sha256 };
 }
 
-const isPdf = (b: Buffer) => b.length > 4 && b.subarray(0, 5).toString('latin1') === '%PDF-';
+export const isPdf = (b: Buffer) => b.length > 4 && b.subarray(0, 5).toString('latin1') === '%PDF-';
 
 /** The certified PDF bytes (and markdown) out of a provider answer; null = no PDF in it. */
 function pdfFrom(source: 'order-md' | 'order', r: { data: unknown; bytes?: Buffer }) {

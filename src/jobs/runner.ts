@@ -18,6 +18,7 @@ import { runCourtAutoSync } from '../modules/court-data/sync.job.js';
 import { providerEnabled } from '../modules/court-data/provider/gate.js';
 import { directoryTick } from '../modules/court-data/directory.js';
 import { processOrderAi } from '../modules/court-data/order-ai.js';
+import { pollFirFetches } from '../modules/court-data/fir.js';
 
 /**
  * Background job runner inside the API process (plans/09-notifications.md §2). PM2 runs one
@@ -166,6 +167,13 @@ export async function courtOrderAiTick() {
   return withLock('court-order-ai', 8 * 60_000, () => processOrderAi());
 }
 
+/** Module 17-9: FIR copies being fetched from the police portal (COURT_FIR_PDF=on), every 30 s. */
+export async function courtFirTick() {
+  if (!courtFlags.firPdf() || !providerEnabled())
+    return { ran: false as const, reason: 'off' as const };
+  return withLock('court-fir', 5 * 60_000, () => pollFirFetches());
+}
+
 export async function deliveriesTick() {
   return withLock('deliveries', 30_000, () => runDeliveriesTick());
 }
@@ -235,6 +243,7 @@ export function startRunner(): void {
   every(COURT_SYNC_EVERY_MS, 'court-sync', courtSyncTick);
   every(60_000, 'court-directory', courtDirectoryTick);
   every(30_000, 'court-order-ai', courtOrderAiTick);
+  every(30_000, 'court-fir', courtFirTick);
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {
     running = remindersTick().catch((err: unknown) =>

@@ -50,6 +50,7 @@ export const COURT_DATA_PRICES = {
   // Later options (behind flags).
   'order.ai': { payg: 750, subscription: 250 },
   'fir.lookup': FREE,
+  'fir.requestStatus': FREE,
   'fir.pdf': { payg: 500, subscription: 150 },
 } as const satisfies Record<string, EndpointPrice>;
 
