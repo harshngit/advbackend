@@ -7140,6 +7140,21 @@ registry.registerPath({
   },
 });
 registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/court-directory/complexes/{id}/courtrooms',
+  tags: ADMIN,
+  summary: "One complex's courtrooms with judge names + judge history (super, moderator)",
+  description:
+    'Read-only, no cost (from our saved directory). includeInactive=true also lists courtrooms ' +
+    'no longer on eCourts. history: newest first, to = null means sitting now.',
+  security: adminSecured,
+  request: { params: courtJudges.complexParams, query: courtJudges.courtroomsQuery },
+  responses: {
+    200: json(courtJudges.adminCourtroomsResponse, 'Courtrooms'),
+    ...adminErrors(404),
+  },
+});
+registry.registerPath({
   method: 'post',
   path: '/v1/admin/court-directory/sync',
   tags: ADMIN,

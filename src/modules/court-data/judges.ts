@@ -18,6 +18,7 @@ import {
   refreshCourtIfStale,
   startDirectoryRun,
   JUDGE_NOT_LISTED,
+  splitJudges,
 } from './directory.js';
 import { CourtProviderError, providerEnabled, providerFailed } from './provider/gate.js';
 import { COURT_SOURCE_LABEL } from './snapshot.js';
@@ -171,9 +172,11 @@ export async function caseJudges(userId: string, caseId: string) {
     if (r) courtroom = { ...roomItem(r), lastSyncedAt: iso(r.last_synced_at) };
   }
   const seen = new Set<string>();
+  // eCourts sends "-" / "NA" for no judge: those are dropped (shown as "Judge not listed").
+  const caseJudgeNames = [...new Set(d.judges.flatMap((j) => splitJudges(j)))];
   const hearingJudges = d.hearings
-    .filter((h) => h.judge)
-    .map((h) => ({ date: h.date, judge: h.judge! }))
+    .filter((h) => h.judge && splitJudges(h.judge).length > 0)
+    .map((h) => ({ date: h.date, judge: h.judge!.trim() }))
     .filter((h) => {
       const k = `${h.date}|${h.judge}`;
       if (seen.has(k)) return false;
@@ -183,8 +186,8 @@ export async function caseJudges(userId: string, caseId: string) {
     .sort((a, b) => (b.date ?? '').localeCompare(a.date ?? ''));
   return {
     cnr: snap.cnr,
-    caseJudges: d.judges,
-    caseJudgeLabel: label(d.judges),
+    caseJudges: caseJudgeNames,
+    caseJudgeLabel: label(caseJudgeNames),
     hearingJudges,
     courtroom,
     lastSyncedAt: snap.fetchedAt.toISOString(),
@@ -434,6 +437,74 @@ adminDirectoryRouter.post(
   }),
 );
 
+export const courtroomsQuery = z
+  .object({ includeInactive: z.enum(['true', 'false']).default('false') })
+  .strict();
+
+/** Admin: one complex's courtrooms with judge names (current + recent history). Read-only. */
+export async function complexCourtrooms(id: string, includeInactive: boolean) {
+  const complex = await complexById(id);
+  let q = db
+    .selectFrom('courtrooms as r')
+    .select([
+      'r.id',
+      'r.court_no',
+      'r.court_name',
+      'r.court_division',
+      'r.judge_names',
+      'r.is_active',
+      'r.last_seen_at',
+      'r.updated_at',
+    ])
+    .where('r.complex_ext_id', '=', id);
+  if (!includeInactive) q = q.where('r.is_active', '=', true);
+  const rooms = await q
+    .orderBy(roomOrder, (ob) => ob.asc().nullsLast())
+    .orderBy('r.court_no')
+    .execute();
+  const history = rooms.length
+    ? await db
+        .selectFrom('courtroom_judge_history')
+        .select(['courtroom_id', 'judge_names', 'seen_from', 'seen_to'])
+        .where(
+          'courtroom_id',
+          'in',
+          rooms.map((r) => r.id),
+        )
+        .orderBy('seen_from', 'desc')
+        .execute()
+    : [];
+  return {
+    complex,
+    source: COURT_SOURCE_LABEL,
+    courtrooms: rooms.map((r) => ({
+      ...roomItem(r),
+      isActive: r.is_active,
+      lastSeenAt: iso(r.last_seen_at),
+      updatedAt: iso(r.updated_at),
+      history: history
+        .filter((h) => h.courtroom_id === r.id)
+        .slice(0, 10)
+        .map((h) => ({
+          judges: h.judge_names,
+          judgeLabel: label(h.judge_names),
+          from: iso(h.seen_from),
+          to: iso(h.seen_to),
+        })),
+    })),
+  };
+}
+
+adminDirectoryRouter.get(
+  '/court-directory/complexes/:id/courtrooms',
+  ...editors,
+  validate({ params: complexParams, query: courtroomsQuery }),
+  asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    const f = req.query as unknown as z.infer<typeof courtroomsQuery>;
+    sendResource(res, await complexCourtrooms(req.params.id, f.includeInactive === 'true'));
+  }),
+);
+
 export async function directoryStatus() {
   const run = await db
     .selectFrom('court_directory_runs')
@@ -572,4 +643,24 @@ export const directoryStatusResponse = z.object({
     withErrors: count,
   }),
   courtrooms: z.object({ total: count, withJudge: count, judgeNotListed: count }),
+});
+
+export const adminCourtroomsResponse = z.object({
+  complex: complexItem,
+  source: z.string(),
+  courtrooms: z.array(
+    courtroomItem.extend({
+      isActive: z.boolean(),
+      lastSeenAt: z.string().nullable(),
+      updatedAt: z.string().nullable(),
+      history: z.array(
+        z.object({
+          judges: z.array(z.string()),
+          judgeLabel: z.string(),
+          from: z.string().nullable(),
+          to: z.string().nullable().describe('null = sitting now'),
+        }),
+      ),
+    }),
+  ),
 });

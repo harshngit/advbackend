@@ -182,6 +182,39 @@ describe('17-6 judges + court directory', () => {
       (await db.selectFrom('court_complexes_ext').select('court_id').executeTakeFirstOrThrow())
         .court_id,
     ).toBe(other.id);
+    const rooms = await request(app)
+      .get(`/v1/admin/court-directory/complexes/${id}/courtrooms`)
+      .set(bearer(mod));
+    expect(rooms.status).toBe(200);
+    expect(rooms.body.complex.id).toBe(id);
+    expect(rooms.body.courtrooms).toHaveLength(3);
+    expect(rooms.body.courtrooms.filter((r: { judges: string[] }) => r.judges.length)).toHaveLength(
+      2,
+    );
+    expect(rooms.body.courtrooms[0]).toMatchObject({ isActive: true, history: expect.any(Array) });
+    expect(
+      rooms.body.courtrooms.some(
+        (r: { judgeLabel: string }) => r.judgeLabel === 'Judge not listed',
+      ),
+    ).toBe(true);
+    expect(
+      (
+        await request(app)
+          .get(`/v1/admin/court-directory/complexes/${randomUUID()}/courtrooms`)
+          .set(bearer(mod))
+      ).status,
+    ).toBe(404);
+    expect(
+      (await request(app).get(`/v1/admin/court-directory/complexes/${id}/courtrooms`)).status,
+    ).toBe(401);
+    const ver = (await signedInAdmin(app, ['verifier'])).accessToken;
+    expect(
+      (
+        await request(app)
+          .get(`/v1/admin/court-directory/complexes/${id}/courtrooms`)
+          .set(bearer(ver))
+      ).status,
+    ).toBe(403);
     const status = await request(app).get('/v1/admin/court-directory/status').set(bearer(mod));
     expect(status.body).toMatchObject({
       providerEnabled: true,
@@ -240,6 +273,16 @@ describe('17-6 judges + court directory', () => {
       hearingJudges: [{ date: '2016-01-05', judge: 'CMM' }],
       courtroom: { courtNo: '2', judges: ['MS B RAO', 'SHRI C DEV'] },
     });
+    // eCourts "-" placeholder (seen live) → no judge, label "Judge not listed".
+    await db
+      .updateTable('court_case_snapshots')
+      .set({ data: sql`jsonb_set(data, '{judges}', '["-"]')` })
+      .where('cnr', '=', 'DLND020047882015')
+      .execute();
+    const dash = await request(app)
+      .get(`/v1/cases/${link.body.caseId}/court-judges`)
+      .set(bearer(a.token));
+    expect(dash.body).toMatchObject({ caseJudges: [], caseJudgeLabel: 'Judge not listed' });
     const other = await advocate();
     expect(
       (
