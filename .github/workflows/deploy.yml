@@ -10,7 +10,79 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The full test suite on Linux / Node 22 against fresh Postgres (PostGIS) + Redis.
+  # Same env as local tests (tests/test-env.ts): no real keys, SMS / email providers = log,
+  # court data provider = none (default). Deploy runs only when this job passes.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: advocatesos
+          POSTGRES_PASSWORD: advocatesos
+          POSTGRES_DB: advocatesos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U advocatesos -d advocatesos_test"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 20
+    env:
+      TEST_DATABASE_URL: postgres://advocatesos:advocatesos@localhost:5432/advocatesos_test
+      TEST_REDIS_URL: redis://localhost:6379/1
+      COURT_DATA_PROVIDER: none
+      SMS_PRIMARY_PROVIDER: log
+      EMAIL_PROVIDER: log
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund --loglevel=error
+
+      - name: Test database extensions (as docker/postgres/20-init-test-db.sql)
+        run: |
+          PGPASSWORD=advocatesos psql -h localhost -U advocatesos -d advocatesos_test -v ON_ERROR_STOP=1 \
+            -c 'CREATE EXTENSION IF NOT EXISTS postgis;' -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto;'
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build
+        run: npm run build
+
+      # Vitest exits non-zero on any failed test or unhandled error; the check below also refuses
+      # skipped / todo tests, so a green run means 0 failed / 0 skipped / 0 unhandled.
+      - name: Test (full suite)
+        run: npx vitest run --reporter=default --reporter=json --outputFile=vitest-results.json
+
+      - name: Check 0 failed / 0 skipped
+        if: always()
+        run: |
+          node -e '
+            const r = JSON.parse(require("fs").readFileSync("vitest-results.json", "utf8"));
+            const skipped = r.numPendingTests + r.numTodoTests;
+            console.log(`tests ${r.numTotalTests}: passed ${r.numPassedTests}, failed ${r.numFailedTests}, skipped ${skipped}; files failed ${r.numFailedTestSuites}`);
+            if (!r.success || r.numFailedTests || r.numFailedTestSuites || skipped) process.exit(1);
+          '
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
