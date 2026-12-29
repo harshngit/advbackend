@@ -76,6 +76,19 @@ jobs:
         run: |
           node -e '
             const r = JSON.parse(require("fs").readFileSync("vitest-results.json", "utf8"));
+            // Each failed test as an annotation (file, test name, first lines of the error).
+            let n = 0;
+            for (const f of r.testResults) {
+              const file = f.name.replace(process.cwd() + "/", "");
+              if (f.status === "failed" && !f.assertionResults.some((a) => a.status === "failed")) {
+                console.log(`::error file=${file}::${(f.message || "file failed").replace(/\s+/g, " ").slice(0, 900)}`);
+              }
+              for (const a of f.assertionResults) {
+                if (a.status !== "failed" || n++ >= 40) continue;
+                const msg = (a.failureMessages || []).join(" ").replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ").slice(0, 900);
+                console.log(`::error file=${file},title=${a.fullName.slice(0, 150).replace(/[,:]/g, " ")}::${msg}`);
+              }
+            }
             const skipped = r.numPendingTests + r.numTodoTests;
             console.log(`tests ${r.numTotalTests}: passed ${r.numPassedTests}, failed ${r.numFailedTests}, skipped ${skipped}; files failed ${r.numFailedTestSuites}`);
             if (!r.success || r.numFailedTests || r.numFailedTestSuites || skipped) process.exit(1);
