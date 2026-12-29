@@ -126,7 +126,7 @@ export const COURT_WEBSITES: CourtWebsite[] = [
     courtState: 'Kerala',
     kind: 'high_court',
     match: /kerala/i,
-    homepageUrl: 'https://hckerala.gov.in',
+    homepageUrl: 'https://highcourt.kerala.gov.in',
   },
   {
     key: 'mp',

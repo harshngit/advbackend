@@ -141,6 +141,69 @@ describe('17-4 official live-stream links', () => {
     ]);
   });
 
+  it('link types: vc_link / display_board, ?type= filter; allahabadhighcourt.in only as vc_link', async () => {
+    const courtId = await insertDelhiCourt();
+    const mod = await admin();
+    const vc = await create(mod, {
+      courtId,
+      title: 'Daily Webex links',
+      url: 'https://www.allahabadhighcourt.in/mngt/webexdetails.jsp',
+      type: 'vc_link',
+    });
+    expect(vc.status).toBe(201);
+    expect(vc.body).toMatchObject({ type: 'vc_link', kind: 'web' });
+    const asLive = await create(mod, {
+      courtId,
+      title: 'Watch',
+      url: 'https://www.allahabadhighcourt.in/live',
+    });
+    expect(asLive.status).toBe(400);
+    expect(fieldPaths(asLive)).toEqual(['url']);
+    const board = await create(mod, {
+      courtId,
+      title: 'Display board',
+      url: 'https://aphc.gov.in/Hcdbs/online_board.jsp',
+      type: 'display_board',
+    });
+    expect(board.body.type).toBe('display_board');
+    const live = await create(mod, {
+      courtId,
+      title: 'Live',
+      url: 'https://delhihighcourt.nic.in/live',
+    });
+    expect(live.body.type).toBe('live_stream');
+    const badType = await create(mod, {
+      courtId,
+      title: 'X',
+      url: 'https://a.gov.in/x',
+      type: 'tv',
+    });
+    expect(fieldPaths(badType)).toEqual(['type']);
+    const switchType = await request(app)
+      .patch(`/v1/admin/court-live-streams/${vc.body.id}`)
+      .set(bearer(mod))
+      .send({ type: 'live_stream' });
+    expect(switchType.status).toBe(400);
+
+    const a = await person(app, 'advocate', 'Adv Types');
+    await setAdvocateStatus(a.id, 'verified');
+    const all = await request(app).get(`/v1/courts/${courtId}/live-streams`).set(bearer(a.token));
+    expect(all.body.items.map((i: { type: string }) => i.type).sort()).toEqual([
+      'display_board',
+      'live_stream',
+      'vc_link',
+    ]);
+    const onlyVc = await request(app)
+      .get(`/v1/courts/${courtId}/live-streams?type=vc_link`)
+      .set(bearer(a.token));
+    expect(onlyVc.body.items).toHaveLength(1);
+    expect(onlyVc.body.items[0]).toMatchObject({ type: 'vc_link', platform: 'website' });
+    expect(
+      (await request(app).get(`/v1/courts/${courtId}/live-streams?type=tv`).set(bearer(a.token)))
+        .status,
+    ).toBe(400);
+  });
+
   it('validation, roles and 401 / 403 / 404', async () => {
     const courtId = await insertDelhiCourt();
     const mod = await admin();

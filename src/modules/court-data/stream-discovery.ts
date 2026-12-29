@@ -1,3 +1,5 @@
+import { constants as cryptoConstants } from 'node:crypto';
+import https from 'node:https';
 import { Router, type Request, type Response } from 'express';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -27,6 +29,27 @@ const YOUTUBE = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'you
 const MAX_LINKS_PER_PAGE = 5;
 const MAX_LISTING_LINKS = 30;
 export const BROKEN_AFTER = 2;
+/** Not a stream: rules / notices / one-off events / documents. */
+const NOISE_RE =
+  /\b(?:rules?|notice|notification|invitation|reference|ceremony|farewell|obituary|swearing|oath|download|gazette|inaugura\w*|flag|guidelines?|sop|circular)\b/i;
+const DOC_RE = /\.(?:pdf|docx?|xlsx?|jpe?g|png|zip)(?:$|[?#])/i;
+const MAX_TITLE_FOR_STREAM = 80;
+/** Listing pages of a High Court also show its district courts' channels (e.g. Gujarat). */
+const DISTRICT_RE = /\b(?:district|sessions|city civil)\b/i;
+/** A YouTube channel (the court's stream page), not a single past video / event. */
+const youtubeChannel = (url: string) =>
+  /^\/(?:@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)/.test(new URL(url).pathname);
+/** Why a found link is not a stream link, or null when it may be one. */
+export function noiseReason(text: string, href: string, finalUrl = href): string | null {
+  if (DOC_RE.test(href) || DOC_RE.test(finalUrl)) return 'a document, not a stream';
+  if (NOISE_RE.test(text)) return 'a notice / rules / one-off event';
+  if (DISTRICT_RE.test(text)) return 'a district court stream, not this court';
+  if (text.length > MAX_TITLE_FOR_STREAM) return 'a notice (long title)';
+  if (YOUTUBE.has(new URL(finalUrl).hostname.toLowerCase()) && !youtubeChannel(finalUrl)) {
+    return 'a single YouTube video, not a channel';
+  }
+  return null;
+}
 
 // --- HTTP (replaceable in tests) -----------------------------------------------------------------
 export interface Fetched {
@@ -39,12 +62,81 @@ export interface Fetched {
 }
 type Fetcher = (url: string, readBody: boolean) => Promise<Fetched>;
 
-const realFetch: Fetcher = async (url, readBody) => {
-  const res = await fetch(url, {
-    redirect: 'follow',
-    headers: { 'user-agent': USER_AGENT, accept: 'text/html,*/*;q=0.5' },
-    signal: AbortSignal.timeout(streamTiming.timeoutMs),
+/**
+ * Some court servers still use old TLS renegotiation, which Node refuses by default (e.g.
+ * bombayhighcourt.gov.in). Only for that exact error we retry with legacy renegotiation allowed;
+ * certificates are still verified (a broken chain is never accepted).
+ */
+const legacyAgent = new https.Agent({
+  secureOptions: cryptoConstants.SSL_OP_LEGACY_SERVER_CONNECT,
+  keepAlive: false,
+});
+function legacyFetch(url: string, readBody: boolean, hops = 0): Promise<Fetched> {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = https.get(
+      u,
+      {
+        agent: legacyAgent,
+        headers: { 'user-agent': USER_AGENT, accept: 'text/html,*/*;q=0.5' },
+        timeout: streamTiming.timeoutMs,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const loc = res.headers.location;
+        if (status >= 300 && status < 400 && loc && hops < 5) {
+          res.resume();
+          const next = new URL(loc, u);
+          // Old servers bounce through http:// (bombayhighcourt.gov.in → http://…/bhc/): stay on https.
+          if (next.protocol === 'http:' && next.hostname === u.hostname) next.protocol = 'https:';
+          if (next.protocol !== 'https:') {
+            resolve({ status, url: next.toString(), contentType: '', text: null });
+            return;
+          }
+          legacyFetch(next.toString(), readBody, hops + 1).then(resolve, reject);
+          return;
+        }
+        const contentType = String(res.headers['content-type'] ?? '');
+        if (!readBody || !/html|text\/plain/i.test(contentType)) {
+          res.destroy();
+          resolve({ status, url: u.toString(), contentType, text: null });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on('data', (c: Buffer) => {
+          size += c.length;
+          if (size <= 2_000_000) chunks.push(c);
+        });
+        res.on('end', () =>
+          resolve({
+            status,
+            url: u.toString(),
+            contentType,
+            text: Buffer.concat(chunks).toString('utf8'),
+          }),
+        );
+        res.on('error', reject);
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
   });
+}
+
+const realFetch: Fetcher = async (url, readBody) => {
+  let res: globalThis.Response;
+  try {
+    res = await fetch(url, {
+      redirect: 'follow',
+      headers: { 'user-agent': USER_AGENT, accept: 'text/html,*/*;q=0.5' },
+      signal: AbortSignal.timeout(streamTiming.timeoutMs),
+    });
+  } catch (err) {
+    const code = (err as { cause?: { code?: string } }).cause?.code;
+    if (code === 'ERR_SSL_UNSAFE_LEGACY_RENEGOTIATION_DISABLED') return legacyFetch(url, readBody);
+    throw err;
+  }
   const contentType = res.headers.get('content-type') ?? '';
   let text: string | null = null;
   if (readBody && /html|text\/plain/i.test(contentType)) {
@@ -203,6 +295,8 @@ export interface CourtResult {
   /** Links on the official page that failed their check (href → reason). */
   failed: { href: string; reason: string }[];
   rejected: { href: string; reason: string }[];
+  /** On the official page but not a stream (removed when stored before). */
+  filtered: string[];
   error: string | null;
 }
 
@@ -262,6 +356,7 @@ export async function discoverCourt(
     links: [],
     failed: [],
     rejected: [],
+    filtered: [],
     error: null,
   };
   if (!homepageUrl || !isOfficialHost(new URL(homepageUrl).hostname)) {
@@ -285,10 +380,19 @@ export async function discoverCourt(
   const candidates = pageLinks(home.text, homeUrl)
     .filter((l) => isLive(l) || (isYoutube(l.href) && LIVE_RE.test(l.text)))
     .filter((l) => (seen.has(l.href) ? false : (seen.add(l.href), true)))
+    .filter((l) => {
+      const why = noiseReason(l.text, l.href);
+      if (why) res.filtered.push(l.href);
+      return !why;
+    })
     .slice(0, MAX_LINKS_PER_PAGE);
 
   const urls = new Set<string>();
   const add = (l: FoundLink) => {
+    if (noiseReason(l.title, l.href, l.url)) {
+      res.filtered.push(l.href);
+      return;
+    }
     if (!urls.has(l.url)) {
       urls.add(l.url);
       res.links.push(l);
@@ -392,6 +496,17 @@ async function save(courtId: string, homepageUrl: string, r: CourtResult) {
               updated_at: now,
             }),
         )
+        .execute();
+    }
+    // Stored before but not a stream by today's rules (rules PDF, notice, one-off video) → removed.
+    if (r.filtered.length) {
+      await trx
+        .updateTable('court_live_streams')
+        .set({ deleted_at: now, updated_at: now })
+        .where('court_id', '=', courtId)
+        .where('source', '=', 'discovered')
+        .where('found_href', 'in', r.filtered)
+        .where('deleted_at', 'is', null)
         .execute();
     }
     // A known link that failed this check: two in a row → broken.
@@ -511,14 +626,15 @@ export async function runStreamDiscovery() {
   };
 }
 
-/** After a deploy: the first ever run (nothing recorded yet). */
+/** When the finding rules last changed: a deploy re-runs discovery once if no run is newer. */
+export const DISCOVERY_RULES_AT = new Date('2026-12-29T10:50:00Z');
+/** After a deploy: run now when never run, or when every run is older than the current rules. */
 export async function runStreamDiscoveryIfNeverRun() {
-  const any = await db
+  const last = await db
     .selectFrom('court_stream_discovery')
-    .select('court_id')
-    .limit(1)
+    .select((eb) => eb.fn.max('last_run_at').as('at'))
     .executeTakeFirst();
-  if (any) return { ran: false as const };
+  if (last?.at && new Date(last.at) >= DISCOVERY_RULES_AT) return { ran: false as const };
   return { ran: true as const, ...(await runStreamDiscovery()) };
 }
 
@@ -555,6 +671,7 @@ async function discoveryItems(courtId?: string) {
           'title',
           'url',
           'kind',
+          'link_type',
           'source',
           'status',
           'is_active',
@@ -585,6 +702,7 @@ async function discoveryItems(courtId?: string) {
           title: l.title,
           url: l.url,
           platform: l.kind === 'youtube' ? ('youtube' as const) : ('website' as const),
+          type: l.link_type as 'live_stream' | 'vc_link' | 'display_board',
           source: l.source as 'admin' | 'discovered',
           status: l.status as 'active' | 'broken',
           isActive: l.is_active,
@@ -651,6 +769,7 @@ export const discoveryItem = z.object({
       title: z.string(),
       url: z.string(),
       platform: z.enum(['website', 'youtube']),
+      type: z.enum(['live_stream', 'vc_link', 'display_board']),
       source: z.enum(['admin', 'discovered']),
       status: z.enum(['active', 'broken']).describe('broken = failed 2 checks in a row'),
       isActive: z.boolean().describe('false = hidden by an admin (PATCH isActive=false)'),

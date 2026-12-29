@@ -6986,11 +6986,13 @@ registry.registerPath({
   tags: COURT_DATA,
   summary: "A court's official live-stream links (advocates)",
   description:
-    'Active links in admin order. kind = gov | nic | youtube. Open the url in the browser / ' +
-    'YouTube app. Verified advocates only (client → 403). 404 unknown court.' +
+    'Active links in admin order. type: live_stream → "Watch live", vc_link → "Join hearing ' +
+    '(VC)", display_board → "Live case status"; filter with ?type=. platform youtube → YouTube ' +
+    'app, website → browser. Show label + note. Verified advocates only (client → 403). 404 ' +
+    'unknown court.' +
     liveNote,
   security: secured,
-  request: { params: liveStreams.courtParams },
+  request: { params: liveStreams.courtParams, query: liveStreams.courtStreamsQuery },
   responses: {
     200: json(page(liveStreams.liveStreamItem), 'Links'),
     ...errors(400, 401, 403, 404),

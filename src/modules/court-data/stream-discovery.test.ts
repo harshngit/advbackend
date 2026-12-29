@@ -9,6 +9,7 @@ import { COURT_WEBSITES } from '../../config/court-websites.js';
 import { db } from '../../db/kysely.js';
 import { PERIODIC_JOBS } from '../../jobs/jobs.js';
 import {
+  noiseReason,
   parseRobots,
   runForCourt,
   setStreamFetcherForTests,
@@ -104,6 +105,46 @@ describe('17-4b live-stream link discovery', () => {
     // Weekly re-run: same link, no duplicate.
     await runForCourt(BOMBAY);
     expect(await db.selectFrom('court_live_streams').select('id').execute()).toHaveLength(1);
+  });
+
+  it('drops rules PDFs, notices and single past videos; a stored one is removed on the next run', async () => {
+    const id = await court('High Court of Delhi', 'Delhi');
+    pages['https://delhihighcourt.nic.in/'] = html(
+      '<a href="/web/live-streaming">Live Streaming</a>' +
+        '<a href="/files/live_streaming_rules.pdf">Download Live Streaming Rules</a>' +
+        '<a href="https://www.youtube.com/live/abc123">Live streaming of Full Court Reference to bid farewell</a>' +
+        '<a href="https://www.youtube.com/@dhc-official">Live Streaming on YouTube</a>',
+    );
+    pages['https://delhihighcourt.nic.in/web/live-streaming'] = { status: 200 };
+    pages['https://www.youtube.com/@dhc-official'] = { status: 200 };
+    // A noisy row stored by the first (older) rules.
+    await db
+      .insertInto('court_live_streams')
+      .values({
+        court_id: id,
+        title: 'Live Streaming Rules',
+        url: 'https://delhihighcourt.nic.in/files/live_streaming_rules.pdf',
+        kind: 'nic',
+        source: 'discovered',
+        found_href: 'https://delhihighcourt.nic.in/files/live_streaming_rules.pdf',
+      })
+      .execute();
+    expect(await runForCourt(DELHI)).toMatchObject({ status: 'found', links: 2 });
+    const live = await db
+      .selectFrom('court_live_streams')
+      .select('url')
+      .where('deleted_at', 'is', null)
+      .orderBy('url')
+      .execute();
+    expect(live.map((r) => r.url)).toEqual([
+      'https://delhihighcourt.nic.in/web/live-streaming',
+      'https://www.youtube.com/@dhc-official',
+    ]);
+    expect(calls).not.toContain('https://delhihighcourt.nic.in/files/live_streaming_rules.pdf');
+    expect(noiseReason('Youtube Channel', 'https://www.youtube.com/channel/UCx')).toBeNull();
+    expect(noiseReason('Live', 'https://www.youtube.com/watch?v=1')).toContain(
+      'single YouTube video',
+    );
   });
 
   it('robots.txt disallow → blocked, homepage never fetched; parser picks our group', async () => {

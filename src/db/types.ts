@@ -617,6 +617,7 @@ export interface CourtLiveStreams {
   is_active: Generated<boolean>;
   kind: string;
   last_checked_at: Timestamp | null;
+  link_type: Generated<string>;
   sort_order: Generated<number>;
   source: Generated<string>;
   source_page_url: string | null;

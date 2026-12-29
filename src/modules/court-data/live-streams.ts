@@ -19,13 +19,25 @@ import { insertAudit } from '../audit/audit.repo.js';
  *   GET / POST /v1/admin/court-live-streams, PATCH / DELETE /v1/admin/court-live-streams/:id
  */
 const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be']);
+/** live_stream = "Watch live"; vc_link = "Join hearing (VC)"; display_board = "Live case status". */
+export const LINK_TYPES = ['live_stream', 'vc_link', 'display_board'] as const;
+export type LinkType = (typeof LINK_TYPES)[number];
+/**
+ * The one exception to gov.in / nic.in: Allahabad HC's own site (allahabadhighcourt.in), for its
+ * daily Webex page (vc_link only).
+ */
+const VC_LINK_HOSTS = new Set(['allahabadhighcourt.in', 'www.allahabadhighcourt.in']);
 export type StreamKind = 'gov' | 'nic' | 'youtube' | 'web';
 
 const linkRefused = (message: string) =>
   AppError.validation([{ location: 'body', path: 'url', message, code: 'custom' }]);
 
 /** The kind of an allowed link, or a 400 naming why it is refused. */
-export function streamKind(raw: string, officialYoutube: boolean): StreamKind {
+export function streamKind(
+  raw: string,
+  officialYoutube: boolean,
+  linkType: LinkType = 'live_stream',
+): StreamKind {
   let u: URL;
   try {
     u = new URL(raw);
@@ -38,6 +50,7 @@ export function streamKind(raw: string, officialYoutube: boolean): StreamKind {
   const host = u.hostname.toLowerCase();
   if (host.endsWith('.gov.in')) return 'gov';
   if (host.endsWith('.nic.in')) return 'nic';
+  if (linkType === 'vc_link' && VC_LINK_HOSTS.has(host)) return 'web';
   if (YOUTUBE_HOSTS.has(host)) {
     if (!officialYoutube) {
       throw linkRefused(
@@ -57,6 +70,7 @@ const COLS = [
   's.title',
   's.url',
   's.kind',
+  's.link_type',
   's.is_active',
   's.sort_order',
   's.created_at',
@@ -69,6 +83,7 @@ const RET = [
   'title',
   'url',
   'kind',
+  'link_type',
   'is_active',
   'sort_order',
   'created_at',
@@ -81,6 +96,7 @@ type Row = {
   title: string;
   url: string;
   kind: string;
+  link_type: string;
   is_active: boolean;
   sort_order: number;
   created_at: Date;
@@ -93,6 +109,7 @@ const appItem = (r: Row) => ({
   title: r.title,
   url: r.url,
   kind: r.kind as StreamKind,
+  type: r.link_type as LinkType,
   sortOrder: r.sort_order,
 });
 const adminItem = (r: Row) => ({
@@ -104,6 +121,7 @@ const adminItem = (r: Row) => ({
 
 // --- Schemas ------------------------------------------------------------------------------------
 export const courtParams = z.object({ id: z.string().uuid() }).strict();
+export const courtStreamsQuery = z.object({ type: z.enum(LINK_TYPES).optional() }).strict();
 export const streamParams = z.object({ id: z.string().uuid() }).strict();
 const title = z.string().trim().min(1).max(120);
 const url = z.string().trim().min(1).max(500);
@@ -114,6 +132,7 @@ export const createStreamBody = exactObject({
   sortOrder: z.number().int().min(0).max(1000).optional(),
   isActive: z.boolean().optional(),
   officialYoutube: z.boolean().optional(),
+  type: z.enum(LINK_TYPES).default('live_stream'),
 });
 export const updateStreamBody = exactObject(
   {
@@ -122,6 +141,7 @@ export const updateStreamBody = exactObject(
     sortOrder: z.number().int().min(0).max(1000).optional(),
     isActive: z.boolean().optional(),
     officialYoutube: z.boolean().optional(),
+    type: z.enum(LINK_TYPES).optional(),
   },
   { atLeastOne: true },
 );
@@ -141,6 +161,12 @@ const baseItem = z.object({
   kind: z
     .enum(['gov', 'nic', 'youtube', 'web'])
     .describe("web = a link found on the court's official page (Module 17-4b)"),
+  type: z
+    .enum(LINK_TYPES)
+    .describe(
+      'live_stream → "Watch live"; vc_link → "Join hearing (VC)" (Webex / Zoom); ' +
+        'display_board → "Live case status"',
+    ),
   sortOrder: z.number(),
 });
 export const liveStreamItem = baseItem.extend({
@@ -164,8 +190,9 @@ courtLiveRouter.get(
   '/:id/live-streams',
   authenticate(),
   allow(['advocate'], { verified: true }),
-  validate({ params: courtParams }),
+  validate({ params: courtParams, query: courtStreamsQuery }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
+    const { type } = req.query as z.infer<typeof courtStreamsQuery>;
     const court = await db
       .selectFrom('courts')
       .select(['id', 'name'])
@@ -179,6 +206,7 @@ courtLiveRouter.get(
       .where('s.is_active', '=', true)
       .where('s.status', '=', 'active')
       .where('s.deleted_at', 'is', null)
+      .$if(!!type, (q) => q.where('s.link_type', '=', type!))
       .orderBy('s.sort_order')
       .orderBy('s.created_at')
       .limit(50)
@@ -252,7 +280,7 @@ adminLiveStreamsRouter.post(
   asyncHandler(async (req: Request, res: Response) => {
     const admin = requireAdmin(req);
     const b = req.body as z.infer<typeof createStreamBody>;
-    const kind = streamKind(b.url, b.officialYoutube === true);
+    const kind = streamKind(b.url, b.officialYoutube === true, b.type);
     const court = await db
       .selectFrom('courts')
       .select('id')
@@ -271,6 +299,7 @@ adminLiveStreamsRouter.post(
           title: b.title,
           url: b.url,
           kind,
+          link_type: b.type,
           sort_order: b.sortOrder ?? 0,
           is_active: b.isActive ?? true,
           created_by: admin.adminId,
@@ -312,13 +341,23 @@ adminLiveStreamsRouter.patch(
       // A changed link is checked again; an unchanged YouTube link stays confirmed.
       const kind =
         b.url !== undefined
-          ? streamKind(b.url, b.officialYoutube === true)
+          ? streamKind(b.url, b.officialYoutube === true, b.type ?? (cur.link_type as LinkType))
           : (cur.kind as StreamKind);
+      // The allahabadhighcourt.in exception holds only for a vc_link.
+      if (
+        b.type !== undefined &&
+        b.type !== 'vc_link' &&
+        b.url === undefined &&
+        VC_LINK_HOSTS.has(new URL(cur.url).hostname.toLowerCase())
+      ) {
+        throw linkRefused('This link is allowed only as a vc_link.');
+      }
       const r = await trx
         .updateTable('court_live_streams as s')
         .set({
           ...(b.title !== undefined && { title: b.title }),
           ...(b.url !== undefined && { url: b.url, kind }),
+          ...(b.type !== undefined && { link_type: b.type }),
           ...(b.sortOrder !== undefined && { sort_order: b.sortOrder }),
           ...(b.isActive !== undefined && { is_active: b.isActive }),
           updated_by: admin.adminId,
