@@ -48,6 +48,7 @@ import { todayQuery as listingsQuery } from '../modules/court-data/listings.js';
 import * as liveStreams from '../modules/court-data/live-streams.js';
 import * as courtSearch from '../modules/court-data/search.js';
 import * as courtJudges from '../modules/court-data/judges.js';
+import * as courtActs from '../modules/court-data/acts.js';
 
 extendZodWithOpenApi(z);
 
@@ -7157,6 +7158,77 @@ registry.registerPath({
   summary: 'Court directory sync status (super, moderator)',
   security: adminSecured,
   responses: { 200: json(courtJudges.directoryStatusResponse, 'Status'), ...adminErrors() },
+});
+
+// 17-7 sections + bare acts
+const actsNote =
+  ' Source "India Code (via eCourtsIndia)". Stored and shared: an answer anyone got before is ' +
+  'free and not counted; otherwise it counts to actSectionLookupsPerMonth (402 ' +
+  'PLAN_LIMIT_REACHED). 404 = not in India Code (free).' +
+  courtNote;
+registry.registerPath({
+  method: 'get',
+  path: '/v1/cases/{id}/court-provisions',
+  tags: COURT_DATA,
+  summary: 'Sections in a linked case: text, offence (cognizable, bailable, punishment), old ↔ new',
+  description:
+    'citations = what the court record cites (always free); provisions = each with its India ' +
+    'Code section (null when the corpus has none). Fetched once per case per court update.' +
+    actsNote,
+  security: secured,
+  request: { params: courtActs.caseIdParams },
+  responses: {
+    200: json(courtActs.caseProvisionsResponse, 'Provisions'),
+    ...courtErrors(402, 404, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/acts/resolve',
+  tags: COURT_DATA,
+  summary: 'Act name ("IPC", "Code of Criminal Procedure") → act key',
+  description: 'match is set only when the name is clear; else pick from candidates.' + actsNote,
+  security: secured,
+  request: { query: courtActs.resolveQuery },
+  responses: { 200: json(courtActs.resolveResponse, 'Resolved'), ...courtErrors(402, 422, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/acts/search',
+  tags: COURT_DATA,
+  summary: 'Search all sections of India Code (bare acts)',
+  description:
+    'Ranked hits (act, section, heading; no text: open one with /v1/acts/section).' + actsNote,
+  security: secured,
+  request: { query: courtActs.actSearchQuery },
+  responses: { 200: json(courtActs.actSearchResponse, 'Hits'), ...courtErrors(402, 422, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/acts/section',
+  tags: COURT_DATA,
+  summary: 'One section of an act (bare act text + offence + old ↔ new equivalents)',
+  description:
+    'key = act key (1860/45 IPC, 2023/45 BNS); number = 420, 498A; unit = s (default).' + actsNote,
+  security: secured,
+  request: { query: courtActs.sectionQuery },
+  responses: {
+    200: json(courtActs.sectionResponse, 'Section'),
+    ...courtErrors(402, 404, 422, 429),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/acts/section/equivalents',
+  tags: COURT_DATA,
+  summary: 'Only the old ↔ new mapping of a section ("now BNS 318" badge)',
+  description: 'Empty equivalents = no mapping (free).' + actsNote,
+  security: secured,
+  request: { query: courtActs.sectionQuery },
+  responses: {
+    200: json(courtActs.equivalentsResponse, 'Equivalents'),
+    ...courtErrors(402, 422, 429),
+  },
 });
 
 export function buildOpenApiDocument() {

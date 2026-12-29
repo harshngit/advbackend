@@ -19,6 +19,7 @@ import {
 } from './modules/court-data/court-data.routes.js';
 import { courtLiveRouter } from './modules/court-data/live-streams.js';
 import { caseJudgesRouter, courtJudgesRouter } from './modules/court-data/judges.js';
+import { actsRouter, caseProvisionsRouter } from './modules/court-data/acts.js';
 import {
   advocateResumeRouter,
   jobsRouter,
@@ -73,6 +74,8 @@ apiRouter.use('/cases', casesRouter);
 // Module 17: court data (eCourtsIndia via the one gate).
 apiRouter.use('/cases', caseCourtRouter);
 apiRouter.use('/cases', caseJudgesRouter);
+apiRouter.use('/cases', caseProvisionsRouter);
+apiRouter.use('/acts', actsRouter);
 apiRouter.use('/court-cases', courtCasesRouter);
 apiRouter.use('/court/orders', courtOrdersRouter);
 apiRouter.use('/documents', documentsRouter);

@@ -27,6 +27,24 @@ export type Numeric = ColumnType<string, number | string, number | string>;
 
 export type Timestamp = ColumnType<Date, Date | string, Date | string>;
 
+export interface ActLookups {
+  corpus_version: string;
+  data: Json | null;
+  fetched_at: Generated<Timestamp>;
+  kind: string;
+  query: Json;
+  query_hash: string;
+}
+
+export interface ActSections {
+  act_key: string;
+  corpus_version: string;
+  data: Json;
+  fetched_at: Generated<Timestamp>;
+  number: string;
+  unit: string;
+}
+
 export interface AdminNotifications {
   admin_id: string;
   body: string | null;
@@ -397,6 +415,14 @@ export interface CourtApiCalls {
   trigger: string;
   units: Generated<number>;
   user_id: string | null;
+}
+
+export interface CourtCaseProvisions {
+  cnr: string;
+  data: Json;
+  fetched_at: Generated<Timestamp>;
+  provider_updated_at: string | null;
+  sections_charged: Generated<number>;
 }
 
 export interface CourtCaseSnapshots {
@@ -1619,6 +1645,8 @@ export interface VerificationSubmissions {
 }
 
 export interface DB {
+  act_lookups: ActLookups;
+  act_sections: ActSections;
   admin_notifications: AdminNotifications;
   admin_sessions: AdminSessions;
   admin_users: AdminUsers;
@@ -1644,6 +1672,7 @@ export interface DB {
   coupon_redemptions: CouponRedemptions;
   coupons: Coupons;
   court_api_calls: CourtApiCalls;
+  court_case_provisions: CourtCaseProvisions;
   court_case_snapshots: CourtCaseSnapshots;
   court_complexes_ext: CourtComplexesExt;
   court_data_settings: CourtDataSettings;
