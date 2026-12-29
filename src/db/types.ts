@@ -583,6 +583,20 @@ export interface CourtLiveStreams {
   url: string;
 }
 
+export interface CourtOrderAi {
+  analysis: Json | null;
+  attempts: Generated<number>;
+  created_at: Generated<Timestamp>;
+  error: string | null;
+  next_try_at: Generated<Timestamp>;
+  order_id: string;
+  ready_at: Timestamp | null;
+  requested_by: string | null;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  waiting_users: Generated<string[]>;
+}
+
 export interface CourtOrderDownloads {
   call_id: string | null;
   case_id: string | null;
@@ -1684,6 +1698,7 @@ export interface DB {
   court_listing_checks: CourtListingChecks;
   court_listings: CourtListings;
   court_live_streams: CourtLiveStreams;
+  court_order_ai: CourtOrderAi;
   court_order_downloads: CourtOrderDownloads;
   court_orders: CourtOrders;
   court_requests: CourtRequests;

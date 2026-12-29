@@ -49,6 +49,7 @@ import * as liveStreams from '../modules/court-data/live-streams.js';
 import * as courtSearch from '../modules/court-data/search.js';
 import * as courtJudges from '../modules/court-data/judges.js';
 import * as courtActs from '../modules/court-data/acts.js';
+import * as orderAi from '../modules/court-data/order-ai.js';
 
 extendZodWithOpenApi(z);
 
@@ -7229,6 +7230,40 @@ registry.registerPath({
     200: json(courtActs.equivalentsResponse, 'Equivalents'),
     ...courtErrors(402, 422, 429),
   },
+});
+
+// 17-8 AI order summary (COURT_ORDER_AI)
+const aiNote =
+  ' Only while AI summaries are switched on (else 422 COURT_DATA_NOT_ENABLED). Always show `label` ' +
+  '("AI summary — may contain mistakes, read the order") with the summary.' +
+  courtNote;
+registry.registerPath({
+  method: 'post',
+  path: '/v1/court/orders/{id}/ai-summary',
+  tags: COURT_DATA,
+  summary: 'Ask for the AI summary of a court order',
+  description:
+    '200 when it is ready (made once, shared by every linked advocate, free after that); else ' +
+    '202 status pending: it takes up to a few minutes and a push "AI summary ready" follows. ' +
+    'Counts to orderAiSummariesPerMonth only when it is made for you (402 PLAN_LIMIT_REACHED).' +
+    aiNote,
+  security: secured,
+  request: { params: orderAi.orderParams },
+  responses: {
+    200: json(orderAi.aiSummaryResponse, 'Ready'),
+    202: json(orderAi.aiSummaryResponse, 'Queued'),
+    ...courtErrors(402, 404, 422),
+  },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/court/orders/{id}/ai-summary',
+  tags: COURT_DATA,
+  summary: 'The AI summary of a court order (status none | pending | ready | failed)',
+  description: 'No cost.' + aiNote,
+  security: secured,
+  request: { params: orderAi.orderParams },
+  responses: { 200: json(orderAi.aiSummaryResponse, 'Summary'), ...errors(400, 401, 403, 404) },
 });
 
 export function buildOpenApiDocument() {

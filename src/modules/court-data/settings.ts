@@ -1,4 +1,5 @@
 import { env } from '../../config/env.js';
+import { courtFlags } from './flags.js';
 import type { OrderPdfSource } from '../../config/court-data-prices.js';
 import { db } from '../../db/kysely.js';
 import type { Executor } from '../auth/auth.repo.js';
@@ -91,7 +92,7 @@ export async function settingsView() {
     },
     priceTier: env.COURT_DATA_PRICE_TIER,
     provider: env.COURT_DATA_PROVIDER,
-    flags: { orderAi: env.COURT_ORDER_AI, firPdf: env.COURT_FIR_PDF },
+    flags: { orderAi: courtFlags.orderAi(), firPdf: courtFlags.firPdf() },
     updatedAt: r?.updated_at ? new Date(r.updated_at).toISOString() : null,
   };
 }

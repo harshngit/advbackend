@@ -182,7 +182,7 @@ export async function listCaseOrders(userId: string, caseId: string) {
 }
 
 /** The order, only for an advocate with an ACTIVE link to its CNR (else 404). */
-async function orderForAdvocate(userId: string, orderId: string) {
+export async function orderForAdvocate(userId: string, orderId: string) {
   const r = await db
     .selectFrom('court_orders as o')
     .innerJoin('cnr_watches as w', (j) =>

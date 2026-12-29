@@ -932,6 +932,25 @@ export const NOTIFICATION_EVENTS = {
         : 'Open Advo360 for the court room and item number.',
     }),
   },
+  'court.order_ai_ready': {
+    recipients: 'advocates who asked for an AI summary of a court order (Module 17-8)',
+    channels: ['push'],
+    priority: 'normal',
+    inApp: true,
+    label: 'AI order summaries',
+    group: 'work',
+    roles: ['advocate'],
+    prefsEditable: true,
+    live: true,
+    deepLink: (d) =>
+      d.orderId
+        ? link(`court-orders/${str(d.orderId)}`)
+        : d.caseId
+          ? link(`cases/${str(d.caseId)}`)
+          : null,
+    inAppText: same({ title: 'AI summary ready', body: 'May contain mistakes: read the order.' }),
+    pushText: same({ title: 'AI summary ready', body: 'Open Advo360 to read it.' }),
+  },
   'proxy.nearby': {
     recipients: 'advocates near the court',
     channels: ['push'],

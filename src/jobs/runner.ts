@@ -1,4 +1,5 @@
 import { sql } from 'kysely';
+import { courtFlags } from '../modules/court-data/flags.js';
 import { runNetworkDigest } from '../modules/feed/feed.service.js';
 import { runProxyTick } from '../modules/proxy/proxy.service.js';
 import { env } from '../config/env.js';
@@ -16,6 +17,7 @@ import { runRemindersTick } from './reminders.job.js';
 import { runCourtAutoSync } from '../modules/court-data/sync.job.js';
 import { providerEnabled } from '../modules/court-data/provider/gate.js';
 import { directoryTick } from '../modules/court-data/directory.js';
+import { processOrderAi } from '../modules/court-data/order-ai.js';
 
 /**
  * Background job runner inside the API process (plans/09-notifications.md §2). PM2 runs one
@@ -157,6 +159,13 @@ export async function courtDirectoryTick() {
   return withLock('court-directory', 5 * 60_000, () => directoryTick());
 }
 
+/** Module 17-8: queued AI order summaries (COURT_ORDER_AI=on), every 30 s. */
+export async function courtOrderAiTick() {
+  if (!courtFlags.orderAi() || !providerEnabled())
+    return { ran: false as const, reason: 'off' as const };
+  return withLock('court-order-ai', 8 * 60_000, () => processOrderAi());
+}
+
 export async function deliveriesTick() {
   return withLock('deliveries', 30_000, () => runDeliveriesTick());
 }
@@ -225,6 +234,7 @@ export function startRunner(): void {
   every(60 * 60_000, 'network-digest', networkDigestTick);
   every(COURT_SYNC_EVERY_MS, 'court-sync', courtSyncTick);
   every(60_000, 'court-directory', courtDirectoryTick);
+  every(30_000, 'court-order-ai', courtOrderAiTick);
   // First reminders tick soon after start (expires the old backlog at once).
   const first = setTimeout(() => {
     running = remindersTick().catch((err: unknown) =>

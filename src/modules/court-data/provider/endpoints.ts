@@ -1,4 +1,4 @@
-import { env } from '../../../config/env.js';
+import { courtFlags } from '../flags.js';
 import type { EndpointKey } from '../../../config/court-data-prices.js';
 
 /**
@@ -63,14 +63,14 @@ export const ENDPOINTS: Record<EndpointKey, EndpointDef> = {
   'order.ai': {
     method: 'GET',
     path: re(`/case/${CNR}/order-ai/${SEG}`),
-    enabled: () => env.COURT_ORDER_AI,
+    enabled: () => courtFlags.orderAi(),
     timeoutSec: 130,
   },
-  'fir.lookup': { method: 'GET', path: re('/fir/lookup'), enabled: () => env.COURT_FIR_PDF },
+  'fir.lookup': { method: 'GET', path: re('/fir/lookup'), enabled: () => courtFlags.firPdf() },
   'fir.pdf': {
     method: 'GET',
     path: new RegExp(`^${P}(?:/fir/pdf|/fir/firs/${SEG}/pdf)$`),
-    enabled: () => env.COURT_FIR_PDF,
+    enabled: () => courtFlags.firPdf(),
   },
 };
 
