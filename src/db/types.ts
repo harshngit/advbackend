@@ -328,6 +328,25 @@ export interface CnrWatches {
   updated_at: Generated<Timestamp>;
 }
 
+export interface ContactSubmissions {
+  city: string | null;
+  consent_at: Timestamp;
+  created_at: Generated<Timestamp>;
+  email: string | null;
+  handled_at: Timestamp | null;
+  handled_by: string | null;
+  id: Generated<string>;
+  internal_note: string | null;
+  ip_hash: string | null;
+  message: string;
+  name: string;
+  phone: string;
+  sender_type: string;
+  status: Generated<string>;
+  updated_at: Generated<Timestamp>;
+  user_agent: string | null;
+}
+
 export interface Connections {
   addressee_id: string;
   created_at: Generated<Timestamp>;
@@ -1001,6 +1020,29 @@ export interface Leads {
   stage: Generated<string>;
   stage_changed_at: Generated<Timestamp>;
   updated_at: Generated<Timestamp>;
+}
+
+export interface LegalPages {
+  content: Generated<string>;
+  created_at: Generated<Timestamp>;
+  id: Generated<string>;
+  published_at: Timestamp | null;
+  slug: string;
+  status: Generated<string>;
+  title: string;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+  version: Generated<number>;
+}
+
+export interface LegalPageVersions {
+  content: string;
+  id: Generated<string>;
+  page_id: string;
+  published_at: Generated<Timestamp>;
+  published_by: string | null;
+  title: string;
+  version: number;
 }
 
 export interface LegalNewsCreditDays {
@@ -1736,6 +1778,7 @@ export interface DB {
   chat_threads: ChatThreads;
   cnr_watches: CnrWatches;
   connections: Connections;
+  contact_submissions: ContactSubmissions;
   consultation_requests: ConsultationRequests;
   coupon_redemptions: CouponRedemptions;
   coupons: Coupons;
@@ -1780,6 +1823,8 @@ export interface DB {
   lead_activities: LeadActivities;
   leads: Leads;
   legal_news_credit_days: LegalNewsCreditDays;
+  legal_page_versions: LegalPageVersions;
+  legal_pages: LegalPages;
   legal_updates: LegalUpdates;
   library_revisions: LibraryRevisions;
   limitation_calcs: LimitationCalcs;

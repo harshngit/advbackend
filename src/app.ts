@@ -3,6 +3,7 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import swaggerUi from 'swagger-ui-express';
 import { env, isProduction } from './config/env.js';
+import { isWebsiteOrigin, isWebsitePath } from './config/website.js';
 import { logger } from './lib/logger.js';
 import { buildOpenApiDocument } from './docs/openapi.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
@@ -42,6 +43,19 @@ const corsOptions: CorsOptions = {
   maxAge: 600,
 };
 
+/** Website routes (contact form, legal pages): only CONTACT_ALLOWED_ORIGINS, not CORS_ORIGINS. */
+const websiteCorsOptions: CorsOptions = {
+  ...corsOptions,
+  origin: (origin, callback) => {
+    if (!origin || isWebsiteOrigin(origin)) {
+      callback(null, true);
+      return;
+    }
+    logger.warn({ origin }, 'CORS: website origin not allowed; add it to CONTACT_ALLOWED_ORIGINS');
+    callback(null, false);
+  },
+};
+
 export function createApp(): Express {
   const app = express();
 
@@ -50,7 +64,11 @@ export function createApp(): Express {
 
   app.use(requestLogger);
   app.use(helmet());
-  app.use(cors(corsOptions));
+  app.use(
+    cors((req, callback) =>
+      callback(null, isWebsitePath(req.url ?? '') ? websiteCorsOptions : corsOptions),
+    ),
+  );
   // LiveKit webhooks need the raw body for the signature check: mounted before express.json.
   app.use('/v1/webhooks/livekit', livekitWebhookRouter);
   app.use('/v1/webhooks/razorpay', razorpayWebhookRouter);

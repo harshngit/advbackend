@@ -51,6 +51,7 @@ import { filesRouter } from './modules/files/files.routes.js';
 import { meRouter } from './modules/me/me.routes.js';
 import { notificationsRouter } from './modules/notifications/notifications.routes.js';
 import { sosRouter } from './modules/sos/sos.routes.js';
+import { publicContactRouter, publicLegalRouter } from './modules/website/website.routes.js';
 
 /** Mounted at /v1. Each module registers its router here as it is built. */
 export const apiRouter = Router();
@@ -113,5 +114,8 @@ apiRouter.use('/notes', notesRouter);
 apiRouter.use('/notifications', notificationsRouter);
 apiRouter.use('/sos', sosRouter);
 apiRouter.use('/public/verify', publicVerifyRouter);
+// Website (landing page): contact form + legal pages (CONTACT_ALLOWED_ORIGINS only).
+apiRouter.use('/public/contact', publicContactRouter);
+apiRouter.use('/public/legal', publicLegalRouter);
 apiRouter.use('/admin', adminRouter);
 apiRouter.use('/public/jwks.json', jwksRouter);

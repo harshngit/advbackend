@@ -36,6 +36,10 @@ import { LEGAL_NEWS } from '../config/legal-news.js';
 import { runNewsImport } from '../modules/library/news.import.js';
 import { countNewsToPurge, purgeNews } from '../modules/library/library.service.js';
 import { countProxyToPurge, purgeProxy } from '../modules/proxy/proxy.service.js';
+import {
+  countContactToPurge,
+  purgeContactSubmissions,
+} from '../modules/website/contact.service.js';
 import { countAccountsToPurge, purgeAccounts } from './purge-accounts.js';
 import {
   countConsultationsToPurge,
@@ -405,6 +409,17 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
       if (mode === 'report') return countSearchCacheToPurge();
       return purgeSearchCache();
     },
+  },
+  {
+    name: 'purge.contact_submissions',
+    description:
+      `Website contact form: spam ${RETENTION.contactSpamDays} days after it was sent, the rest after ` +
+      `${RETENTION.contactSubmissionsMonths} months`,
+    schedule: { kind: 'daily', at: '04:30' },
+    enabled: true,
+    destructive: true,
+    run: async (mode) =>
+      mode === 'delete' ? await purgeContactSubmissions() : await countContactToPurge(),
   },
   {
     name: 'court.directory',

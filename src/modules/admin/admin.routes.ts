@@ -23,6 +23,7 @@ import { adminPlansRouter } from '../billing/plans.routes.js';
 import { adminLibraryRouter } from '../library/library.routes.js';
 import { adminReportsRouter } from '../reports/reports.routes.js';
 import { adminSosRouter } from '../sos/sos.routes.js';
+import { adminContactRouter, adminLegalRouter } from '../website/website.routes.js';
 import * as c from './admin.controller.js';
 import * as s from './admin.schemas.js';
 
@@ -267,3 +268,5 @@ adminRouter.use(adminStreamDiscoveryRouter);
 adminRouter.use(adminLiveStreamsRouter);
 adminRouter.use(adminDirectoryRouter);
 adminRouter.use(adminLimitationRouter);
+adminRouter.use(adminContactRouter);
+adminRouter.use(adminLegalRouter);

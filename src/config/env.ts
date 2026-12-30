@@ -51,6 +51,9 @@ const schema = z
     TRUST_PROXY: z.coerce.number().int().min(0).default(0),
     // Browser origins allowed by CORS (admin console, public verify/share pages).
     CORS_ORIGINS: csv,
+    // Website (landing page) origins allowed for POST /v1/public/contact and GET /v1/public/legal*,
+    // e.g. https://advo360.in,https://www.advo360.in. Those routes allow only these browser origins.
+    CONTACT_ALLOWED_ORIGINS: csv,
     // Base for QR verify links and SOS share links, e.g. https://advo360.in/v/<qrToken>.
     PUBLIC_BASE_URL: z.string().url().default('https://advo360.in'),
     // Base of the Digital ID QR link: {PUBLIC_VERIFY_BASE_URL}/v/{qrToken}. Only the token is stored,

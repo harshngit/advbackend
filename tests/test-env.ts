@@ -20,6 +20,7 @@ export const testEnv: Record<string, string> = {
   DATABASE_URL: TEST_DATABASE_URL,
   REDIS_URL: TEST_REDIS_URL,
   CORS_ORIGINS: 'http://allowed.test',
+  CONTACT_ALLOWED_ORIGINS: 'https://site.test',
   JWT_KEY_ID: 'test',
   DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
   HMAC_KEY: 'test-hmac-key-0000000000000000000000000000',

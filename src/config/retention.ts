@@ -38,6 +38,10 @@ export const RETENTION = {
   deletedJobsDays: 30,
   /** Module 15d: ended open client requests (the leads and chats they created stay). */
   endedOpenRequestsDays: 180,
+  /** Website contact form: submissions marked spam, from when they were sent. */
+  contactSpamDays: 30,
+  /** Website contact form: every other submission, from when it was sent. */
+  contactSubmissionsMonths: 24,
   /** Module 16: chat uploads that were never sent, or whose message was deleted. */
   unusedChatFilesDays: 7,
   /** Module 16: push-only rows (chat; never shown, so never read): with their deliveries. */

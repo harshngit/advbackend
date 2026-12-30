@@ -92,6 +92,12 @@ export const ADMIN_NOTIFICATION_EVENTS = {
       body: c.cap ? `Daily cap ${c.cap}` : null,
     }),
   },
+  // Website contact form: ids only, never the sender's message, phone or email.
+  'contact.new': {
+    roles: ['super', 'moderator'],
+    enabled: true,
+    text: () => ({ title: 'New website contact message', body: null }),
+  },
   'premium.payment_issue': {
     roles: ['super'],
     enabled: false,

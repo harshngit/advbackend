@@ -43,6 +43,7 @@ import * as librarySchemas from '../modules/library/library.schemas.js';
 import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
 import * as courtDataSchemas from '../modules/court-data/court-data.schemas.js';
+import * as websiteSchemas from '../modules/website/website.schemas.js';
 import * as courtDataAdmin from '../modules/court-data/court-data.admin.js';
 import { todayQuery as listingsQuery } from '../modules/court-data/listings.js';
 import * as liveStreams from '../modules/court-data/live-streams.js';
@@ -7380,6 +7381,124 @@ registry.registerPath({
     202: json(fir.firFetchingResponse, 'Being fetched'),
     ...courtErrors(402, 404, 422, 429),
   },
+});
+
+// ---------------------------------------------------------------------------
+// Website: contact form + legal pages
+const W = websiteSchemas;
+registry.registerPath({
+  method: 'post',
+  path: '/v1/public/contact',
+  tags: ['Public'],
+  summary: 'Website contact form (no login)',
+  description:
+    'Saves a contact message. Rate limit 5/IP/hour and 20/IP/day. Browser calls are allowed only from CONTACT_ALLOWED_ORIGINS (403 ORIGIN_NOT_ALLOWED). The `website` field is a honeypot: leave it empty. Never echoes data back.',
+  request: body(W.contactBody),
+  responses: { 201: json(W.contactOk, 'Received'), ...errors(400, 403, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/public/legal',
+  tags: ['Public'],
+  summary: 'Published legal pages',
+  responses: { 200: json(page(W.publicLegalItem), 'Published pages') },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/public/legal/{slug}',
+  tags: ['Public'],
+  summary: 'One published legal page (cached 5 min)',
+  request: { params: W.publicSlugParams },
+  responses: { 200: json(W.publicLegalPage, 'Page'), ...errors(404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/contact-submissions',
+  tags: ADMIN,
+  summary: 'List website contact messages (moderator, super)',
+  security: adminSecured,
+  request: { query: W.adminContactQuery },
+  responses: { 200: json(page(W.contactListItem), 'Messages, newest first'), ...adminErrors(400) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/contact-submissions/{id}',
+  tags: ADMIN,
+  summary: 'One contact message',
+  security: adminSecured,
+  request: { params: W.idParams },
+  responses: { 200: json(W.contactDetail, 'Message'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'patch',
+  path: '/v1/admin/contact-submissions/{id}',
+  tags: ADMIN,
+  summary: 'Set status and/or internal note (audited)',
+  security: adminSecured,
+  request: { params: W.idParams, ...body(W.updateContactBody) },
+  responses: { 200: json(W.contactDetail, 'Updated'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/legal-pages',
+  tags: ADMIN,
+  summary: 'List legal pages (moderator, super)',
+  security: adminSecured,
+  responses: { 200: json(page(W.legalAdminItem), 'Pages') },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/legal-pages',
+  tags: ADMIN,
+  summary: 'Create a legal page as a draft (audited)',
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(W.createLegalBody) },
+  responses: { 201: json(W.legalAdminDetail, 'Created'), ...adminErrors(400, 409) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/legal-pages/{slug}',
+  tags: ADMIN,
+  summary: 'One legal page with its draft and published versions',
+  security: adminSecured,
+  request: { params: W.slugParams },
+  responses: { 200: json(W.legalAdminDetail, 'Page'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/admin/legal-pages/{slug}',
+  tags: ADMIN,
+  summary: 'Save the draft (live version stays until publish; audited)',
+  security: adminSecured,
+  request: { params: W.slugParams, ...body(W.saveLegalBody) },
+  responses: { 200: json(W.legalAdminDetail, 'Saved'), ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/admin/legal-pages/{slug}',
+  tags: ADMIN,
+  summary: 'Delete a never-published draft (audited)',
+  security: adminSecured,
+  request: { params: W.slugParams },
+  responses: { 204: { description: 'Deleted' }, ...adminErrors(400, 404, 409) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/legal-pages/{slug}/publish',
+  tags: ADMIN,
+  summary: 'Publish the draft as a new version (super only; audited)',
+  security: adminSecured,
+  request: { params: W.slugParams },
+  responses: { 200: json(W.legalAdminDetail, 'Published'), ...adminErrors(400, 404, 409, 422) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/legal-pages/{slug}/versions/{version}',
+  tags: ADMIN,
+  summary: 'One published version',
+  security: adminSecured,
+  request: { params: W.versionParams },
+  responses: { 200: json(W.legalVersionDetail, 'Version'), ...adminErrors(400, 404) },
 });
 
 export function buildOpenApiDocument() {
