@@ -6980,24 +6980,25 @@ registry.registerPath({
 
 // 17-4 official live-stream links
 const liveNote =
-  " Only official links: https on *.gov.in / *.nic.in, or the court's official YouTube channel " +
-  '(the admin confirms it with officialYoutube: true; anything else → 400 on url).';
+  " Only official links: https on *.gov.in / *.nic.in, the court's official YouTube channel " +
+  '(the admin confirms it with officialYoutube: true), or *.allahabadhighcourt.in for the ' +
+  'Allahabad High Court courts only (any type); anything else → 400 on url.';
 registry.registerPath({
   method: 'get',
   path: '/v1/courts/{id}/live-streams',
   tags: COURT_DATA,
-  summary: "A court's official live-stream links (advocates)",
+  summary: "A court's official live-stream links (any signed-in user)",
   description:
     'Active links in admin order. type: live_stream → "Watch live", vc_link → "Join hearing ' +
     '(VC)", display_board → "Live case status"; filter with ?type=. platform youtube → YouTube ' +
-    'app, website → browser. Show label + note. Verified advocates only (client → 403). 404 ' +
-    'unknown court.' +
+    'app, website → browser. Show label + note. Any signed-in user (public court information, ' +
+    'same as GET /v1/live-streams). 404 unknown court.' +
     liveNote,
   security: secured,
   request: { params: liveStreams.courtParams, query: liveStreams.courtStreamsQuery },
   responses: {
     200: json(page(liveStreams.liveStreamItem), 'Links'),
-    ...errors(400, 401, 403, 404),
+    ...errors(400, 401, 404),
   },
 });
 registry.registerPath({

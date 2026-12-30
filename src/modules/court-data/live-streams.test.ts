@@ -141,24 +141,39 @@ describe('17-4 official live-stream links', () => {
     ]);
   });
 
-  it('link types: vc_link / display_board, ?type= filter; allahabadhighcourt.in only as vc_link', async () => {
+  it('link types: vc_link / display_board, ?type= filter; *.allahabadhighcourt.in for Allahabad HC only', async () => {
     const courtId = await insertDelhiCourt();
+    const ahc = await insertDelhiCourt('Allahabad High Court');
     const mod = await admin();
     const vc = await create(mod, {
-      courtId,
+      courtId: ahc,
       title: 'Daily Webex links',
       url: 'https://www.allahabadhighcourt.in/mngt/webexdetails.jsp',
       type: 'vc_link',
     });
     expect(vc.status).toBe(201);
     expect(vc.body).toMatchObject({ type: 'vc_link', kind: 'web' });
-    const asLive = await create(mod, {
+    const courtView = await create(mod, {
+      courtId: ahc,
+      title: 'Court View (Allahabad)',
+      url: 'https://courtview2.allahabadhighcourt.in/courtview/CourtViewAllahabad.do',
+      type: 'display_board',
+    });
+    expect(courtView.status).toBe(201);
+    expect(courtView.body).toMatchObject({ type: 'display_board', kind: 'web' });
+    const otherCourt = await create(mod, {
       courtId,
       title: 'Watch',
       url: 'https://www.allahabadhighcourt.in/live',
     });
-    expect(asLive.status).toBe(400);
-    expect(fieldPaths(asLive)).toEqual(['url']);
+    expect(otherCourt.status).toBe(400);
+    expect(fieldPaths(otherCourt)).toEqual(['url']);
+    const lookalike = await create(mod, {
+      courtId: ahc,
+      title: 'Fake',
+      url: 'https://evil-allahabadhighcourt.in/live',
+    });
+    expect(lookalike.status).toBe(400);
     const board = await create(mod, {
       courtId,
       title: 'Display board',
@@ -172,6 +187,13 @@ describe('17-4 official live-stream links', () => {
       url: 'https://delhihighcourt.nic.in/live',
     });
     expect(live.body.type).toBe('live_stream');
+    const vcGov = await create(mod, {
+      courtId,
+      title: 'VC links',
+      url: 'https://delhihighcourt.nic.in/vc',
+      type: 'vc_link',
+    });
+    expect(vcGov.status).toBe(201);
     const badType = await create(mod, {
       courtId,
       title: 'X',
@@ -182,8 +204,8 @@ describe('17-4 official live-stream links', () => {
     const switchType = await request(app)
       .patch(`/v1/admin/court-live-streams/${vc.body.id}`)
       .set(bearer(mod))
-      .send({ type: 'live_stream' });
-    expect(switchType.status).toBe(400);
+      .send({ type: 'display_board' });
+    expect(switchType.status).toBe(200);
 
     const a = await person(app, 'advocate', 'Adv Types');
     await setAdvocateStatus(a.id, 'verified');
@@ -230,11 +252,17 @@ describe('17-4 official live-stream links', () => {
       ).status,
     ).toBe(404);
 
+    // 17-4e: public court information, any signed-in user (client, unverified advocate).
     const client = await person(app, 'client', 'Client Live');
     expect(
       (await request(app).get(`/v1/courts/${courtId}/live-streams`).set(bearer(client.token)))
         .status,
-    ).toBe(403);
+    ).toBe(200);
+    const unverified = await person(app, 'advocate', 'Adv Unverified');
+    expect(
+      (await request(app).get(`/v1/courts/${courtId}/live-streams`).set(bearer(unverified.token)))
+        .status,
+    ).toBe(200);
     expect((await request(app).get(`/v1/courts/${courtId}/live-streams`)).status).toBe(401);
     const adv = await person(app, 'advocate', 'Adv Live');
     await setAdvocateStatus(adv.id, 'verified');

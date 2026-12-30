@@ -14,7 +14,8 @@ import { insertAudit } from '../audit/audit.repo.js';
 /**
  * Module 17-4: official live-stream links of a court. Admins add them by hand; only https links on
  * *.gov.in / *.nic.in, or a YouTube channel the admin confirms is the court's official one
- * (`officialYoutube: true`, audited). The app lists the active links of a court (advocates only).
+ * (`officialYoutube: true`, audited), or Allahabad HC's own *.allahabadhighcourt.in (17-4e).
+ * The app lists the active links of a court (any signed-in user: public court information).
  *   GET  /v1/courts/:id/live-streams
  *   GET / POST /v1/admin/court-live-streams, PATCH / DELETE /v1/admin/court-live-streams/:id
  */
@@ -23,10 +24,13 @@ const YOUTUBE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com'
 export const LINK_TYPES = ['live_stream', 'vc_link', 'display_board'] as const;
 export type LinkType = (typeof LINK_TYPES)[number];
 /**
- * The one exception to gov.in / nic.in: Allahabad HC's own site (allahabadhighcourt.in), for its
- * daily Webex page (vc_link only).
+ * The one exception to gov.in / nic.in (17-4e): Allahabad HC's own site, allahabadhighcourt.in and
+ * its subdomains (courtview, courtview2, www), any link type, for the Allahabad HC courts only
+ * (principal seat + Lucknow bench: court name contains "Allahabad").
  */
-const VC_LINK_HOSTS = new Set(['allahabadhighcourt.in', 'www.allahabadhighcourt.in']);
+export const isAllahabadHost = (host: string) =>
+  host === 'allahabadhighcourt.in' || host.endsWith('.allahabadhighcourt.in');
+export const isAllahabadCourt = (name: string | null | undefined) => /allahabad/i.test(name ?? '');
 export type StreamKind = 'gov' | 'nic' | 'youtube' | 'web';
 
 const linkRefused = (message: string) =>
@@ -36,7 +40,7 @@ const linkRefused = (message: string) =>
 export function streamKind(
   raw: string,
   officialYoutube: boolean,
-  linkType: LinkType = 'live_stream',
+  courtName: string | null = null,
 ): StreamKind {
   let u: URL;
   try {
@@ -50,7 +54,10 @@ export function streamKind(
   const host = u.hostname.toLowerCase();
   if (host.endsWith('.gov.in')) return 'gov';
   if (host.endsWith('.nic.in')) return 'nic';
-  if (linkType === 'vc_link' && VC_LINK_HOSTS.has(host)) return 'web';
+  if (isAllahabadHost(host)) {
+    if (isAllahabadCourt(courtName)) return 'web';
+    throw linkRefused('allahabadhighcourt.in links are allowed only for Allahabad High Court.');
+  }
   if (YOUTUBE_HOSTS.has(host)) {
     if (!officialYoutube) {
       throw linkRefused(
@@ -60,7 +67,7 @@ export function streamKind(
     return 'youtube';
   }
   throw linkRefused(
-    'Only official court links: *.gov.in, *.nic.in or the official YouTube channel.',
+    'Only official court links: *.gov.in, *.nic.in, the official YouTube channel, or allahabadhighcourt.in for Allahabad High Court.',
   );
 }
 
@@ -189,7 +196,7 @@ export const courtLiveRouter = Router();
 courtLiveRouter.get(
   '/:id/live-streams',
   authenticate(),
-  allow(['advocate'], { verified: true }),
+  allow('any'),
   validate({ params: courtParams, query: courtStreamsQuery }),
   asyncHandler(async (req: Request<{ id: string }>, res: Response) => {
     const { type } = req.query as z.infer<typeof courtStreamsQuery>;
@@ -280,10 +287,9 @@ adminLiveStreamsRouter.post(
   asyncHandler(async (req: Request, res: Response) => {
     const admin = requireAdmin(req);
     const b = req.body as z.infer<typeof createStreamBody>;
-    const kind = streamKind(b.url, b.officialYoutube === true, b.type);
     const court = await db
       .selectFrom('courts')
-      .select('id')
+      .select(['id', 'name'])
       .where('id', '=', b.courtId)
       .executeTakeFirst();
     if (!court) {
@@ -291,6 +297,7 @@ adminLiveStreamsRouter.post(
         { location: 'body', path: 'courtId', message: 'Court not found.', code: 'custom' },
       ]);
     }
+    const kind = streamKind(b.url, b.officialYoutube === true, court.name);
     const row = await db.transaction().execute(async (trx) => {
       const r = await trx
         .insertInto('court_live_streams')
@@ -338,19 +345,15 @@ adminLiveStreamsRouter.patch(
         .forUpdate()
         .executeTakeFirst();
       if (!cur) throw notFound();
-      // A changed link is checked again; an unchanged YouTube link stays confirmed.
-      const kind =
-        b.url !== undefined
-          ? streamKind(b.url, b.officialYoutube === true, b.type ?? (cur.link_type as LinkType))
-          : (cur.kind as StreamKind);
-      // The allahabadhighcourt.in exception holds only for a vc_link.
-      if (
-        b.type !== undefined &&
-        b.type !== 'vc_link' &&
-        b.url === undefined &&
-        VC_LINK_HOSTS.has(new URL(cur.url).hostname.toLowerCase())
-      ) {
-        throw linkRefused('This link is allowed only as a vc_link.');
+      // A changed link is checked again (for the link's own court); an unchanged one stays.
+      let kind = cur.kind as StreamKind;
+      if (b.url !== undefined) {
+        const court = await trx
+          .selectFrom('courts')
+          .select('name')
+          .where('id', '=', cur.court_id)
+          .executeTakeFirst();
+        kind = streamKind(b.url, b.officialYoutube === true, court?.name ?? null);
       }
       const r = await trx
         .updateTable('court_live_streams as s')
