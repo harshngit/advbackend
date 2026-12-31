@@ -73,10 +73,11 @@ export async function countUnreadChatThreads(db: Executor, userId: string): Prom
           .where('m.deleted_at', 'is', null)
           .where('m.sender_id', '!=', userId)
           .where(
-            sql<boolean>`cm.last_read_message_id is null or coalesce(
+            // Wrapped in ( ): Kysely does not bracket raw SQL, and the OR must stay inside this condition.
+            sql<boolean>`(cm.last_read_message_id is null or coalesce(
               (m.created_at, m.id) > (select r.created_at, r.id from messages r
                                        where r.id = cm.last_read_message_id),
-              m.id > cm.last_read_message_id)`,
+              m.id > cm.last_read_message_id))`,
           ),
       ),
     )
