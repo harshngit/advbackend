@@ -530,6 +530,8 @@ describe('responder', () => {
       myStatus: 'notified',
       hasMessage: false,
       messageType: null,
+      imageCount: 0,
+      hasVideo: false,
     });
     expect((await call(app, a.token).get(`/v1/sos/${id}`)).status).toBe(404);
     expect((await call(app, a.token).get(`/v1/sos/${id}/report`)).status).toBe(404);
