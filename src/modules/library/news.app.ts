@@ -10,7 +10,7 @@ import { insertAudit } from '../audit/audit.repo.js';
  * The app's news screens (GET /v1/legal-news, /v1/legal-news/:id) and the admin's publisher
  * blocklist + takedown. Published news only (GNews and old NewsData items), never from a blocked
  * publisher. Only items that have the complete article body are shown, and the body is always
- * returned (no summary). Always with the source credit.
+ * returned with the summary. Always with the source credit.
  */
 
 const notFound = () => AppError.notFound('News item not found.');
@@ -39,6 +39,7 @@ const base = () =>
     .select([
       'u.id',
       'u.title',
+      'u.excerpt',
       'u.content_text',
       'u.body_available',
       'u.image_url',
@@ -73,11 +74,12 @@ function credit(r: Row) {
   };
 }
 
-/** List item and detail are the same: the complete article body is in both (no summary). */
+/** List item and detail are the same: the complete article body is in both, with the summary. */
 function card(r: Row) {
   return {
     id: r.id,
     title: r.title,
+    summary: r.excerpt,
     imageUrl: showImages() ? r.image_url : null,
     sourceName: r.source,
     sourceUrl: r.source_home_url,

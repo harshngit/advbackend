@@ -376,7 +376,7 @@ describe('gnews: no weird news', () => {
     expect(r.dropped.blocked_word).toBe(2);
     const rows = await news();
     expect(rows.map((x) => [x.title.slice(0, 18), x.news_category]).sort()).toEqual([
-      ['India clinch hock', 'sports'],
+      ['India clinch hocke', 'sports'],
       ['Neeraj Chopra wins', 'sports'],
       ['Supreme Court hear', 'court'],
     ]);
@@ -570,7 +570,7 @@ describe('/v1/legal-news', () => {
     return news();
   }
 
-  it('list + detail: always the full body (no summary), credit, attribution; no-body items hidden', async () => {
+  it('list + detail: full body + summary, credit, attribution; no-body items hidden', async () => {
     const rows = await seed();
     const c = await person(app, 'client');
     const list = await call(app, c.token).get('/v1/legal-news');
@@ -582,6 +582,7 @@ describe('/v1/legal-news', () => {
     const item = list.body.items.find((x: { id: string }) => x.id === full.id);
     expect(item).toMatchObject({
       title: full.title,
+      summary: full.excerpt,
       imageUrl: full.image_url,
       sourceName: 'LiveLaw',
       sourceUrl: 'https://www.livelaw.in',
@@ -599,10 +600,9 @@ describe('/v1/legal-news', () => {
     });
     // The complete body is in the list too.
     expect(item.content).toBe(full.content_text);
-    expect(item).not.toHaveProperty('summary');
     const d = await call(app, c.token).get(`/v1/legal-news/${full.id}`);
     expect(d.body).toMatchObject({ bodyAvailable: true, content: full.content_text });
-    expect(d.body).not.toHaveProperty('summary');
+    expect(d.body.summary).toBe(full.excerpt);
     // An item without the full body is not shown at all.
     expect((await call(app, c.token).get(`/v1/legal-news/${cutRow.id}`)).status).toBe(404);
     // The body is always returned, whatever the old on/off switch says.

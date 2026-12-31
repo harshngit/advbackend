@@ -6266,6 +6266,7 @@ const NewsCard = z
   .object({
     id: z.string().uuid(),
     title: z.string(),
+    summary: z.string().nullable(),
     imageUrl: z
       .string()
       .nullable()
@@ -6280,7 +6281,7 @@ const NewsCard = z
       .openapi({ description: 'Always true: only items with the complete body are returned.' }),
     content: z.string().openapi({
       description:
-        'The complete article (no summary): plain text, paragraphs split by a blank line. In the list and the detail.',
+        'The complete article: plain text, paragraphs split by a blank line. In the list and the detail.',
     }),
     readMins: z.number().int().nullable(),
     provider: z.string().nullable(),
