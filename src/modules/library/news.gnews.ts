@@ -256,7 +256,9 @@ export function cleanContent(v: string | null): string | null {
   if (!v) return null;
   const noScripts = v
     .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
-    .replace(/<\/(p|div|li|h[1-6])\s*>|<br\s*\/?>/gi, '\n');
+    .replace(/<\/(p|div|li|h[1-6])\s*>|<br\s*\/?>/gi, '\n')
+    // Inline tags (<b>, <a>, …) go without a space, so "<b>x</b>." stays "x.".
+    .replace(/<[^>]*>/g, '');
   const paragraphs = noScripts
     .split(/\n+/)
     .map((p) => cleanText(p))

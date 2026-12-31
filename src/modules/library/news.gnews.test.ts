@@ -15,6 +15,7 @@ import {
 } from '../../lib/providers/legal-news-gnews.js';
 import { setNewsImagesForTests } from './news.app.js';
 import {
+  cleanContent,
   isTruncated,
   runGnewsImport,
   setGnewsAutoPublishForTests,
@@ -275,6 +276,17 @@ describe('gnews errors', () => {
 });
 
 describe('gnews: no weird news', () => {
+  it('article text: inline tags removed without a space, block tags → paragraphs', () => {
+    expect(cleanContent('with <b>details</b>.')).toBe('with details.');
+    expect(cleanContent('end.</p><p>Next')).toBe('end.\n\nNext');
+    expect(
+      cleanContent(
+        '<h2>Title</h2><div>A <i>b</i> <a href="x">c</a> <span>d</span> <strong>e</strong> <em>f</em>.</div>' +
+          '<ul><li>one</li><li>two</li></ul>x<br>y<br/>\n\n\n\nz <script>alert(1)</script>',
+      ),
+    ).toBe('Title\n\nA b c d e f.\n\none\n\ntwo\n\nx\n\ny\n\nz');
+  });
+
   it('keeps legal items, drops sports / celebrity / astrology / no keyword / non-English / old / no source', async () => {
     const keep1 = article();
     const keep2 = article({
