@@ -97,7 +97,11 @@ export async function findThreads(
               select 1 from messages x
                where x.thread_id = mine.id and x.deleted_at is null
                  and x.sender_id <> ${me}::uuid
-                 and (mine.last_read_message_id is null or x.id > mine.last_read_message_id)
+                 -- newer than the read marker by (created_at, id): ids alone tie within a millisecond
+                 and (mine.last_read_message_id is null or coalesce(
+                       (x.created_at, x.id) > (select r.created_at, r.id from messages r
+                                                where r.id = mine.last_read_message_id),
+                       x.id > mine.last_read_message_id))
                  and (mine.left_at is null or x.created_at <= mine.left_at)
                limit 100) n) as unread
       from mine

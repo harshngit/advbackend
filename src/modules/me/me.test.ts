@@ -109,6 +109,77 @@ describe('GET /v1/me', () => {
     expect((await getMe(accessToken)).body.counts.notifications).toBe(2);
   });
 
+  it('unread counts: a newer message in the same millisecond as the read marker still counts', async () => {
+    const me = await signUpClient();
+    const other = await signUpClient(2);
+    const row = await db
+      .insertInto('chat_threads')
+      .values({ kind: 'group', title: 'tie', created_by: me.user.id })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await db
+      .insertInto('chat_members')
+      .values([
+        { thread_id: row.id, user_id: me.user.id },
+        { thread_id: row.id, user_id: other.user.id },
+      ])
+      .execute();
+    // Same millisecond in both UUIDv7 ids; the NEWER message gets the SMALLER id (as can happen).
+    const ms = Date.now() - 10_000;
+    const h = ms.toString(16).padStart(12, '0');
+    const id = (rand: string) =>
+      `${h.slice(0, 8)}-${h.slice(8)}-7${rand.slice(0, 3)}-8${rand.slice(3, 6)}-${rand.slice(6, 18)}`;
+    const older = id('fff'.repeat(6));
+    const newer = id('000'.repeat(6));
+    expect(newer < older).toBe(true);
+    const at = (us: number) => new Date(ms + us / 1000);
+    await db
+      .insertInto('messages')
+      .values([
+        {
+          id: older,
+          thread_id: row.id,
+          sender_id: other.user.id,
+          kind: 'text',
+          body: 'a',
+          created_at: at(200),
+        },
+        {
+          id: newer,
+          thread_id: row.id,
+          sender_id: other.user.id,
+          kind: 'text',
+          body: 'b',
+          created_at: at(700),
+        },
+      ])
+      .execute();
+    await db
+      .updateTable('chat_members')
+      .set({ last_read_message_id: older })
+      .where('thread_id', '=', row.id)
+      .where('user_id', '=', me.user.id)
+      .execute();
+    expect((await getMe(me.accessToken)).body.counts.unreadChat).toBe(1);
+    const list = await request(app)
+      .get('/v1/chats')
+      .set('Authorization', `Bearer ${me.accessToken}`);
+    expect(list.status).toBe(200);
+    expect(list.body.items.find((x: { id: string }) => x.id === row.id)?.unreadCount).toBe(1);
+
+    // Read up to the newer one → nothing unread.
+    await db
+      .updateTable('chat_members')
+      .set({ last_read_message_id: newer })
+      .where('thread_id', '=', row.id)
+      .where('user_id', '=', me.user.id)
+      .execute();
+    expect((await getMe(me.accessToken)).body.counts.unreadChat).toBe(0);
+    // The marker message purged → falls back to the id order (no error).
+    await db.deleteFrom('messages').where('id', '=', newer).execute();
+    expect((await getMe(me.accessToken)).status).toBe(200);
+  });
+
   it('unreadChat counts threads with newer messages from others, not own messages or read ones', async () => {
     const me = await signUpClient();
     const other = await signUpClient(2);

@@ -54,7 +54,9 @@ export async function countUnreadNotifications(db: Executor, userId: string): Pr
 
 /**
  * Threads the user is still a member of that have at least one message from someone else newer
- * than their read marker. Message ids are UUIDv7 (time-ordered), so `id >` means "newer than".
+ * than their read marker. "Newer" = later (created_at, id) than the marker message: UUIDv7 ids are
+ * only ordered by millisecond, so two messages in the same millisecond can sort either way by id
+ * alone. If the marker message is gone (purged), the id comparison is used.
  * System lines (no sender) never count: "SOS sent" or "Consultation accepted" is not a message.
  */
 export async function countUnreadChatThreads(db: Executor, userId: string): Promise<number> {
@@ -70,11 +72,11 @@ export async function countUnreadChatThreads(db: Executor, userId: string): Prom
           .whereRef('m.thread_id', '=', 'cm.thread_id')
           .where('m.deleted_at', 'is', null)
           .where('m.sender_id', '!=', userId)
-          .where((eb) =>
-            eb.or([
-              eb('cm.last_read_message_id', 'is', null),
-              eb('m.id', '>', eb.ref('cm.last_read_message_id')),
-            ]),
+          .where(
+            sql<boolean>`cm.last_read_message_id is null or coalesce(
+              (m.created_at, m.id) > (select r.created_at, r.id from messages r
+                                       where r.id = cm.last_read_message_id),
+              m.id > cm.last_read_message_id)`,
           ),
       ),
     )
