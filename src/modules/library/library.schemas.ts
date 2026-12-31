@@ -253,6 +253,9 @@ export const adminUpdate = updateDetail.omit({ bookmarked: true, publishedAt: tr
   importedAt: instant.nullable(),
   reviewedAt: instant.nullable(),
   rejectReason: z.string().nullable(),
+  /** News: the complete article body (plain text, paragraphs split by a blank line); null when the item has none. */
+  content: z.string().nullable(),
+  bodyAvailable: z.boolean(),
   /** Module 20d-2, SEO (blogs; admin only, not in the app). null / [] for news. */
   metaTitle: z.string().nullable(),
   metaDescription: z.string().nullable(),

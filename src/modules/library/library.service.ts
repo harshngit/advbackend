@@ -159,6 +159,8 @@ function toAdmin(r: Row, covers: Map<string, Cover>): AdminUpdate {
     importedAt: iso(r.imported_at),
     reviewedAt: iso(r.reviewed_at),
     rejectReason: r.reject_reason,
+    content: r.content_text,
+    bodyAvailable: r.body_available === true && r.content_text !== null,
     metaTitle: r.meta_title,
     metaDescription: r.meta_description,
     canonicalUrl: r.canonical_url,

@@ -667,6 +667,23 @@ describe('/v1/legal-news', () => {
 });
 
 describe('admin: publishers, takedown, filters, status', () => {
+  it('admin news list + detail show the complete body (content, bodyAvailable)', async () => {
+    await runGnewsImport(run([ok([article(), article({ content: 'cut... [99 chars]' })])]).p);
+    const rows = await news();
+    const full = rows.find((x) => x.body_available)!;
+    const cut = rows.find((x) => !x.body_available)!;
+    const mod = await signedInAdmin(app, ['moderator']);
+    const st = (await import('supertest')).default;
+    const auth = { Authorization: `Bearer ${mod.accessToken}` };
+    const list = await st(app).get('/v1/admin/updates?sourceType=news').set(auth);
+    expect(list.status).toBe(200);
+    const byId = new Map(list.body.items.map((x: { id: string }) => [x.id, x]));
+    expect(byId.get(full.id)).toMatchObject({ bodyAvailable: true, content: full.content_text });
+    expect(byId.get(cut.id)).toMatchObject({ bodyAvailable: false, content: null });
+    const one = await st(app).get(`/v1/admin/updates/${full.id}`).set(auth);
+    expect(one.body).toMatchObject({ bodyAvailable: true, content: full.content_text });
+  });
+
   it('blocking a publisher hides all its items at once and future imports skip it; unblock shows them', async () => {
     await runGnewsImport(run([ok([article(), article()])]).p);
     const mod = await signedInAdmin(app, ['moderator']);
