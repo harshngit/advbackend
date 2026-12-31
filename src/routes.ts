@@ -43,6 +43,7 @@ import { barDirectoryRouter } from './modules/bar-directory/bar-directory.routes
 import { proxyRouter } from './modules/proxy/proxy.routes.js';
 import { paymentsRouter, plansRouter } from './modules/billing/plans.routes.js';
 import { bookmarksRouter, updatesRouter } from './modules/library/library.routes.js';
+import { legalNewsRouter } from './modules/library/news.routes.js';
 import { leadsRouter } from './modules/leads/leads.routes.js';
 import { notesRouter } from './modules/my-notes/notes.routes.js';
 import { limitationRouter } from './modules/limitation/limitation.routes.js';
@@ -94,6 +95,7 @@ apiRouter.use('/client', clientRouter);
 apiRouter.use('/credits', creditsRouter);
 apiRouter.use('/open-requests', openRequestsRouter);
 apiRouter.use('/updates', updatesRouter);
+apiRouter.use('/legal-news', legalNewsRouter);
 apiRouter.use('/bookmarks', bookmarksRouter);
 apiRouter.use('/bar-directory', barDirectoryRouter);
 apiRouter.use('/chats', chatsRouter);

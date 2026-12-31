@@ -1051,16 +1051,47 @@ export interface LegalNewsCreditDays {
   updated_at: Generated<Timestamp>;
 }
 
+export interface LegalNewsBlockedPublishers {
+  created_at: Generated<Timestamp>;
+  created_by: string | null;
+  host: string;
+  reason: string | null;
+}
+
+export interface LegalNewsRequestDays {
+  day: string;
+  provider: string;
+  stop_reason: string | null;
+  stopped_at: Timestamp | null;
+  updated_at: Generated<Timestamp>;
+  used: Generated<number>;
+}
+
+export interface LegalNewsSettings {
+  blocked_words: Json | null;
+  id: Generated<number>;
+  keywords: Json | null;
+  last_run: Json | null;
+  last_run_at: Timestamp | null;
+  last_success_at: Timestamp | null;
+  trusted_publishers: Json | null;
+  updated_at: Generated<Timestamp>;
+  updated_by: string | null;
+}
+
 export interface LegalUpdates {
+  body_available: Generated<boolean>;
   body_md: string | null;
   canonical_url: string | null;
   category: string;
+  content_text: string | null;
   court: string | null;
   cover_file_id: string | null;
   created_at: Generated<Timestamp>;
   created_by: string | null;
   excerpt: string | null;
   file_id: string | null;
+  gnews_id: string | null;
   id: Generated<string>;
   image_url: string | null;
   imported_at: Timestamp | null;
@@ -1068,6 +1099,7 @@ export interface LegalUpdates {
   meta_description: string | null;
   meta_links: Generated<Json>;
   meta_title: string | null;
+  news_category: string | null;
   notified_at: Timestamp | null;
   notify: Generated<boolean>;
   provider: string | null;
@@ -1078,6 +1110,9 @@ export interface LegalUpdates {
   reviewed_at: Timestamp | null;
   reviewed_by: string | null;
   source: string;
+  source_country: string | null;
+  source_home_url: string | null;
+  source_host: string | null;
   source_type: Generated<string>;
   source_url: string | null;
   status: Generated<string>;
@@ -1825,7 +1860,10 @@ export interface DB {
   jobs: Jobs;
   lead_activities: LeadActivities;
   leads: Leads;
+  legal_news_blocked_publishers: LegalNewsBlockedPublishers;
   legal_news_credit_days: LegalNewsCreditDays;
+  legal_news_request_days: LegalNewsRequestDays;
+  legal_news_settings: LegalNewsSettings;
   legal_page_versions: LegalPageVersions;
   legal_pages: LegalPages;
   legal_updates: LegalUpdates;

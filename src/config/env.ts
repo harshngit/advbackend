@@ -147,22 +147,31 @@ const schema = z
     // Module 18d: NEW feed video uploads are refused (503 STORAGE_TEMPORARILY_UNAVAILABLE) while the
     // storage disk has less free space than this (GB). Other uploads keep LOCAL_STORAGE_MIN_FREE_GB.
     FEED_VIDEO_MIN_FREE_DISK_GB: z.coerce.number().min(0).default(30),
-    // Module 20c legal news import (plans/20c-legal-news.md): none (default) | newsdata. Anything
-    // else = none, with a warning. The key lives only in .env and is never logged.
+    // Module 20c legal news import (plans/20c-legal-news.md): none (default) | newsdata | gnews.
+    // Anything else = none, with a warning. Keys are never logged.
     LEGAL_NEWS_PROVIDER: z
       .string()
       .optional()
-      .transform((v): 'none' | 'newsdata' => {
+      .transform((v): 'none' | 'newsdata' | 'gnews' => {
         const p = v?.trim().toLowerCase() ?? '';
-        if (p === 'newsdata' || p === 'none') return p;
+        if (p === 'newsdata' || p === 'none' || p === 'gnews') return p;
         if (p !== '') {
           process.emitWarning(
-            `LEGAL_NEWS_PROVIDER "${v}" is not none | newsdata: news import is off.`,
+            `LEGAL_NEWS_PROVIDER "${v}" is not none | newsdata | gnews: news import is off.`,
           );
         }
         return 'none';
       }),
     NEWSDATA_API_KEY: optionalString,
+    // GNews: the key is read from this file (one line), e.g. /root/advbackend-keys/gnews.txt.
+    GNEWS_API_KEY_FILE: optionalString,
+    // Requests per UTC day (GNews resets at 00:00 UTC). Each search = 1 request.
+    GNEWS_DAILY_REQUEST_CAP: z.coerce.number().int().min(0).default(200),
+    // true → GET /v1/legal-news/:id returns the stored article text; false hides every body at once.
+    LEGAL_NEWS_SHOW_FULL_CONTENT: z
+      .enum(['true', 'false', '1', '0'])
+      .default('false')
+      .transform((v) => v === 'true' || v === '1'),
     // true (default) → imported news is published at once; false → pending until a moderator approves.
     LEGAL_NEWS_AUTO_PUBLISH: z
       .enum(['true', 'false', '1', '0'])

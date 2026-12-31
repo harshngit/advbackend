@@ -40,6 +40,7 @@ import * as plansSchemas from '../modules/billing/plans.schemas.js';
 import * as openReqSchemas from '../modules/open-requests/open-requests.schemas.js';
 import * as barDirSchemas from '../modules/bar-directory/bar-directory.schemas.js';
 import * as librarySchemas from '../modules/library/library.schemas.js';
+import * as newsSchemas from '../modules/library/news.routes.js';
 import * as reportsSchemas from '../modules/reports/reports.schemas.js';
 import * as sosSchemas from '../modules/sos/sos.schemas.js';
 import * as courtDataSchemas from '../modules/court-data/court-data.schemas.js';
@@ -6250,6 +6251,196 @@ registry.registerPath({
   security: adminSecured,
   request: { ...libId, ...body(librarySchemas.rejectBody) },
   responses: { 200: json(AdminLegalUpdate, 'Rejected'), ...adminErrors(400, 404, 409) },
+});
+// --- Legal news (GNews) -----------------------------------------------------------------------
+const NewsCredit = z
+  .object({
+    sourceName: z.string(),
+    sourceUrl: z.string().nullable(),
+    originalUrl: z.string().nullable(),
+    publishedAt: z.string().nullable(),
+    creditText: z.string().openapi({ example: 'Originally published by LiveLaw' }),
+  })
+  .openapi('NewsCredit');
+const NewsCard = z
+  .object({
+    id: z.string().uuid(),
+    title: z.string(),
+    summary: z.string().nullable(),
+    imageUrl: z
+      .string()
+      .nullable()
+      .openapi({ description: "The publisher's image link (never copied)." }),
+    sourceName: z.string(),
+    sourceUrl: z.string().nullable(),
+    originalUrl: z.string().nullable(),
+    publishedAt: z.string().nullable(),
+    category: z.enum(['court', 'legislation', 'profession', 'policy']),
+    bodyAvailable: z
+      .boolean()
+      .openapi({ description: 'true = GET /v1/legal-news/{id} returns the full text.' }),
+    provider: z.string().nullable(),
+    credit: NewsCredit,
+    attribution: z.string().nullable().openapi({ example: 'Powered by GNews' }),
+  })
+  .openapi('NewsCard');
+const NewsDetail = NewsCard.extend({
+  content: z
+    .string()
+    .nullable()
+    .openapi({
+      description:
+        'Plain text, paragraphs split by a blank line. null when bodyAvailable is false: show summary + "Read the original article".',
+    }),
+  readMins: z.number().int().nullable(),
+}).openapi('NewsDetail');
+const NEWS_TAGS = ['Legal news'];
+const newsId = { params: newsSchemas.newsIdParams };
+registry.registerPath({
+  method: 'get',
+  path: '/v1/legal-news',
+  tags: NEWS_TAGS,
+  summary: 'Legal news list',
+  description:
+    'Published news (GNews + older NewsData items), newest first; never from a blocked publisher. ' +
+    'Show the credit line under the title and "Powered by GNews" when attribution is set.' +
+    anyApp,
+  security: secured,
+  request: { query: newsSchemas.listNewsQuery },
+  responses: { 200: json(page(NewsCard), 'News'), ...errors(400, 401, 403) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/legal-news/{id}',
+  tags: NEWS_TAGS,
+  summary: 'One news article (full text when available)',
+  description:
+    'content only while LEGAL_NEWS_SHOW_FULL_CONTENT=true and the item has it (bodyAvailable); ' +
+    'else the summary only. Always the source credit.' +
+    anyApp,
+  security: secured,
+  request: newsId,
+  responses: { 200: json(NewsDetail, 'Article'), ...errors(400, 401, 403, 404) },
+});
+const newsAdminNote = ' Moderator or super; audited.';
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/legal-news/status',
+  tags: ADMIN,
+  summary: 'News import status',
+  description:
+    'Provider, key set (yes/no only), switch, calls today / cap (UTC day), stop reason, last run report.' +
+    newsAdminNote,
+  security: adminSecured,
+  responses: { 200: json(z.record(z.unknown()), 'Status'), ...adminErrors() },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/legal-news/import',
+  tags: ADMIN,
+  summary: 'Run one GNews import now',
+  description:
+    'Super only. Uses up to 7 GNews calls (counted in the daily cap). Returns the run report. Accepts Idempotency-Key.',
+  security: adminSecured,
+  request: idempotencyHeader,
+  responses: { 200: json(z.record(z.unknown()), 'Report'), ...adminErrors() },
+});
+const NewsFilters = z
+  .object({
+    keywords: z.array(z.string()),
+    blockedWords: z.array(z.string()),
+    trustedPublishers: z.array(z.string()),
+  })
+  .openapi('NewsFilters');
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/legal-news/filters',
+  tags: ADMIN,
+  summary: 'News filter lists',
+  description:
+    'Keep only with ≥ 1 keyword and no blocked word; trusted publishers win duplicates.' +
+    newsAdminNote,
+  security: adminSecured,
+  responses: { 200: json(NewsFilters, 'Lists'), ...adminErrors() },
+});
+registry.registerPath({
+  method: 'put',
+  path: '/v1/admin/legal-news/filters',
+  tags: ADMIN,
+  summary: 'Change news filter lists',
+  description:
+    'Each list sent replaces the stored one (lower case). Used from the next import, no deploy.' +
+    newsAdminNote,
+  security: adminSecured,
+  request: body(newsSchemas.newsFiltersBody),
+  responses: { 200: json(NewsFilters, 'Lists'), ...adminErrors(400) },
+});
+const BlockedPublisher = z
+  .object({
+    host: z.string(),
+    reason: z.string().nullable(),
+    createdAt: z.string(),
+    hiddenItems: z.number().int(),
+  })
+  .openapi('BlockedPublisher');
+registry.registerPath({
+  method: 'get',
+  path: '/v1/admin/legal-news/publishers/blocked',
+  tags: ADMIN,
+  summary: 'Blocked news publishers',
+  description: 'hiddenItems = published items of that publisher now hidden.' + newsAdminNote,
+  security: adminSecured,
+  responses: {
+    200: json(z.object({ items: z.array(BlockedPublisher) }), 'Blocked'),
+    ...adminErrors(),
+  },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/legal-news/publishers/blocked',
+  tags: ADMIN,
+  summary: 'Block a news publisher',
+  description:
+    'host = site name (example.com; a link works too). All its items are hidden at once and future imports skip it. ' +
+    'Accepts Idempotency-Key.' +
+    newsAdminNote,
+  security: adminSecured,
+  request: { ...idempotencyHeader, ...body(newsSchemas.blockPublisherBody) },
+  responses: {
+    201: json(
+      z.object({ host: z.string(), reason: z.string().nullable(), hiddenItems: z.number().int() }),
+      'Blocked',
+    ),
+    ...adminErrors(400),
+  },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/admin/legal-news/publishers/blocked',
+  tags: ADMIN,
+  summary: 'Unblock a news publisher',
+  description: 'Its items show again (unless taken down one by one).' + newsAdminNote,
+  security: adminSecured,
+  request: { query: newsSchemas.unblockPublisherQuery },
+  responses: { 204: { description: 'Unblocked' }, ...adminErrors(400, 404) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/admin/legal-news/{id}/takedown',
+  tags: ADMIN,
+  summary: 'Take one news item down',
+  description:
+    'reason e.g. "publisher request". Hidden at once; a later import never brings it back.' +
+    newsAdminNote,
+  security: adminSecured,
+  request: { ...newsId, ...body(newsSchemas.takedownBody) },
+  responses: {
+    200: json(
+      z.object({ id: z.string().uuid(), status: z.literal('rejected'), reason: z.string() }),
+      'Taken down',
+    ),
+    ...adminErrors(400, 404, 409),
+  },
 });
 registry.registerPath({
   method: 'post',

@@ -34,6 +34,8 @@ import { countChatToPurge, purgeChat } from '../modules/chat/chat.retention.js';
 import { countFeedToPurge, purgeFeed } from '../modules/feed/feed.service.js';
 import { LEGAL_NEWS } from '../config/legal-news.js';
 import { runNewsImport } from '../modules/library/news.import.js';
+import { runGnewsImport } from '../modules/library/news.gnews.js';
+import { GNEWS } from '../config/legal-news-gnews.js';
 import { countNewsToPurge, purgeNews } from '../modules/library/library.service.js';
 import { countProxyToPurge, purgeProxy } from '../modules/proxy/proxy.service.js';
 import {
@@ -383,9 +385,30 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
     description:
       'Legal news import (LEGAL_NEWS_PROVIDER; off when none): pending items for moderator review, daily credit cap',
     schedule: { kind: 'hourly', minute: LEGAL_NEWS.minute, everyHours: LEGAL_NEWS.everyHours },
-    enabled: env.LEGAL_NEWS_PROVIDER !== 'none' && Boolean(env.NEWSDATA_API_KEY),
+    // NewsData stays in code but is no longer scheduled (GNews replaced it).
+    enabled: false,
     destructive: false,
     run: async () => ({ ...(await runNewsImport()) }),
+  },
+  {
+    name: 'legal_news.gnews_import',
+    description:
+      'Legal news from GNews (LEGAL_NEWS_PROVIDER=gnews + key file): 6 searches + 1 headlines call, our filter, auto-publish, daily call cap (UTC)',
+    schedule: { kind: 'hourly', minute: GNEWS.minute, everyHours: GNEWS.everyHours },
+    enabled: env.LEGAL_NEWS_PROVIDER === 'gnews' && Boolean(env.GNEWS_API_KEY_FILE),
+    destructive: false,
+    run: async () => {
+      const r = await runGnewsImport();
+      return {
+        callsUsed: r.callsUsed,
+        callsToday: r.callsToday,
+        fetched: r.fetched,
+        kept: r.kept,
+        keptWithBody: r.keptWithBody,
+        stopped: r.stopped,
+        truncatedContent: r.truncatedContent,
+      };
+    },
   },
   {
     name: 'purge.court_orders',

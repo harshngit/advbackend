@@ -21,6 +21,7 @@ import { adminCareersRouter } from '../careers/careers.routes.js';
 import { adminCreditsRouter } from '../credits/credits.routes.js';
 import { adminPlansRouter } from '../billing/plans.routes.js';
 import { adminLibraryRouter } from '../library/library.routes.js';
+import { adminLegalNewsRouter } from '../library/news.routes.js';
 import { adminReportsRouter } from '../reports/reports.routes.js';
 import { adminSosRouter } from '../sos/sos.routes.js';
 import { adminContactRouter, adminLegalRouter } from '../website/website.routes.js';
@@ -95,6 +96,7 @@ adminRouter.use(adminCareersRouter);
 adminRouter.use(adminCreditsRouter);
 adminRouter.use(adminPlansRouter);
 adminRouter.use(adminLibraryRouter);
+adminRouter.use('/legal-news', adminLegalNewsRouter);
 
 const anyAdmin = [authenticateAdmin(), allowAdmin(['verifier', 'moderator', 'super'])];
 const reviewer = [authenticateAdmin(), allowAdmin(['verifier', 'super'])];

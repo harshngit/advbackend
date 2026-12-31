@@ -56,6 +56,30 @@ export const ADMIN_NOTIFICATION_EVENTS = {
     enabled: true,
     text: () => ({ title: 'Content reported', body: null }),
   },
+  // Legal news (GNews import): one alert per reason and UTC day.
+  'legal_news.quota': {
+    roles: ['super'],
+    enabled: true,
+    text: () => ({
+      title: 'GNews daily quota reached: news import paused until 00:00 UTC',
+      body: null,
+    }),
+  },
+  'legal_news.invalid_key': {
+    roles: ['super'],
+    enabled: true,
+    text: () => ({ title: 'GNews API key invalid: news import stopped', body: null }),
+  },
+  'legal_news.verify_email': {
+    roles: ['super'],
+    enabled: true,
+    text: () => ({ title: 'Verify the GNews account email: news import stopped', body: null }),
+  },
+  'legal_news.no_content': {
+    roles: ['super', 'moderator'],
+    enabled: true,
+    text: () => ({ title: 'GNews plan gives no full content', body: null }),
+  },
   'job.reported': {
     roles: ['super', 'moderator'],
     enabled: true,

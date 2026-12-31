@@ -10,6 +10,7 @@ import { containsPattern } from '../../lib/search.js';
 import * as storage from '../../lib/storage.js';
 import { uuidv7 } from '../../lib/uuid.js';
 import { insertAudit } from '../audit/audit.repo.js';
+import { publisherNotBlocked } from './news.app.js';
 import type { Executor } from '../auth/auth.repo.js';
 import * as filesRepo from '../files/files.repo.js';
 import { releaseFile, signedFile } from '../files/files.service.js';
@@ -187,6 +188,7 @@ export async function listUpdates(me: string, q: ListUpdatesQuery) {
   const like = q.q ? containsPattern(q.q) : undefined;
   const found = await rows(db)
     .where('u.status', '=', 'published')
+    .where(publisherNotBlocked('u'))
     .$if(q.sourceType !== undefined, (qb) => qb.where('u.source_type', '=', q.sourceType!))
     .$if(q.category !== undefined, (qb) => qb.where('u.category', '=', q.category!))
     .$if(like !== undefined, (qb) =>
@@ -224,6 +226,7 @@ export async function getUpdate(me: string, id: string): Promise<UpdateDetail> {
   const r = await rows(db)
     .where('u.id', '=', id)
     .where('u.status', '=', 'published')
+    .where(publisherNotBlocked('u'))
     .executeTakeFirst();
   if (!r) throw notFound();
   return toDetail(r, (await bookmarkedSet(me, [id])).has(id), await coversOf([r]));
