@@ -99,6 +99,15 @@ export const ADMIN_NOTIFICATION_EVENTS = {
       body: c.freeGb ? `${c.freeGb} GB free` : null,
     }),
   },
+  // SOS message videos refused for low disk (once a day). Text, audio and photos still work.
+  'storage.sos_video_low_disk': {
+    roles: ['super'],
+    enabled: true,
+    text: (c) => ({
+      title: 'SOS video uploads paused: server disk is low',
+      body: c.freeGb ? `${c.freeGb} GB free` : null,
+    }),
+  },
   // Module 17: court data daily budget at 80 % / 100 % (once a day each).
   'court_data.budget': {
     roles: ['super'],

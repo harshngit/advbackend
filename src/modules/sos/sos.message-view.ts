@@ -6,22 +6,45 @@ import * as filesRepo from '../files/files.repo.js';
 
 /** What the SOS message looks like to each viewer (see sos.message.ts). No SOS imports: core uses it. */
 
-interface MessageColumns {
+export interface MessageColumns {
   message_text_enc: string | null;
   message_audio_file_id: string | null;
+  message_image_file_ids: string[];
+  message_video_file_id: string | null;
+  message_video_thumb_file_id: string | null;
   message_updated_at: Date | null;
 }
 
-const AUDIO_LINK_TTL_SEC = 300;
+export const NO_MESSAGE: MessageColumns = {
+  message_text_enc: null,
+  message_audio_file_id: null,
+  message_image_file_ids: [],
+  message_video_file_id: null,
+  message_video_thumb_file_id: null,
+  message_updated_at: null,
+};
 
+const LINK_TTL_SEC = 300;
+
+/** Text / audio only (as before); photos and video are in imageCount / hasVideo. */
 export type MessageType = 'text' | 'audio' | 'both' | null;
 
-export function messageMeta(i: MessageColumns): { hasMessage: boolean; messageType: MessageType } {
+/** Safe for everyone who may know an SOS exists: only which parts there are, never content. */
+export function messageMeta(i: MessageColumns): {
+  hasMessage: boolean;
+  messageType: MessageType;
+  imageCount: number;
+  hasVideo: boolean;
+} {
   const text = i.message_text_enc !== null;
   const audio = i.message_audio_file_id !== null;
+  const imageCount = i.message_image_file_ids?.length ?? 0;
+  const hasVideo = i.message_video_file_id !== null;
   return {
-    hasMessage: text || audio,
+    hasMessage: text || audio || imageCount > 0 || hasVideo,
     messageType: text && audio ? 'both' : text ? 'text' : audio ? 'audio' : null,
+    imageCount,
+    hasVideo,
   };
 }
 
@@ -35,27 +58,51 @@ function textOf(i: MessageColumns & { id: string }): string | null {
   }
 }
 
-/** The full message (text + a 5-minute audio link). Only for the requester and accepted responders. */
+/** A 5-minute link to an uploaded file, or null when it is gone / not finished. */
+async function link(fileId: string | null) {
+  if (!fileId) return null;
+  const file = await filesRepo.findLiveFile(db, fileId);
+  if (!file || file.upload_status !== 'uploaded') return null;
+  const signed = storage.downloadUrl(storage.toStoredFile(file), { ttlSec: LINK_TTL_SEC });
+  return { file, url: signed.url, expiresAt: signed.expiresAt.toISOString() };
+}
+
+/**
+ * The full message: text, audio, photos and video, each with a 5-minute link (ask again with
+ * GET /v1/sos/{id}/message for fresh links). Only for the requester and accepted responders.
+ */
 export async function messageView(i: MessageColumns & { id: string }) {
-  let audio = null;
-  if (i.message_audio_file_id) {
-    const file = await filesRepo.findLiveFile(db, i.message_audio_file_id);
-    if (file && file.upload_status === 'uploaded') {
-      const signed = storage.downloadUrl(storage.toStoredFile(file), {
-        ttlSec: AUDIO_LINK_TTL_SEC,
-      });
-      audio = {
-        url: signed.url,
-        expiresAt: signed.expiresAt.toISOString(),
-        mime: file.mime,
-        durationSec: file.duration_sec ?? null,
-      };
-    }
+  const a = await link(i.message_audio_file_id);
+  const images = [];
+  for (const id of i.message_image_file_ids ?? []) {
+    const l = await link(id);
+    if (l) images.push({ fileId: id, url: l.url, expiresAt: l.expiresAt, mime: l.file.mime });
   }
+  const v = await link(i.message_video_file_id);
+  const t = v ? await link(i.message_video_thumb_file_id) : null;
   return {
     ...messageMeta(i),
     text: textOf(i),
-    audio,
+    audio: a
+      ? {
+          url: a.url,
+          expiresAt: a.expiresAt,
+          mime: a.file.mime,
+          durationSec: a.file.duration_sec ?? null,
+        }
+      : null,
+    images,
+    video: v
+      ? {
+          fileId: v.file.id,
+          url: v.url,
+          expiresAt: v.expiresAt,
+          mime: v.file.mime,
+          sizeBytes: Number(v.file.size_bytes),
+          durationSec: v.file.duration_sec ?? null,
+          thumbnail: t ? { url: t.url, expiresAt: t.expiresAt, mime: t.file.mime } : null,
+        }
+      : null,
     updatedAt: i.message_updated_at ? i.message_updated_at.toISOString() : null,
   };
 }

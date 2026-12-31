@@ -35,6 +35,8 @@ export interface PurposeRule {
   bucket: StorageArea;
   /** Any signed-in user may download it (e.g. profile photos); otherwise owner only for now. */
   readableByAnyUser?: boolean;
+  /** Images: EXIF / XMP / text metadata (GPS, device) is blanked while the upload is received. */
+  stripMetadata?: boolean;
 }
 
 const each = (types: readonly string[], rule: MimeRule): Record<string, MimeRule> =>
@@ -164,6 +166,33 @@ export const PURPOSES = {
     countsTowardQuota: false,
     // No time limit (SOS_AUDIO_MAX_MB caps the size).
     durationOptional: true,
+    bucket: 'verification',
+  },
+  /**
+   * The SOS message photos (up to 5 per SOS) and video (1, + its still image). Encrypted at rest;
+   * only the requester and accepted responders get a (5 min) link. Not counted in storage. Photo
+   * metadata (GPS, device) is blanked on upload; videos are stored as sent (no processing).
+   */
+  sos_image: {
+    mimes: each(IMAGES, { maxBytes: 15 * MB }),
+    uploaders: ['client', 'advocate'],
+    countsTowardQuota: false,
+    stripMetadata: true,
+    bucket: 'verification',
+  },
+  sos_video: {
+    mimes: each([...VIDEOS, 'video/3gpp'], { maxBytes: env.SOS_VIDEO_MAX_MB * MB }),
+    uploaders: ['client', 'advocate'],
+    countsTowardQuota: false,
+    // No time limit (SOS_VIDEO_MAX_MB caps the size).
+    durationOptional: true,
+    bucket: 'verification',
+  },
+  sos_video_thumb: {
+    mimes: each(['image/jpeg', 'image/png', 'image/webp'], { maxBytes: 5 * MB }),
+    uploaders: ['client', 'advocate'],
+    countsTowardQuota: false,
+    stripMetadata: true,
     bucket: 'verification',
   },
   /** Voice messages in a chat (Module 16): clients send them too. */

@@ -294,6 +294,10 @@ const schema = z
     SOS_RING_STEP_SECONDS: z.coerce.number().int().min(15).max(20).default(15),
     // SOS audio note: no time limit, at most this many MB (upload purpose sos_audio only).
     SOS_AUDIO_MAX_MB: z.coerce.number().int().min(1).max(100).default(25),
+    // SOS video (sos_video): no time limit, at most this many MB (Nginx allows 110m).
+    SOS_VIDEO_MAX_MB: z.coerce.number().int().min(1).max(105).default(100),
+    // New SOS videos are refused (507) while the storage disk has less than this free.
+    SOS_VIDEO_MIN_FREE_DISK_GB: z.coerce.number().min(0).default(5),
     SOS_WIDEN_AFTER_SEC_A: positiveInt(90),
     SOS_WIDEN_AFTER_SEC_B: positiveInt(180),
     SOS_MIN_ADVOCATES_PER_BAND: positiveInt(3),

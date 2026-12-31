@@ -1601,8 +1601,11 @@ export interface SosIncidents {
   last_wave_at: Timestamp | null;
   location: string;
   message_audio_file_id: string | null;
+  message_image_file_ids: Generated<string[]>;
   message_text_enc: string | null;
   message_updated_at: Timestamp | null;
+  message_video_file_id: string | null;
+  message_video_thumb_file_id: string | null;
   next_check_at: Timestamp | null;
   note_enc: string | null;
   raised_by: string;

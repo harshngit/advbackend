@@ -142,6 +142,7 @@ export async function createUpload(caller: Caller, body: CreateUploadBody): Prom
   const encryption = storage.encryptionFor(rule.bucket);
   await storage.checkCapacity(body.sizeBytes);
   if (body.purpose === 'feed_video') await checkVideoDisk();
+  if (body.purpose === 'sos_video') await checkSosVideoDisk();
 
   const id = uuidv7();
   // The key never contains anything the user typed (no filenames).
@@ -207,6 +208,30 @@ async function checkVideoDisk(): Promise<void> {
     503,
     'STORAGE_TEMPORARILY_UNAVAILABLE',
     'Video uploads are paused for a while. Please try again later; photos and text posts still work.',
+  );
+}
+
+/**
+ * SOS videos are refused while the storage disk has less than SOS_VIDEO_MIN_FREE_DISK_GB free
+ * (507 SOS_MEDIA_STORAGE_LOW); text, audio and photos still work. Super admins are told once a day.
+ */
+async function checkSosVideoDisk(): Promise<void> {
+  const settings = storage.requireStorage();
+  const free =
+    videoDiskOverride ?? (await storage.diskSpace.freeBytes(settings.dir).catch(() => 0));
+  const minBytes = env.SOS_VIDEO_MIN_FREE_DISK_GB * 1024 ** 3;
+  if (free >= minBytes) return;
+  const freeGb = (free / 1024 ** 3).toFixed(1);
+  logger.error({ freeBytes: free, minBytes }, 'sos video upload refused: disk low');
+  await notifyAdmins('storage.sos_video_low_disk', {
+    context: { freeGb },
+    data: { freeGb: Number(freeGb), minGb: env.SOS_VIDEO_MIN_FREE_DISK_GB },
+    dedupeKey: `storage.sos_video_low_disk:${new Date().toISOString().slice(0, 10)}`,
+  });
+  throw new AppError(
+    507,
+    'SOS_MEDIA_STORAGE_LOW',
+    'Video cannot be added right now. Your SOS is active; text, audio and photos still work.',
   );
 }
 

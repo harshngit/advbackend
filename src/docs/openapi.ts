@@ -537,6 +537,9 @@ registry.registerPath({
     'note_voice and chat_voice audio 15 MB with durationSec 1-600. feed_video: video/mp4 only, 50 MB, ' +
     'durationSec 1-60 (advocates; plan videoPostsPerMonth, else 402 PLAN_LIMIT_REACHED; low server disk → ' +
     '503 STORAGE_TEMPORARILY_UNAVAILABLE); feed_video_thumb: JPEG/PNG/WebP 5 MB. ' +
+    'SOS message (clients + advocates, encrypted, not counted in storage): sos_audio 25 MB; sos_image JPEG/PNG/WebP/HEIC 15 MB ' +
+    '(GPS / device metadata blanked on upload; a file that is not a real image → 422 IMAGE_INVALID on the PUT); ' +
+    'sos_video MP4/MOV/3GP 100 MB, any length (low server disk → 507 SOS_MEDIA_STORAGE_LOW); sos_video_thumb JPEG/PNG/WebP 5 MB. ' +
     'report and act are system-only (403). ' +
     'sha256 = hex SHA-256 of the file. Accepts Idempotency-Key.',
   security: secured,
@@ -563,6 +566,7 @@ registry.registerPath({
   },
   responses: {
     402: json(ErrorBody, 'Plan limit reached (PLAN_LIMIT_REACHED)'),
+    507: json(ErrorBody, 'SOS_MEDIA_STORAGE_LOW: sos_video refused while the server disk is low'),
     201: json(UploadTicket, 'Upload URL issued'),
     403: json(ErrorBody, 'FORBIDDEN (role / system purpose) or PREMIUM_REQUIRED (video)'),
     409: json(ErrorBody, 'IDEMPOTENCY_IN_PROGRESS'),
@@ -3913,7 +3917,21 @@ const SosRingFields = {
 };
 const SosMessageMeta = {
   hasMessage: z.boolean().openapi({ description: 'The requester added an SOS message.' }),
-  messageType: z.enum(['text', 'audio', 'both']).nullable(),
+  messageType: z
+    .enum(['text', 'audio', 'both'])
+    .nullable()
+    .openapi({ description: 'Text / audio only; photos and video: imageCount, hasVideo.' }),
+  imageCount: z.number().int().min(0).max(5),
+  hasVideo: z.boolean(),
+};
+const SosLink = {
+  url: z
+    .string()
+    .openapi({
+      description: 'Signed link, valid 5 minutes. GET the message again for fresh links.',
+    }),
+  expiresAt: z.string().datetime(),
+  mime: z.string(),
 };
 const SosMessage = registry.register(
   'SosMessage',
@@ -3928,6 +3946,20 @@ const SosMessage = registry.register(
         durationSec: z.number().int().nullable(),
       })
       .nullable(),
+    images: z.array(z.object({ fileId: z.string().uuid(), ...SosLink })),
+    video: z
+      .object({
+        fileId: z.string().uuid(),
+        ...SosLink,
+        sizeBytes: z.number().int(),
+        durationSec: z.number().int().nullable(),
+        thumbnail: z.object(SosLink).nullable(),
+      })
+      .nullable()
+      .openapi({
+        description:
+          'No byte ranges (encrypted at rest): download the file, then play it from the device.',
+      }),
     updatedAt: z.string().datetime().nullable(),
   }),
 );
@@ -4428,13 +4460,37 @@ registry.registerPath({
   method: 'post',
   path: '/v1/sos/{id}/message',
   tags: SOS_TAGS,
-  summary: 'Add or replace the SOS message (text and/or audio)',
+  summary: 'Add or replace parts of the SOS message (text, audio, photos, video)',
   description:
-    'Requester only, while the SOS is open (else 409 SOS_STATE_CONFLICT). text 1–500 characters and/or fileId of an uploaded sos_audio file (no time limit, ≤ 25 MB by default (SOS_AUDIO_MAX_MB), m4a/aac/ogg/mp3). Replaces the previous message. Accepted responders get the socket event sos:message and a push "New SOS message" (no content).' +
+    'Requester only, while the SOS is open (else 409 SOS_STATE_CONFLICT). Parts not sent stay as they are. text 1–500 characters and/or audioFileId (or the older fileId) of an uploaded sos_audio file (no time limit, ≤ 25 MB, m4a/aac/ogg/mp3): either one replaces both. imageFileIds: up to 5 sos_image files (jpeg/png/webp/heic, ≤ 15 MB each; GPS / device metadata is blanked on upload), replaces the list ([] removes them). videoFileId: one sos_video (mp4/mov/3gp, no time limit, ≤ 100 MB), null removes it; videoThumbFileId: its sos_video_thumb still image. Replaced files are deleted. Create the SOS first and attach files when their uploads finish: uploads never delay the alert. Accepted responders get the socket event sos:message and a push "New SOS message" (no content).' +
     raiserNote,
   security: secured,
   request: { ...sosId, ...body(sosSchemas.sosMessageBody) },
   responses: { 200: json(SosMessage, 'Saved'), ...errors(400, 401, 403, 404, 409, 429) },
+});
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/{id}/message/images',
+  tags: SOS_TAGS,
+  summary: 'Add one photo to the SOS message',
+  description:
+    'Requester only, while the SOS is open. fileId of an uploaded sos_image. At most 5 photos (422 SOS_MESSAGE_IMAGE_LIMIT). Adding the same photo again changes nothing. Same delivery as POST /message.' +
+    raiserNote,
+  security: secured,
+  request: { ...sosId, ...body(sosSchemas.sosImageBody) },
+  responses: { 200: json(SosMessage, 'Saved'), ...errors(400, 401, 403, 404, 409, 422, 429) },
+});
+registry.registerPath({
+  method: 'delete',
+  path: '/v1/sos/{id}/message/images/{fileId}',
+  tags: SOS_TAGS,
+  summary: 'Remove one photo from the SOS message',
+  description:
+    'Requester only, while the SOS is open. The photo file is deleted. Not in the message → 404.' +
+    raiserNote,
+  security: secured,
+  request: { params: sosSchemas.sosImageParams },
+  responses: { 200: json(SosMessage, 'Saved'), ...errors(401, 403, 404, 409, 429) },
 });
 registry.registerPath({
   method: 'get',
@@ -4442,7 +4498,7 @@ registry.registerPath({
   tags: SOS_TAGS,
   summary: 'Read the SOS message',
   description:
-    'The requester and advocates who accepted. Anyone else → 404. The audio link lasts 5 minutes.',
+    'The requester and advocates who accepted. Anyone else → 404. The audio, photo and video links last 5 minutes: call again for fresh ones.',
   security: secured,
   request: sosId,
   responses: { 200: json(SosMessage, 'Message'), ...errors(401, 404) },

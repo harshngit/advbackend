@@ -1,9 +1,12 @@
 import type { Request, Response } from 'express';
+import { pipeline } from 'node:stream/promises';
 import { db } from '../../db/kysely.js';
 import { AppError } from '../../lib/errors.js';
+import { stripImageMetadata } from '../../lib/image-metadata.js';
 import {
   diskSpace,
   fileTtls,
+  openDecryptedStream,
   readDecrypted,
   receiveUpload,
   relativeStoragePath,
@@ -13,6 +16,10 @@ import {
   verifyLink,
 } from '../../lib/storage.js';
 import * as repo from './files.repo.js';
+import { purposeRule, type FilePurpose } from './purposes.js';
+
+/** Encrypted files above this size are decrypted as a stream (SOS videos), not in memory. */
+const STREAM_DECRYPT_ABOVE_BYTES = 10 * 1024 * 1024;
 
 /**
  * The byte routes behind uploadUrl / download links. The signed `token` is the credential, so
@@ -28,6 +35,7 @@ const SAFE_EXT: Record<string, string> = {
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
   'video/mp4': 'mp4',
   'video/quicktime': 'mov',
+  'video/3gpp': '3gp',
   'audio/mp4': 'm4a',
   'audio/m4a': 'm4a',
   'audio/aac': 'aac',
@@ -78,7 +86,11 @@ export async function putContent(req: Request, res: Response, fileId: string, to
     throw storageUnavailable('Storage is full right now. Please try again later.');
   }
 
-  await receiveUpload(toStoredFile(file), req);
+  // Photos (SOS): GPS / device metadata is blanked on the way in (same length, so the declared
+  // size still holds; the SHA-256 is checked on the bytes as sent).
+  const rule = purposeRule(file.purpose as FilePurpose);
+  const rewrite = rule.stripMetadata ? stripImageMetadata(file.mime) : undefined;
+  await receiveUpload(toStoredFile(file), req, rewrite);
   res.status(200).end();
 }
 
@@ -105,6 +117,16 @@ export async function getContent(_req: Request, res: Response, fileId: string, t
   );
 
   const stored = toStoredFile(file);
+  if (stored.encrypted && Number(file.size_bytes) > STREAM_DECRYPT_ABOVE_BYTES) {
+    const { size, stream } = await openDecryptedStream(stored);
+    res.setHeader('Accept-Ranges', 'none');
+    res.setHeader('Content-Length', String(size));
+    res.status(200);
+    await pipeline(stream, res).catch(() => {
+      res.destroy(); // a changed file or a client gone mid-stream: cut the response off
+    });
+    return;
+  }
   if (stored.encrypted) {
     // Decrypt and verify the auth tag BEFORE sending any byte. No Range for encrypted files.
     const plain = await readDecrypted(stored);

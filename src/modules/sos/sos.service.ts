@@ -23,7 +23,7 @@ import {
 import { emitTo, sosRoom, userRoom } from './sos.realtime.js';
 import type { CreateSosBody, HistoryQuery, SettingsBody } from './sos.schemas.js';
 import { messageColumns } from './sos.message.js';
-import { messageMeta } from './sos.message-view.js';
+import { messageMeta, NO_MESSAGE } from './sos.message-view.js';
 
 /** Requester side of an SOS (plans/11-sos.md §3.1). */
 
@@ -108,7 +108,13 @@ export async function create(
         .executeTakeFirstOrThrow();
       await addEvent(trx, inserted.id, 'created', user.userId, { category, countdownSec });
       if (message)
-        await addEvent(trx, inserted.id, 'message_set', user.userId, messageMeta(message));
+        await addEvent(
+          trx,
+          inserted.id,
+          'message_set',
+          user.userId,
+          messageMeta({ ...NO_MESSAGE, ...message }),
+        );
       if (user.via === 'refresh_token') {
         await addEvent(trx, inserted.id, 'auth_via_refresh', user.userId);
       }

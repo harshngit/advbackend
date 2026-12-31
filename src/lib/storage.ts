@@ -6,11 +6,12 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import {
   access,
   constants,
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
@@ -416,7 +417,12 @@ function meter(limit: number) {
  * documents on the way), then fsyncs and renames it into place. Never held in memory. Any failure
  * (too large, mismatch, client gone) removes the temp file, so the upload can simply be retried.
  */
-export async function receiveUpload(file: StoredFile, body: Readable): Promise<void> {
+export async function receiveUpload(
+  file: StoredFile,
+  body: Readable,
+  /** Optional same-length rewrite after the size + SHA-256 check (photo metadata blanking). */
+  rewrite?: Transform,
+): Promise<void> {
   const settings = requireStorage();
   await ensureRoot(settings.dir);
   const tmp = join(settings.dir, TMP_DIR, `${file.id}.${randomBytes(6).toString('hex')}`);
@@ -431,8 +437,10 @@ export async function receiveUpload(file: StoredFile, body: Readable): Promise<v
 
   try {
     const out = createWriteStream(tmp, { flags: 'wx', mode: 0o600, flush: true });
-    if (encrypt) await pipeline(body, counter.stream, encrypt, out);
-    else await pipeline(body, counter.stream, out);
+    const steps: (Transform | NodeJS.WritableStream)[] = [counter.stream];
+    if (rewrite) steps.push(rewrite);
+    if (encrypt) steps.push(encrypt);
+    await pipeline([body, ...steps, out]);
 
     if (counter.bytes() !== file.sizeBytes || counter.digest() !== file.sha256) {
       throw AppError.businessRule(
@@ -454,6 +462,60 @@ export async function readDecrypted(file: StoredFile): Promise<Buffer> {
   const settings = requireStorage();
   if (file.keyVersion === null) throw encryptionUnavailable();
   return decryptFile(await readFile(storagePath(settings.dir, file)), file.id, file.keyVersion);
+}
+
+/**
+ * Large encrypted files (SOS videos): decrypted as a stream, never whole in memory. The auth tag is
+ * checked at the end, so a changed file ends the stream with an error (the response is cut off and
+ * the app sees a broken download) instead of sending a bad tail silently.
+ */
+export async function openDecryptedStream(
+  file: StoredFile,
+): Promise<{ size: number; stream: Readable }> {
+  const settings = requireStorage();
+  if (file.keyVersion === null) throw encryptionUnavailable();
+  const integrity = () =>
+    new AppError(500, 'FILE_INTEGRITY_FAILED', 'This file could not be read.');
+  const path = storagePath(settings.dir, file);
+  const fh = await open(path, 'r');
+  let header: Buffer;
+  let tag: Buffer;
+  let total: number;
+  try {
+    total = (await fh.stat()).size;
+    if (total < ENCRYPTION_OVERHEAD_BYTES) throw integrity();
+    header = Buffer.alloc(HEADER_BYTES);
+    tag = Buffer.alloc(TAG_BYTES);
+    await fh.read(header, 0, HEADER_BYTES, 0);
+    await fh.read(tag, 0, TAG_BYTES, total - TAG_BYTES);
+  } finally {
+    await fh.close();
+  }
+  if (!header.subarray(0, 4).equals(MAGIC)) throw integrity();
+  const version = header.readUInt16BE(MAGIC.length);
+  if (version !== file.keyVersion) throw integrity();
+  const key = fileKeyring.get(version);
+  if (!key) throw encryptionUnavailable();
+  const decipher = createDecipheriv('aes-256-gcm', key, header.subarray(MAGIC.length + 2));
+  decipher.setAAD(Buffer.concat([header, Buffer.from(file.id)]));
+  decipher.setAuthTag(tag);
+  const size = total - ENCRYPTION_OVERHEAD_BYTES;
+  const source = createReadStream(path, { start: HEADER_BYTES, end: total - TAG_BYTES - 1 });
+  const stream = new Transform({
+    transform(chunk: Buffer, _enc, cb: TransformCallback) {
+      cb(null, decipher.update(chunk));
+    },
+    flush(cb: TransformCallback) {
+      try {
+        cb(null, decipher.final());
+      } catch {
+        cb(integrity());
+      }
+    },
+  });
+  source.on('error', (err) => stream.destroy(err));
+  source.pipe(stream);
+  return { size, stream };
 }
 
 /** Deletes `.tmp` leftovers older than `maxAgeMs` (crashed or abandoned uploads). */

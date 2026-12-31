@@ -238,7 +238,7 @@ sosRouter.post(
   }),
 );
 
-// --- SOS message (text and/or audio): set by the requester, read by them and accepted responders ---
+// --- SOS message (text, audio, photos, video): set by the requester, read by them and accepted responders ---
 sosRouter.post(
   '/:id/message',
   ...raiser,
@@ -249,6 +249,27 @@ sosRouter.post(
       res,
       await message.setMessage(me(req), req.params.id!, req.body as s.SosMessageBody),
     ),
+  ),
+);
+sosRouter.post(
+  '/:id/message/images',
+  ...raiser,
+  byUser('sos-message', 20),
+  validate({ ...id, body: s.sosImageBody }),
+  asyncHandler(async (req: P, res: Response) =>
+    sendResource(
+      res,
+      await message.addImage(me(req), req.params.id!, (req.body as { fileId: string }).fileId),
+    ),
+  ),
+);
+sosRouter.delete(
+  '/:id/message/images/:fileId',
+  ...raiser,
+  byUser('sos-message', 20),
+  validate({ params: s.sosImageParams }),
+  asyncHandler(async (req: P, res: Response) =>
+    sendResource(res, await message.removeImage(me(req), req.params.id!, req.params.fileId!)),
   ),
 );
 sosRouter.get(

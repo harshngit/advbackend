@@ -19,14 +19,26 @@ const timedPoint = point
 export const idParams = z.object({ id: z.string().uuid() });
 export const callParams = z.object({ id: z.string().uuid(), callId: z.string().uuid() });
 
-/** The SOS message: text (1–500) and/or one sos_audio file (no time limit, ≤ 25 MB). Replaces the old one. */
+/**
+ * The SOS message. Parts not sent stay as they are:
+ *  - text (1–500) and/or audio (sos_audio; audioFileId, or the older name fileId): either one
+ *    replaces both;
+ *  - imageFileIds: up to 5 sos_image files, replaces the list ([] removes them);
+ *  - videoFileId: one sos_video (null removes it) + videoThumbFileId (sos_video_thumb).
+ */
 export const sosMessageBody = exactObject(
   {
     text: requiredText(500, 'Message').optional(),
     fileId: z.string().uuid().optional(),
+    audioFileId: z.string().uuid().optional(),
+    imageFileIds: z.array(z.string().uuid()).max(5, 'At most 5 photos.').optional(),
+    videoFileId: z.string().uuid().nullable().optional(),
+    videoThumbFileId: z.string().uuid().nullable().optional(),
   },
   { atLeastOne: true },
 );
+export const sosImageBody = z.object({ fileId: z.string().uuid() }).strict();
+export const sosImageParams = z.object({ id: z.string().uuid(), fileId: z.string().uuid() });
 export type SosMessageBody = z.infer<typeof sosMessageBody>;
 
 export const createSosBody = z

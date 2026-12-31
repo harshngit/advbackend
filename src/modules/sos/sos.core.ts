@@ -46,6 +46,9 @@ export const incidentColumns = [
   'i.last_location_at',
   'i.message_text_enc',
   'i.message_audio_file_id',
+  'i.message_image_file_ids',
+  'i.message_video_file_id',
+  'i.message_video_thumb_file_id',
   'i.message_updated_at',
 ] as const;
 
