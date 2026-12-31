@@ -6266,7 +6266,6 @@ const NewsCard = z
   .object({
     id: z.string().uuid(),
     title: z.string(),
-    summary: z.string().nullable(),
     imageUrl: z
       .string()
       .nullable()
@@ -6278,19 +6277,18 @@ const NewsCard = z
     category: z.enum(['court', 'legislation', 'profession', 'sports', 'politics', 'policy']),
     bodyAvailable: z
       .boolean()
-      .openapi({ description: 'true = GET /v1/legal-news/{id} returns the full text.' }),
+      .openapi({ description: 'Always true: only items with the complete body are returned.' }),
+    content: z.string().openapi({
+      description:
+        'The complete article (no summary): plain text, paragraphs split by a blank line. In the list and the detail.',
+    }),
+    readMins: z.number().int().nullable(),
     provider: z.string().nullable(),
     credit: NewsCredit,
     attribution: z.string().nullable().openapi({ example: 'Powered by GNews' }),
   })
   .openapi('NewsCard');
-const NewsDetail = NewsCard.extend({
-  content: z.string().nullable().openapi({
-    description:
-      'Plain text, paragraphs split by a blank line. null when bodyAvailable is false: show summary + "Read the original article".',
-  }),
-  readMins: z.number().int().nullable(),
-}).openapi('NewsDetail');
+const NewsDetail = NewsCard.openapi('NewsDetail');
 const NEWS_TAGS = ['Legal news'];
 const newsId = { params: newsSchemas.newsIdParams };
 registry.registerPath({

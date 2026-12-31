@@ -375,7 +375,7 @@ describe('gnews: no weird news', () => {
     expect(r.byQuery.top_headlines_sports).toMatchObject({ fetched: 4, kept: 2, status: 'ok' });
     expect(r.dropped.blocked_word).toBe(2);
     const rows = await news();
-    expect(rows.map((x) => [x.title.slice(0, 18), x.news_category])).toEqual([
+    expect(rows.map((x) => [x.title.slice(0, 18), x.news_category]).sort()).toEqual([
       ['India clinch hock', 'sports'],
       ['Neeraj Chopra wins', 'sports'],
       ['Supreme Court hear', 'court'],
@@ -564,56 +564,54 @@ describe('gnews: no weird news', () => {
 
 describe('/v1/legal-news', () => {
   async function seed() {
-    await runGnewsImport(run([ok([article(), article({ content: 'cut... [99 chars]' })])]).p);
+    await runGnewsImport(
+      run([ok([article(), article({ content: 'cut... [99 chars]' }), article()])]).p,
+    );
     return news();
   }
 
-  it('list + detail: full content, credit, attribution; the switch hides bodies at once', async () => {
+  it('list + detail: always the full body (no summary), credit, attribution; no-body items hidden', async () => {
     const rows = await seed();
     const c = await person(app, 'client');
     const list = await call(app, c.token).get('/v1/legal-news');
     expect(list.status).toBe(200);
     expect(list.body.items).toHaveLength(2);
-    const item = list.body.items.find((x: { id: string }) => x.id === rows[0]!.id);
+    const cutRow = rows.find((x) => !x.body_available)!;
+    const full = rows.find((x) => x.body_available)!;
+    expect(list.body.items.map((x: { id: string }) => x.id)).not.toContain(cutRow.id);
+    const item = list.body.items.find((x: { id: string }) => x.id === full.id);
     expect(item).toMatchObject({
-      title: rows[0]!.title,
-      summary: rows[0]!.excerpt,
-      imageUrl: rows[0]!.image_url,
+      title: full.title,
+      imageUrl: full.image_url,
       sourceName: 'LiveLaw',
       sourceUrl: 'https://www.livelaw.in',
-      originalUrl: rows[0]!.source_url,
+      originalUrl: full.source_url,
       category: 'court',
       bodyAvailable: true,
       attribution: 'Powered by GNews',
       credit: {
         sourceName: 'LiveLaw',
         sourceUrl: 'https://www.livelaw.in',
-        originalUrl: rows[0]!.source_url,
-        publishedAt: rows[0]!.published_at!.toISOString(),
+        originalUrl: full.source_url,
+        publishedAt: full.published_at!.toISOString(),
         creditText: 'Originally published by LiveLaw',
       },
     });
-    expect(item.content).toBeUndefined();
-    const d = await call(app, c.token).get(`/v1/legal-news/${rows[0]!.id}`);
-    expect(d.body).toMatchObject({ bodyAvailable: true, content: rows[0]!.content_text });
-    const cut = await call(app, c.token).get(`/v1/legal-news/${rows[1]!.id}`);
-    expect(cut.body).toMatchObject({ bodyAvailable: false, content: null });
-
+    // The complete body is in the list too.
+    expect(item.content).toBe(full.content_text);
+    expect(item).not.toHaveProperty('summary');
+    const d = await call(app, c.token).get(`/v1/legal-news/${full.id}`);
+    expect(d.body).toMatchObject({ bodyAvailable: true, content: full.content_text });
+    expect(d.body).not.toHaveProperty('summary');
+    // An item without the full body is not shown at all.
+    expect((await call(app, c.token).get(`/v1/legal-news/${cutRow.id}`)).status).toBe(404);
+    // The body is always returned, whatever the old on/off switch says.
     setShowFullContentForTests(false);
-    const off = await call(app, c.token).get(`/v1/legal-news/${rows[0]!.id}`);
-    expect(off.body).toMatchObject({
-      bodyAvailable: false,
-      content: null,
-      summary: rows[0]!.excerpt,
-    });
-    expect(
-      (await call(app, c.token).get('/v1/legal-news')).body.items.every(
-        (x: { bodyAvailable: boolean }) => !x.bodyAvailable,
-      ),
-    ).toBe(true);
+    const off = await call(app, c.token).get(`/v1/legal-news/${full.id}`);
+    expect(off.body).toMatchObject({ bodyAvailable: true, content: full.content_text });
   });
 
-  it('old NewsData items: listed link-only (bodyAvailable false); pending ones not shown', async () => {
+  it('old NewsData items (no body) and pending ones are not shown', async () => {
     await db
       .insertInto('legal_updates')
       .values([
@@ -643,13 +641,7 @@ describe('/v1/legal-news', () => {
       .execute();
     const c = await person(app, 'advocate');
     const list = await call(app, c.token).get('/v1/legal-news');
-    expect(list.body.items).toHaveLength(1);
-    expect(list.body.items[0]).toMatchObject({
-      category: 'court',
-      bodyAvailable: false,
-      attribution: null,
-      provider: 'newsdata',
-    });
+    expect(list.body.items).toHaveLength(0);
   });
 
   it('paging, category filter, 400 / 401 / 404', async () => {
@@ -663,7 +655,7 @@ describe('/v1/legal-news', () => {
     expect(
       (await call(app, c.token).get('/v1/legal-news?category=legislation')).body.items,
     ).toHaveLength(0);
-    const bad = await call(app, c.token).get('/v1/legal-news?category=sports');
+    const bad = await call(app, c.token).get('/v1/legal-news?category=gossip');
     expect(bad.status).toBe(400);
     expect(bad.body.error.details.fields[0].path).toBe('category');
     expect((await call(app, c.token).get('/v1/legal-news/not-a-uuid')).status).toBe(400);
@@ -776,7 +768,8 @@ describe('admin: publishers, takedown, filters, status', () => {
     const mod = await signedInAdmin(app, ['moderator']);
     const auth = { Authorization: `Bearer ${mod.accessToken}` };
     const g = await st(app).get('/v1/admin/legal-news/filters').set(auth);
-    expect(g.body.blockedWords).toContain('cricket');
+    expect(g.body.blockedWords).toContain('bollywood');
+    expect(g.body.blockedWords).not.toContain('cricket');
     const put = await st(app)
       .put('/v1/admin/legal-news/filters')
       .set(auth)

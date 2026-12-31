@@ -5,13 +5,12 @@ import { db } from '../../db/kysely.js';
 import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
 import { insertAudit } from '../audit/audit.repo.js';
-import { showFullContent } from './news.gnews.js';
 
 /**
  * The app's news screens (GET /v1/legal-news, /v1/legal-news/:id) and the admin's publisher
  * blocklist + takedown. Published news only (GNews and old NewsData items), never from a blocked
- * publisher. The article text is returned only while LEGAL_NEWS_SHOW_FULL_CONTENT=true and the
- * item has it (bodyAvailable); otherwise the description only. Always with the source credit.
+ * publisher. Only items that have the complete article body are shown, and the body is always
+ * returned (no summary). Always with the source credit.
  */
 
 const notFound = () => AppError.notFound('News item not found.');
@@ -35,10 +34,11 @@ const base = () =>
     .where('u.source_type', '=', 'news')
     .where('u.status', '=', 'published')
     .where(publisherNotBlocked('u'))
+    .where('u.body_available', '=', true)
+    .where('u.content_text', 'is not', null)
     .select([
       'u.id',
       'u.title',
-      'u.excerpt',
       'u.content_text',
       'u.body_available',
       'u.image_url',
@@ -73,18 +73,20 @@ function credit(r: Row) {
   };
 }
 
+/** List item and detail are the same: the complete article body is in both (no summary). */
 function card(r: Row) {
   return {
     id: r.id,
     title: r.title,
-    summary: r.excerpt,
     imageUrl: showImages() ? r.image_url : null,
     sourceName: r.source,
     sourceUrl: r.source_home_url,
     originalUrl: r.source_url,
     publishedAt: r.published_at ? r.published_at.toISOString() : null,
     category: categoryOf(r),
-    bodyAvailable: showFullContent() && r.body_available && r.content_text !== null,
+    bodyAvailable: true,
+    content: r.content_text ?? '',
+    readMins: r.read_mins,
     provider: r.provider,
     credit: credit(r),
     attribution: r.provider === 'gnews' ? GNEWS.attribution : null,
@@ -138,12 +140,7 @@ export async function listNews(q: ListNewsQuery) {
 export async function getNews(id: string) {
   const r = await base().where('u.id', '=', id).executeTakeFirst();
   if (!r) throw notFound();
-  const c = card(r);
-  return {
-    ...c,
-    content: c.bodyAvailable ? r.content_text : null,
-    readMins: c.bodyAvailable ? r.read_mins : null,
-  };
+  return card(r);
 }
 
 // ---------------------------------------------------------------------------------------------
