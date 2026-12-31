@@ -321,22 +321,6 @@ adminCareersRouter.get(
   ),
 );
 adminCareersRouter.post(
-  '/careers/jobs/:id/approve',
-  ...mod,
-  validate(byId),
-  asyncHandler(async (req: Request, res: Response) =>
-    sendResource(res, await admin.approveJob(idOf(req), actor(req))),
-  ),
-);
-adminCareersRouter.post(
-  '/careers/jobs/:id/reject',
-  ...mod,
-  validate({ ...byId, body: s.jobReasonBody }),
-  asyncHandler(async (req: Request, res: Response) =>
-    sendResource(res, await admin.rejectJob(idOf(req), reasonOf(req), actor(req))),
-  ),
-);
-adminCareersRouter.post(
   '/careers/jobs/:id/remove',
   ...mod,
   validate({ ...byId, body: s.jobReasonBody }),

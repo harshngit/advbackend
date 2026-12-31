@@ -1,12 +1,10 @@
 import { sql } from 'kysely';
 import { db } from '../../db/kysely.js';
 import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
-import { addCalendarDays, todayIst } from '../../lib/istDate.js';
 import { publish } from '../../realtime/publish.js';
 import { insertAudit } from '../audit/audit.repo.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { notify } from '../notifications/notify.js';
-import { CAREERS } from './careers.config.js';
 import * as repo from './careers.repo.js';
 import type { AdminJobDetail, AdminJobsQuery } from './careers.schemas.js';
 import { jobConflict, jobNotFound, toDetail } from './careers.service.js';
@@ -93,72 +91,9 @@ export async function viewJob(id: string, actor: Actor): Promise<AdminJobDetail>
   return out;
 }
 
-function tellPoster(
-  event: 'job.approved' | 'job.rejected' | 'job.removed',
-  posterId: string,
-  jobId: string,
-) {
+function tellPoster(event: 'job.removed', posterId: string, jobId: string) {
   publish(`user:${posterId}`, 'jobs:updated', { jobId });
   return notify(event, { recipients: [posterId], data: { jobId } });
-}
-
-/** POST …/approve: live from now. Without a last date it stays open for 30 days. */
-export async function approveJob(id: string, actor: Actor): Promise<AdminJobDetail> {
-  const poster = await db.transaction().execute(async (trx) => {
-    const job = await repo.lockJob(trx, id);
-    if (!job) throw jobNotFound();
-    if (job.status !== 'pending_review')
-      throw jobConflict('This listing is not waiting for review.');
-    const today = todayIst();
-    const applyBy = job.apply_by as string | null;
-    if (applyBy !== null && applyBy < today) {
-      throw jobConflict(
-        'The last date to apply has passed. Reject it so the poster can change it.',
-      );
-    }
-    await trx
-      .updateTable('jobs')
-      .set({
-        status: 'live',
-        published_at: new Date(),
-        reviewed_at: new Date(),
-        reviewed_by: actor.adminId,
-        reject_reason: null,
-        apply_by: applyBy ?? addCalendarDays(today, CAREERS.defaultOpenDays),
-        updated_at: new Date(),
-      })
-      .where('id', '=', id)
-      .execute();
-    await audit(trx, actor, 'job.approve', id);
-    return job.posted_by;
-  });
-  await tellPoster('job.approved', poster, id);
-  return load(id);
-}
-
-/** POST …/reject: the poster sees the reason in the app (never in the push) and can edit. */
-export async function rejectJob(id: string, reason: string, actor: Actor): Promise<AdminJobDetail> {
-  const poster = await db.transaction().execute(async (trx) => {
-    const job = await repo.lockJob(trx, id);
-    if (!job) throw jobNotFound();
-    if (job.status !== 'pending_review')
-      throw jobConflict('This listing is not waiting for review.');
-    await trx
-      .updateTable('jobs')
-      .set({
-        status: 'rejected',
-        reject_reason: reason,
-        reviewed_at: new Date(),
-        reviewed_by: actor.adminId,
-        updated_at: new Date(),
-      })
-      .where('id', '=', id)
-      .execute();
-    await audit(trx, actor, 'job.reject', id, { reason });
-    return job.posted_by;
-  });
-  await tellPoster('job.rejected', poster, id);
-  return load(id);
 }
 
 /**

@@ -152,11 +152,6 @@ describe('test accounts: isolation', () => {
       workMode: 'on_site',
     });
     expect(job.status, JSON.stringify(job.body)).toBe(201);
-    const mod = await signedInAdmin(app, ['moderator']);
-    const ok = await call(app, mod.accessToken).post(
-      `/v1/admin/careers/jobs/${job.body.id}/approve`,
-    );
-    expect(ok.status).toBe(200);
     expect(ids(await call(app, w.real.token).get('/v1/jobs'))).not.toContain(job.body.id);
     expect((await call(app, w.real.token).get(`/v1/jobs/${job.body.id}`)).status).toBe(404);
     const testReader = await responder(app, null, { name: 'Test Reader' });

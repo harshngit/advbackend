@@ -58,8 +58,6 @@ async function scene() {
       description: 'Drafting, filing and appearing for dates in the civil courts.',
     });
     expect(r.status, JSON.stringify(r.body)).toBe(201);
-    const ok = await asAdmin(mod).post(`/v1/admin/careers/jobs/${r.body.id}/approve`);
-    expect(ok.status).toBe(200);
     return r.body.id as string;
   };
   return { poster, mod, post, jobId: await post() };

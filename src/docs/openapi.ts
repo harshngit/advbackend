@@ -5688,7 +5688,7 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'Job listings for review',
   description:
-    'status defaults to pending_review (oldest first); others newest first. (/v1/admin/jobs is the ' +
+    'status defaults to live. Listings go live when posted (no approval step); pending_review / rejected only hold older listings. pending_review is oldest first, others newest first. (/v1/admin/jobs is the ' +
     'background jobs page.) Never applicants or CVs.' +
     modNote,
   security: adminSecured,
@@ -5705,23 +5705,7 @@ registry.registerPath({
   request: jobId,
   responses: { 200: json(AdminJobDetail, 'Listing'), ...adminErrors(400, 404) },
 });
-registry.registerPath({
-  method: 'post',
-  path: '/v1/admin/careers/jobs/{id}/approve',
-  tags: ADMIN,
-  summary: 'Approve a listing (goes live)',
-  description:
-    'Not waiting for review, or its last date has passed → 409 JOB_STATE_CONFLICT. The poster is ' +
-    'notified. Audited.' +
-    modNote,
-  security: adminSecured,
-  request: jobId,
-  responses: { 200: json(AdminJobDetail, 'Live'), ...adminErrors(400, 404, 409) },
-});
-for (const [action, summary] of [
-  ['reject', 'Reject a listing (the poster can edit it and send it again)'],
-  ['remove', 'Take a listing down for good'],
-] as const) {
+for (const [action, summary] of [['remove', 'Take a listing down for good']] as const) {
   registry.registerPath({
     method: 'post',
     path: `/v1/admin/careers/jobs/{id}/${action}`,

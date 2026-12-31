@@ -56,11 +56,6 @@ export const ADMIN_NOTIFICATION_EVENTS = {
     enabled: true,
     text: () => ({ title: 'Content reported', body: null }),
   },
-  'job.submitted': {
-    roles: ['super', 'moderator'],
-    enabled: true,
-    text: () => ({ title: 'Job listing waiting for review', body: null }),
-  },
   'job.reported': {
     roles: ['super', 'moderator'],
     enabled: true,

@@ -4,7 +4,7 @@ import type { PracticeArea } from '../../config/practice-areas.js';
 import { db } from '../../db/kysely.js';
 import { decodeCursor, encodeCursor, isUuidValue } from '../../lib/cursor.js';
 import { AppError } from '../../lib/errors.js';
-import { todayIst } from '../../lib/istDate.js';
+import { addCalendarDays, todayIst } from '../../lib/istDate.js';
 import { enforce } from '../../lib/rateLimit.js';
 import { containsPattern } from '../../lib/search.js';
 import { publish } from '../../realtime/publish.js';
@@ -29,11 +29,12 @@ import type {
 } from './careers.schemas.js';
 
 /**
- * Careers listings (plans/19-careers.md). Any advocate browses; verified advocates post; a
- * moderator approves before a listing goes live, and again after its content changes.
+ * Careers listings (plans/19-careers.md). Any advocate browses; verified advocates post. A listing
+ * goes live as soon as it is posted: there is no admin approval step. Moderators can still take a
+ * listing down (reports, POST /v1/admin/careers/jobs/:id/remove).
  *
- *   pending_review → live | rejected (moderator); rejected / live → pending_review (poster edits)
- *   live → closed (poster | filled | expired | removed); closed → pending_review (reopen, not removed)
+ *   (post) → live; live → closed (poster | filled | expired | removed); closed → live (reopen, not removed)
+ *   pending_review / rejected only exist on listings from before approval was dropped: an edit makes them live.
  */
 const DAY = 24 * 3600_000;
 export const jobNotFound = () => AppError.notFound('Job listing not found.');
@@ -206,11 +207,17 @@ async function assertCourt(trx: Executor, courtId: string | null | undefined) {
   }
 }
 
-/** Awaited, so the alert exists when the request returns; a failure never fails the request. */
-const tellModerators = (jobId: string) =>
-  notifyAdmins('job.submitted', { data: { jobId } }).catch(() => 0);
+/** The columns that put a listing live now. Without a last date it stays open for 30 days. */
+function goLive(applyBy: string | null | undefined) {
+  return {
+    status: 'live' as const,
+    published_at: new Date(),
+    reject_reason: null,
+    apply_by: applyBy ?? addCalendarDays(todayIst(), CAREERS.defaultOpenDays),
+  };
+}
 
-/** POST /v1/jobs (verified): waits for a moderator. */
+/** POST /v1/jobs (verified): live at once. */
 export async function createJob(me: string, b: CreateJobBody): Promise<JobDetail> {
   const id = await db.transaction().execute(async (trx) => {
     await lockPoster(trx, me);
@@ -231,12 +238,11 @@ export async function createJob(me: string, b: CreateJobBody): Promise<JobDetail
     await assertCourt(trx, b.courtId);
     const row = await trx
       .insertInto('jobs')
-      .values({ posted_by: me, ...columns(b), status: 'pending_review' } as never)
+      .values({ posted_by: me, ...columns(b), ...goLive(b.applyBy) } as never)
       .returning('id')
       .executeTakeFirstOrThrow();
     return row.id;
   });
-  await tellModerators(id);
   return getJob(me, id);
 }
 
@@ -268,11 +274,11 @@ async function ownJob(trx: Executor, me: string, id: string) {
 }
 
 /**
- * PATCH /v1/jobs/:id (verified). Changing what people read sends a live or rejected listing back to
- * review (hidden until approved); only the last date of a live one can change without it.
+ * PATCH /v1/jobs/:id (verified). A live listing stays live. An old pending or rejected one (from
+ * before approval was dropped) goes live with the edit.
  */
 export async function updateJob(me: string, id: string, b: UpdateJobBody): Promise<JobDetail> {
-  const resubmitted = await db.transaction().execute(async (trx) => {
+  await db.transaction().execute(async (trx) => {
     const job = await ownJob(trx, me, id);
     if (job.status === 'closed') {
       throw jobConflict('This listing is closed. Reopen it first.');
@@ -283,22 +289,21 @@ export async function updateJob(me: string, id: string, b: UpdateJobBody): Promi
     const changed = Object.entries(set).filter(
       ([k, v]) => JSON.stringify(before[k] ?? null) !== JSON.stringify(v ?? null),
     );
-    if (changed.length === 0) return false;
-    const review =
-      job.status === 'rejected' ||
-      (job.status === 'live' && changed.some(([k]) => k !== 'apply_by'));
+    if (changed.length === 0) return;
+    const goesLive = job.status !== 'live';
+    // A rejected one did not count towards the open-listing limit; a pending one already did.
+    if (job.status === 'rejected') await assertRoom(trx, me);
+    const applyBy = (set.apply_by ?? job.apply_by) as string | null;
     await trx
       .updateTable('jobs')
       .set({
         ...(Object.fromEntries(changed) as object),
-        ...(review && { status: 'pending_review', reject_reason: null }),
+        ...(goesLive && goLive(applyBy && applyBy >= todayIst() ? applyBy : null)),
         updated_at: new Date(),
       })
       .where('id', '=', id)
       .execute();
-    return review;
   });
-  if (resubmitted) await tellModerators(id);
   return getJob(me, id);
 }
 
@@ -321,7 +326,7 @@ export async function closeJob(me: string, id: string, reason: 'poster' | 'fille
   return getJob(me, id);
 }
 
-/** POST /v1/jobs/:id/reopen (verified): back to review; not for a listing a moderator removed. */
+/** POST /v1/jobs/:id/reopen (verified): live again at once; not for a listing a moderator removed. */
 export async function reopenJob(me: string, id: string, applyBy: string | null | undefined) {
   await db.transaction().execute(async (trx) => {
     await lockPoster(trx, me);
@@ -334,16 +339,14 @@ export async function reopenJob(me: string, id: string, applyBy: string | null |
     await trx
       .updateTable('jobs')
       .set({
-        status: 'pending_review',
+        ...goLive(applyBy),
         closed_at: null,
         closed_reason: null,
-        apply_by: applyBy ?? null,
         updated_at: new Date(),
       })
       .where('id', '=', id)
       .execute();
   });
-  await tellModerators(id);
   return getJob(me, id);
 }
 

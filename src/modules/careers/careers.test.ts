@@ -47,11 +47,6 @@ async function post(p: Person, extra: object = {}): Promise<string> {
   expect(r.status, JSON.stringify(r.body)).toBe(201);
   return r.body.id as string;
 }
-const approve = async (m: TestAdmin, id: string) => {
-  const r = await asAdmin(m).post(`/v1/admin/careers/jobs/${id}/approve`);
-  expect(r.status, JSON.stringify(r.body)).toBe(200);
-  return r.body;
-};
 const ids = async (p: Person, query = '') =>
   ((await as(p).get(`/v1/jobs${query}`)).body.items as { id: string }[]).map((j) => j.id);
 const statusOf = (p: Person, id: string) =>
@@ -96,13 +91,8 @@ describe('access', () => {
   });
 
   it('an unverified advocate browses but cannot post, edit or reopen', async () => {
-    const [a, s, mod] = [
-      await advocate('A'),
-      await student(),
-      await signedInAdmin(app, ['moderator']),
-    ];
+    const [a, s] = [await advocate('A'), await student()];
     const id = await post(a);
-    await approve(mod, id);
     expect(await ids(s)).toEqual([id]);
     expect(await statusOf(s, id)).toBe(200);
     for (const r of [
@@ -120,8 +110,6 @@ describe('access', () => {
     for (const [method, path, body] of [
       ['get', '/v1/admin/careers/jobs', {}],
       ['get', `/v1/admin/careers/jobs/${ID}`, {}],
-      ['post', `/v1/admin/careers/jobs/${ID}/approve`, {}],
-      ['post', `/v1/admin/careers/jobs/${ID}/reject`, { reason: 'x'.repeat(20) }],
       ['post', `/v1/admin/careers/jobs/${ID}/remove`, { reason: 'x'.repeat(20) }],
     ] as const) {
       expect((await asAdmin(v)[method](path, body)).status, path).toBe(403);
@@ -129,22 +117,20 @@ describe('access', () => {
     }
   });
 
-  it("another advocate's listing: 404 on every change, and on reading it before it is live", async () => {
+  it("another advocate's listing: readable once posted, 404 on every change", async () => {
     const [a, b] = [await advocate('A'), await advocate('B')];
     const id = await post(a);
     expect(await statusOf(a, id)).toBe(200);
+    expect(await statusOf(b, id)).toBe(200);
     for (const r of [
-      await as(b).get(`/v1/jobs/${id}`),
       await as(b).patch(`/v1/jobs/${id}`, { title: 'Mine now' }),
       await as(b).del(`/v1/jobs/${id}`),
       await as(b).post(`/v1/jobs/${id}/close`, { reason: 'filled' }),
       await as(b).post(`/v1/jobs/${id}/reopen`, {}),
-      await as(b).post(`/v1/jobs/${id}/report`, { reason: 'spam' }),
     ]) {
       expect(r.status).toBe(404);
     }
-    expect(await ids(b)).toEqual([]);
-    expect(await ids(a)).toEqual([]); // not even mine until it is live
+    expect(await ids(b)).toEqual([id]);
     expect((await as(a).get('/v1/jobs/mine')).body.items).toHaveLength(1);
     expect((await as(b).get('/v1/jobs/mine')).body.items).toEqual([]);
   });
@@ -152,7 +138,7 @@ describe('access', () => {
 
 // --- posting + review ---------------------------------------------------------------------------------
 describe('post and review', () => {
-  it('waits for a moderator, then everyone sees it; the poster is told; all audited', async () => {
+  it('goes live at once: everyone sees it, no admin step, no alert', async () => {
     const [a, b, mod] = [
       await advocate('Adv Meera'),
       await advocate('B'),
@@ -162,111 +148,72 @@ describe('post and review', () => {
     const r = await as(a).post('/v1/jobs', listing({ courtId: court, applyBy: inDays(10) }));
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({
-      status: 'pending_review',
+      status: 'live',
       isMine: true,
       applyBy: inDays(10),
-      publishedAt: null,
       applicantCount: 0,
       rejectReason: null,
       court: { id: court },
       poster: { id: a.id, name: 'Adv Meera', verified: true },
     });
+    expect(r.body.publishedAt).not.toBeNull();
     const id = r.body.id as string;
-    const bell = JSON.stringify((await asAdmin(mod).get('/v1/admin/notifications')).body);
-    expect(bell).toContain('job.submitted');
-    expect(bell).not.toContain('Deshpande');
-
-    const queue = await asAdmin(mod).get('/v1/admin/careers/jobs');
-    expect(queue.body.items.map((j: { id: string }) => j.id)).toEqual([id]);
-    expect((await asAdmin(mod).get(`/v1/admin/careers/jobs/${id}`)).body).toMatchObject({
-      id,
-      status: 'pending_review',
-      openReports: 0,
-    });
-    const live = await approve(mod, id);
-    expect(live).toMatchObject({ status: 'live', applyBy: inDays(10) });
     expect(await ids(b)).toEqual([id]);
     const seen = (await as(b).get(`/v1/jobs/${id}`)).body;
     expect(seen).toMatchObject({
       status: 'live',
       isMine: false,
       applicantCount: null,
-      rejectReason: null,
       myApplicationStatus: null,
     });
     expect(JSON.stringify(seen)).not.toContain(a.phone);
+    expect(await events(a)).toEqual([]);
+    const bell = JSON.stringify((await asAdmin(mod).get('/v1/admin/notifications')).body);
+    expect(bell).not.toContain('job.');
+    // Admins still see it (default list = live) and can take it down.
+    const list = await asAdmin(mod).get('/v1/admin/careers/jobs');
+    expect(list.body.items.map((j: { id: string }) => j.id)).toEqual([id]);
+    expect((await asAdmin(mod).post(`/v1/admin/careers/jobs/${id}/approve`)).status).toBe(404);
+  });
 
-    expect(await events(a)).toEqual([
-      {
-        type: 'job.approved',
-        data: { jobId: id },
-        deep_link: `advo360://jobs/${id}`,
-        title: 'Your job listing is live',
-        body: null,
-      },
-    ]);
-    const actions = await db
-      .selectFrom('audit_logs')
-      .select(['action', 'actor_id'])
-      .where('target_id', '=', id)
-      .orderBy('created_at')
+  it('no last date: closes 30 days after posting', async () => {
+    const a = await advocate('A');
+    const r = await as(a).post('/v1/jobs', listing());
+    expect(r.body.applyBy).toBe(inDays(CAREERS.defaultOpenDays));
+  });
+
+  it('an old pending or rejected listing goes live when the poster edits it', async () => {
+    const [a, b] = [await advocate('A'), await advocate('B')];
+    const [p1, p2] = [await post(a), await post(a, { title: 'Second listing' })];
+    await db
+      .updateTable('jobs')
+      .set({ status: 'pending_review', published_at: null })
+      .where('id', '=', p1)
       .execute();
-    expect(actions).toEqual([
-      { action: 'job.view', actor_id: mod.id },
-      { action: 'job.approve', actor_id: mod.id },
-    ]);
-    const again = await asAdmin(mod).post(`/v1/admin/careers/jobs/${id}/approve`);
-    expect([again.status, again.body.error.code]).toEqual([409, 'JOB_STATE_CONFLICT']);
+    await db
+      .updateTable('jobs')
+      .set({ status: 'rejected', reject_reason: 'Old reason from a moderator.' })
+      .where('id', '=', p2)
+      .execute();
+    expect(await ids(b)).toEqual([]);
+    for (const id of [p1, p2]) {
+      const r = await as(a).patch(`/v1/jobs/${id}`, {
+        description: 'Drafting and filing work, five days a week.',
+      });
+      expect(r.body).toMatchObject({ status: 'live', rejectReason: null });
+    }
+    expect((await ids(b)).sort()).toEqual([p1, p2].sort());
   });
 
-  it('no last date: closes 30 days after going live', async () => {
-    const [a, mod] = [await advocate('A'), await signedInAdmin(app, ['super'])];
+  it('editing a live listing keeps it live', async () => {
+    const [a, b] = [await advocate('A'), await advocate('B')];
     const id = await post(a);
-    expect((await approve(mod, id)).applyBy).toBe(inDays(CAREERS.defaultOpenDays));
-  });
-
-  it('rejected: the poster sees the reason in the app only, edits, and it is reviewed again', async () => {
-    const [a, b, mod] = [
-      await advocate('A'),
-      await advocate('B'),
-      await signedInAdmin(app, ['moderator']),
-    ];
-    const id = await post(a);
-    const reason = 'Please remove the phone number from the text.';
-    expect(
-      (await asAdmin(mod).post(`/v1/admin/careers/jobs/${id}/reject`, { reason: 'short' })).status,
-    ).toBe(400);
-    const r = await asAdmin(mod).post(`/v1/admin/careers/jobs/${id}/reject`, { reason });
-    expect(r.body).toMatchObject({ status: 'rejected', rejectReason: reason });
-    expect((await as(a).get(`/v1/jobs/${id}`)).body.rejectReason).toBe(reason);
-    expect(await statusOf(b, id)).toBe(404);
-    expect(JSON.stringify(await events(a))).not.toContain('phone number');
-    const fixed = await as(a).patch(`/v1/jobs/${id}`, {
-      description: 'Drafting and filing work, five days a week.',
-    });
-    expect(fixed.body).toMatchObject({ status: 'pending_review', rejectReason: null });
-    await approve(mod, id);
-    expect(await ids(b)).toEqual([id]);
-  });
-
-  it('editing a live listing hides it until approved; only the last date does not', async () => {
-    const [a, b, mod] = [
-      await advocate('A'),
-      await advocate('B'),
-      await signedInAdmin(app, ['moderator']),
-    ];
-    const id = await post(a);
-    await approve(mod, id);
     expect((await as(a).patch(`/v1/jobs/${id}`, { applyBy: inDays(20) })).body).toMatchObject({
       status: 'live',
       applyBy: inDays(20),
     });
-    // nothing really changed
-    expect((await as(a).patch(`/v1/jobs/${id}`, { city: 'Pune' })).body.status).toBe('live');
-    expect((await as(a).patch(`/v1/jobs/${id}`, { city: 'Nashik' })).body.status).toBe(
-      'pending_review',
-    );
-    expect(await statusOf(b, id)).toBe(404);
+    expect((await as(a).patch(`/v1/jobs/${id}`, { city: 'Nashik' })).body.status).toBe('live');
+    expect(await statusOf(b, id)).toBe(200);
   });
 
   it('400 for bad fields, 422 for an unknown court', async () => {
@@ -324,11 +271,7 @@ describe('post and review', () => {
 // --- list --------------------------------------------------------------------------------------------
 describe('search', () => {
   it('filters, text search, paging; latest approval first', async () => {
-    const [a, b, mod] = [
-      await advocate('A'),
-      await advocate('B'),
-      await signedInAdmin(app, ['moderator']),
-    ];
+    const [a, b] = [await advocate('A'), await advocate('B')];
     const court = await insertCourt({ name: 'Nashik Court', state: 'Maharashtra' });
     const one = await post(a, {
       title: 'Summer intern',
@@ -338,7 +281,6 @@ describe('search', () => {
     });
     const two = await post(a, { title: 'Family court junior', practiceAreas: ['family', 'civil'] });
     const three = await post(a, { title: 'Remote drafting 100%', workMode: 'remote', city: null });
-    for (const id of [one, two, three]) await approve(mod, id);
     expect(await ids(b)).toEqual([three, two, one]);
     expect(await ids(b, '?kind=internship')).toEqual([one]);
     expect(await ids(b, '?practiceArea=family,criminal')).toEqual([two]);
@@ -358,13 +300,8 @@ describe('search', () => {
   });
 
   it('hidden: blocked either way, poster suspended or leaving, last date passed', async () => {
-    const [a, b, mod] = [
-      await advocate('A'),
-      await advocate('B'),
-      await signedInAdmin(app, ['moderator']),
-    ];
+    const [a, b] = [await advocate('A'), await advocate('B')];
     const id = await post(a, { applyBy: inDays(5) });
-    await approve(mod, id);
     const both = async () => [await ids(b), await statusOf(b, id)];
     const open = [[id], 200];
     const hidden = [[], 404];
@@ -398,22 +335,20 @@ describe('search', () => {
 
 // --- close, expire, delete -------------------------------------------------------------------------------
 describe('close, reopen, expire, delete', () => {
-  it('closes, reopens through review, and deletes', async () => {
+  it('closes, reopens (live again), and deletes', async () => {
     const [a, b, mod] = [
       await advocate('A'),
       await advocate('B'),
       await signedInAdmin(app, ['moderator']),
     ];
     const id = await post(a);
-    expect((await as(a).post(`/v1/jobs/${id}/close`, { reason: 'filled' })).status).toBe(409);
-    await approve(mod, id);
     const closed = await as(a).post(`/v1/jobs/${id}/close`, { reason: 'filled' });
     expect(closed.body).toMatchObject({ status: 'closed', closedReason: 'filled' });
     expect(await statusOf(b, id)).toBe(404);
     expect((await as(a).patch(`/v1/jobs/${id}`, { city: 'Nashik' })).status).toBe(409);
     const again = await as(a).post(`/v1/jobs/${id}/reopen`, { applyBy: inDays(7) });
     expect(again.body).toMatchObject({
-      status: 'pending_review',
+      status: 'live',
       closedReason: null,
       applyBy: inDays(7),
     });
@@ -425,10 +360,8 @@ describe('close, reopen, expire, delete', () => {
   });
 
   it('jobs.expire closes listings after their last day, not on it', async () => {
-    const [a, mod] = [await advocate('A'), await signedInAdmin(app, ['moderator'])];
+    const a = await advocate('A');
     const [today, past] = [await post(a, { applyBy: inDays(0) }), await post(a)];
-    await approve(mod, today);
-    await approve(mod, past);
     await db
       .updateTable('jobs')
       .set({ apply_by: inDays(-1) })
@@ -438,16 +371,6 @@ describe('close, reopen, expire, delete', () => {
     expect(await job.run('report')).toEqual({ expired: 1 });
     expect(await row(past)).toMatchObject({ status: 'closed', closed_reason: 'expired' });
     expect((await row(today)).status).toBe('live');
-  });
-
-  it('a listing whose last date passed while waiting cannot be approved', async () => {
-    const [a, mod] = [await advocate('A'), await signedInAdmin(app, ['moderator'])];
-    const id = await post(a, { applyBy: inDays(0) });
-    await db
-      .updateTable('jobs')
-      .set({ apply_by: inDays(-1) })
-      .execute();
-    expect((await asAdmin(mod).post(`/v1/admin/careers/jobs/${id}/approve`)).status).toBe(409);
   });
 });
 
@@ -461,7 +384,6 @@ describe('reports', () => {
       await signedInAdmin(app, ['moderator']),
     ];
     const id = await post(a);
-    await approve(mod, id);
     const own = await as(a).post(`/v1/jobs/${id}/report`, { reason: 'spam' });
     expect([own.status, own.body.error.code]).toEqual([422, 'CANNOT_REPORT_OWN']);
     expect((await as(b).post(`/v1/jobs/${id}/report`, { reason: 'boring' })).status).toBe(400);
@@ -488,7 +410,7 @@ describe('reports', () => {
     expect(
       (await asAdmin(mod).post(`/v1/admin/careers/jobs/${id}/remove`, { reason })).status,
     ).toBe(409);
-    expect((await events(a)).map((e) => e.type)).toEqual(['job.approved', 'job.removed']);
+    expect((await events(a)).map((e) => e.type)).toEqual(['job.removed']);
     const audit = await db
       .selectFrom('audit_logs')
       .select('action')
@@ -506,7 +428,6 @@ describe('reports', () => {
       await signedInAdmin(app, ['moderator']),
     ];
     const id = await post(a);
-    await approve(mod, id);
     const report = async (p: Person) =>
       (await as(p).post(`/v1/jobs/${id}/report`, { reason: 'spam' })).body.reportId as string;
     const [r1, r2] = [await report(b), await report(s)];

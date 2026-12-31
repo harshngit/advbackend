@@ -163,7 +163,7 @@ export const resumeSlugParams = z.object({ slug: z.string().min(20).max(100) });
 // --- admin ----------------------------------------------------------------------------------------
 export const adminJobsQuery = z
   .object({
-    status: z.enum(JOB_STATUSES).default('pending_review'),
+    status: z.enum(JOB_STATUSES).default('live'),
     cursor: z.string().max(500).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(50),
   })
