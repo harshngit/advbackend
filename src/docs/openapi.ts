@@ -4430,7 +4430,7 @@ registry.registerPath({
   tags: SOS_TAGS,
   summary: 'Add or replace the SOS message (text and/or audio)',
   description:
-    'Requester only, while the SOS is open (else 409 SOS_STATE_CONFLICT). text 1–500 characters and/or fileId of an uploaded sos_audio file (≤ 60 s, ≤ 2 MB, m4a/aac/ogg/mp3). Replaces the previous message. Accepted responders get the socket event sos:message and a push "New SOS message" (no content).' +
+    'Requester only, while the SOS is open (else 409 SOS_STATE_CONFLICT). text 1–500 characters and/or fileId of an uploaded sos_audio file (no time limit, ≤ 25 MB by default (SOS_AUDIO_MAX_MB), m4a/aac/ogg/mp3). Replaces the previous message. Accepted responders get the socket event sos:message and a push "New SOS message" (no content).' +
     raiserNote,
   security: secured,
   request: { ...sosId, ...body(sosSchemas.sosMessageBody) },

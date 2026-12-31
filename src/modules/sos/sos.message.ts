@@ -10,7 +10,7 @@ import { emitTo, userRoom } from './sos.realtime.js';
 import type { SosMessageBody } from './sos.schemas.js';
 
 /**
- * The SOS message: one text (1–500 characters) and/or one audio note (60 s, 2 MB) from the person
+ * The SOS message: one text (1–500 characters) and/or one audio note (no time limit, SOS_AUDIO_MAX_MB, default 25 MB) from the person
  * who raised the SOS, set at create or any time while it is open; a new one replaces the old.
  *
  * Who sees the content: the requester and advocates who ACCEPTED (like the exact location).

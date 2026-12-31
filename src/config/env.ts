@@ -292,6 +292,8 @@ const schema = z
       ),
     /** No acceptance for this long in a ring → the next ring (15 to 20 s). */
     SOS_RING_STEP_SECONDS: z.coerce.number().int().min(15).max(20).default(15),
+    // SOS audio note: no time limit, at most this many MB (upload purpose sos_audio only).
+    SOS_AUDIO_MAX_MB: z.coerce.number().int().min(1).max(100).default(25),
     SOS_WIDEN_AFTER_SEC_A: positiveInt(90),
     SOS_WIDEN_AFTER_SEC_B: positiveInt(180),
     SOS_MIN_ADVOCATES_PER_BAND: positiveInt(3),

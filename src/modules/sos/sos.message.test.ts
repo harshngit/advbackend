@@ -261,12 +261,23 @@ describe('SOS message', () => {
     expect((await post(c, { text: 'too late' })).status).toBe(409);
   });
 
-  it('audio limits: 61 s, 3 MB, wrong type refused; someone elseâ€™s file 404', async () => {
+  it('audio: no time limit (long + no duration OK), 26 MB and wrong type refused; someone elseâ€™s file 404', async () => {
     const c = await person(app, 'client');
-    expect((await uploadAudio(c, { durationSec: 61 })).status).toBe(400);
-    expect((await uploadAudio(c, { sizeBytes: 3 * 1024 * 1024 })).status).toBe(400);
+    expect((await uploadAudio(c, { durationSec: 3600 })).status).toBe(201);
+    expect((await uploadAudio(c, { durationSec: undefined })).status).toBe(201);
+    // Size is checked when the upload starts (the bytes are streamed + encrypted later).
+    const init = (sizeBytes: number) =>
+      call(app, c.token).post('/v1/files/uploads', {
+        purpose: 'sos_audio',
+        mime: 'audio/mp4',
+        sizeBytes,
+        sha256: 'a'.repeat(64),
+      });
+    expect((await init(25 * 1024 * 1024)).status).toBe(201);
+    const big = await init(26 * 1024 * 1024);
+    expect(big.status).toBe(400);
+    expect(big.body.error.details.fields[0].path).toBe('sizeBytes');
     expect((await uploadAudio(c, { mime: 'audio/wav' })).status).toBe(400);
-    expect((await uploadAudio(c, { durationSec: undefined })).status).toBe(400);
     for (const mime of ['audio/aac', 'audio/ogg', 'audio/mpeg', 'audio/m4a']) {
       expect((await uploadAudio(c, { mime })).status).toBe(201);
     }

@@ -1,3 +1,4 @@
+import { env } from '../../config/env.js';
 import type { UserRole } from '../../lib/jwt.js';
 import type { StorageArea } from '../../lib/storage.js';
 
@@ -29,6 +30,8 @@ export interface PurposeRule {
   countsTowardQuota: boolean;
   /** `durationSec` must be sent, 1..maxDurationSec. */
   maxDurationSec?: number;
+  /** `durationSec` may be sent (any length), or left out. */
+  durationOptional?: boolean;
   bucket: StorageArea;
   /** Any signed-in user may download it (e.g. profile photos); otherwise owner only for now. */
   readableByAnyUser?: boolean;
@@ -155,11 +158,12 @@ export const PURPOSES = {
    */
   sos_audio: {
     mimes: each(['audio/mp4', 'audio/m4a', 'audio/x-m4a', 'audio/aac', 'audio/ogg', 'audio/mpeg'], {
-      maxBytes: 2 * MB,
+      maxBytes: env.SOS_AUDIO_MAX_MB * MB,
     }),
     uploaders: ['client', 'advocate'],
     countsTowardQuota: false,
-    maxDurationSec: 60,
+    // No time limit (SOS_AUDIO_MAX_MB caps the size).
+    durationOptional: true,
     bucket: 'verification',
   },
   /** Voice messages in a chat (Module 16): clients send them too. */

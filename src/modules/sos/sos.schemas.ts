@@ -19,7 +19,7 @@ const timedPoint = point
 export const idParams = z.object({ id: z.string().uuid() });
 export const callParams = z.object({ id: z.string().uuid(), callId: z.string().uuid() });
 
-/** The SOS message: text (1–500) and/or one sos_audio file (60 s, 2 MB). Replaces the old one. */
+/** The SOS message: text (1–500) and/or one sos_audio file (no time limit, ≤ 25 MB). Replaces the old one. */
 export const sosMessageBody = exactObject(
   {
     text: requiredText(500, 'Message').optional(),

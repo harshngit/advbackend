@@ -120,7 +120,7 @@ export async function createUpload(caller: Caller, body: CreateUploadBody): Prom
     if (body.durationSec > rule.maxDurationSec) {
       throw fieldError('durationSec', `Must be at most ${rule.maxDurationSec} seconds.`);
     }
-  } else if (body.durationSec !== undefined) {
+  } else if (body.durationSec !== undefined && !rule.durationOptional) {
     throw fieldError('durationSec', 'durationSec is only used for voice notes.');
   }
 
