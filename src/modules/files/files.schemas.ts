@@ -18,7 +18,8 @@ export const createUploadBody = z
       .trim()
       .toLowerCase()
       .regex(/^[0-9a-f]{64}$/, 'Must be the SHA-256 of the file as 64 hex characters.'),
-    durationSec: z.number().int().min(1).max(600).optional(),
+    // Each purpose has its own limit (chat voice 600 s; sos_audio none): only a sanity cap here.
+    durationSec: z.number().int().min(1).max(86_400).optional(),
   })
   .strict();
 

@@ -278,6 +278,26 @@ describe('SOS message', () => {
     expect(big.status).toBe(400);
     expect(big.body.error.details.fields[0].path).toBe('sizeBytes');
     expect((await uploadAudio(c, { mime: 'audio/wav' })).status).toBe(400);
+    // The higher general cap opens only sos_audio: the other audio/video purposes keep theirs.
+    const adv = await person(app, 'advocate');
+    const ask = (purpose: string, mime: string, durationSec: number) =>
+      call(app, adv.token).post('/v1/files/uploads', {
+        purpose,
+        mime,
+        sizeBytes: 1000,
+        sha256: 'b'.repeat(64),
+        durationSec,
+      });
+    for (const [purpose, mime, sec] of [
+      ['chat_voice', 'audio/mp4', 601],
+      ['note_voice', 'audio/mp4', 601],
+      ['feed_video', 'video/mp4', 61],
+      ['post_media', 'video/mp4', 3600],
+    ] as const) {
+      const r = await ask(purpose, mime, sec);
+      expect(r.status, purpose).toBe(400);
+      expect(r.body.error.details.fields[0].path, purpose).toBe('durationSec');
+    }
     for (const mime of ['audio/aac', 'audio/ogg', 'audio/mpeg', 'audio/m4a']) {
       expect((await uploadAudio(c, { mime })).status).toBe(201);
     }
