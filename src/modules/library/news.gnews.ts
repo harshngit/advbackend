@@ -89,7 +89,13 @@ export async function loadFilters(): Promise<GnewsFilters> {
   const [row, blocked] = await Promise.all([
     db
       .selectFrom('legal_news_settings')
-      .select(['keywords', 'politics_keywords', 'blocked_words', 'trusted_publishers'])
+      .select([
+        'keywords',
+        'politics_keywords',
+        'blocked_words',
+        'allowed_phrases',
+        'trusted_publishers',
+      ])
       .where('id', '=', 1)
       .executeTakeFirst(),
     blockedHosts(),
@@ -97,6 +103,7 @@ export async function loadFilters(): Promise<GnewsFilters> {
   return {
     keywords: list(row?.keywords, GNEWS_DEFAULT_FILTERS.keywords),
     politicsKeywords: list(row?.politics_keywords, GNEWS_DEFAULT_FILTERS.politicsKeywords),
+    allowedPhrases: list(row?.allowed_phrases, GNEWS_DEFAULT_FILTERS.allowedPhrases),
     blockedWords: list(row?.blocked_words, GNEWS_DEFAULT_FILTERS.blockedWords),
     trustedPublishers: list(row?.trusted_publishers, GNEWS_DEFAULT_FILTERS.trustedPublishers),
     blockedPublishers: blocked,
@@ -116,6 +123,7 @@ export async function saveFilters(f: Partial<FilterLists>, adminId: string): Pro
     .set({
       ...(f.keywords && { keywords: j(f.keywords) }),
       ...(f.politicsKeywords && { politics_keywords: j(f.politicsKeywords) }),
+      ...(f.allowedPhrases && { allowed_phrases: j(f.allowedPhrases) }),
       ...(f.blockedWords && { blocked_words: j(f.blockedWords) }),
       ...(f.trustedPublishers && { trusted_publishers: j(f.trustedPublishers) }),
       updated_by: adminId,
@@ -200,19 +208,31 @@ async function stopForToday(reason: GnewsStop): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 
 const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/**
- * Whole-word / whole-phrase match, case-insensitive; plural -s / -es too unless `exact`. First word
- * found.
- */
-export function hasWord(text: string, words: readonly string[], exact = false): string | null {
-  const plural = exact ? '' : '(e?s)?';
+/** A word / phrase as a regex part: whole word, plus an optional plural (-s, -es, y → -ies). */
+function wordRe(word: string): string {
+  const base = escapeRe(word);
+  const forms = /[^aeiou]y$/.test(word) ? `(?:${base}|${escapeRe(word.slice(0, -1))}ies)` : base;
+  return `(^|[^a-z0-9])${forms}(?:e?s)?(?=[^a-z0-9]|$)`;
+}
+
+/** Whole-word / whole-phrase match with plurals, case-insensitive. First word found. */
+export function hasWord(text: string, words: readonly string[]): string | null {
   for (const w of words) {
     const word = w.trim().toLowerCase();
     if (!word) continue;
-    if (new RegExp(`(^|[^a-z0-9])${escapeRe(word)}${plural}([^a-z0-9]|$)`, 'i').test(text))
-      return word;
+    if (new RegExp(wordRe(word), 'i').test(text)) return word;
   }
   return null;
+}
+
+/** The text without the allow-phrases (e.g. "Ministry of Corporate Affairs"), for the blocklist. */
+export function withoutPhrases(text: string, phrases: readonly string[]): string {
+  let out = text;
+  for (const p of phrases) {
+    const phrase = p.trim().toLowerCase();
+    if (phrase) out = out.replace(new RegExp(wordRe(phrase), 'gi'), '$1 ');
+  }
+  return out;
 }
 
 /** Host name without www., lower case; null when not a link. */
@@ -332,7 +352,9 @@ export function judge(
   if (hostIn(host, f.blockedPublishers) || hostIn(hostOf(a.sourceUrl), f.blockedPublishers)) {
     return { drop: 'blocked_publisher', title };
   }
-  if (hasWord(text, f.blockedWords, true)) return { drop: 'blocked_word', title };
+  if (hasWord(withoutPhrases(text, f.allowedPhrases), f.blockedWords)) {
+    return { drop: 'blocked_word', title };
+  }
   if (!hasWord(text, f.keywords) && !hasWord(text, f.politicsKeywords)) {
     return { drop: 'no_legal_keyword', title };
   }

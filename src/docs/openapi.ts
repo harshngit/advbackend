@@ -6347,6 +6347,7 @@ const NewsFilters = z
     keywords: z.array(z.string()),
     politicsKeywords: z.array(z.string()),
     blockedWords: z.array(z.string()),
+    allowedPhrases: z.array(z.string()),
     trustedPublishers: z.array(z.string()),
   })
   .openapi('NewsFilters');
@@ -6356,7 +6357,7 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'News filter lists',
   description:
-    'Keep only with ≥ 1 legal keyword OR politics keyword, and no blocked word (exact match); trusted publishers win duplicates.' +
+    'Keep only with ≥ 1 legal keyword OR politics keyword, and no blocked word (whole word, plurals too; allowedPhrases such as "corporate affairs" are ignored for the blocklist); trusted publishers win duplicates.' +
     newsAdminNote,
   security: adminSecured,
   responses: { 200: json(NewsFilters, 'Lists'), ...adminErrors() },

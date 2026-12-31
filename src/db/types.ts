@@ -1068,6 +1068,7 @@ export interface LegalNewsRequestDays {
 }
 
 export interface LegalNewsSettings {
+  allowed_phrases: Json | null;
   blocked_words: Json | null;
   id: Generated<number>;
   keywords: Json | null;

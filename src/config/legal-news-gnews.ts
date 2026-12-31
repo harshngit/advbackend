@@ -140,7 +140,7 @@ export const GNEWS_DEFAULT_FILTERS = {
     'governor',
     'chief minister',
   ],
-  /** Any of these → dropped (exact word / phrase: "affair" does not drop "Corporate Affairs"). */
+  /** Any of these → dropped (whole word, plurals too: "recipe" also catches "recipes"). */
   blockedWords: [
     'celebrity',
     'bollywood',
@@ -156,6 +156,7 @@ export const GNEWS_DEFAULT_FILTERS = {
     'dating',
     'estranged wife',
     'affair',
+    'extramarital',
     'recipe',
     'lottery',
     'betting',
@@ -171,6 +172,21 @@ export const GNEWS_DEFAULT_FILTERS = {
     'sensex today',
     'weather today',
     'bigg boss',
+  ],
+  /**
+   * Removed from the text before the blocklist check, so "affair" never drops "Ministry of
+   * Corporate Affairs".
+   */
+  allowedPhrases: [
+    'corporate affairs',
+    'external affairs',
+    'home affairs',
+    'consumer affairs',
+    'legal affairs',
+    'parliamentary affairs',
+    'minority affairs',
+    'tribal affairs',
+    'public affairs',
   ],
   /** Host names (without www.). Processed first, so they win the duplicate checks. */
   trustedPublishers: [
@@ -190,6 +206,7 @@ export interface GnewsFilters {
   keywords: string[];
   politicsKeywords: string[];
   blockedWords: string[];
+  allowedPhrases: string[];
   trustedPublishers: string[];
   /** From legal_news_blocked_publishers. */
   blockedPublishers: string[];

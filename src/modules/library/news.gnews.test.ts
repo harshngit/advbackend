@@ -16,12 +16,14 @@ import {
 import { setNewsImagesForTests } from './news.app.js';
 import {
   cleanContent,
+  hasWord,
   isTruncated,
   runGnewsImport,
   setGnewsAutoPublishForTests,
   setGnewsCapForTests,
   setShowFullContentForTests,
   todayState,
+  withoutPhrases,
 } from './news.gnews.js';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -276,6 +278,62 @@ describe('gnews errors', () => {
 });
 
 describe('gnews: no weird news', () => {
+  it('blocklist: whole word + plurals (s / es / ies); allow-phrases keep the "Affairs" ministries', () => {
+    expect(hasWord('Ten best recipes', ['recipe'])).toBe('recipe');
+    expect(hasWord('State lotteries banned', ['lottery'])).toBe('lottery');
+    expect(hasWord('Top celebrities at the gala', ['celebrity'])).toBe('celebrity');
+    expect(hasWord('New taxes notified', ['tax'])).toBe('tax');
+    expect(hasWord('Recipeasy launch', ['recipe'])).toBeNull();
+    expect(hasWord('Dateline Delhi', ['dating'])).toBeNull();
+    expect(hasWord('His extramarital affairs', ['affair'])).toBe('affair');
+    for (const ministry of ['Corporate Affairs', 'External Affairs', 'Home Affairs']) {
+      const text = `Ministry of ${ministry} issues new rules`;
+      expect(
+        hasWord(withoutPhrases(text, ['corporate affairs', 'external affairs', 'home affairs']), [
+          'affair',
+        ]),
+      ).toBeNull();
+    }
+  });
+
+  it('blocklist on import: plurals dropped, "Affairs" ministries kept, allow-phrases editable', async () => {
+    const items = [
+      article({ title: 'Ten best monsoon recipes for lawyers', description: 'cooking' }),
+      article({ title: 'State lotteries challenged in High Court', description: 'petition' }),
+      article({ title: 'Minister in extramarital affairs row', description: 'claims' }),
+      article({
+        title: 'External Affairs Ministry briefs Parliament on treaty',
+        description: 'law',
+      }),
+      article({
+        title: 'Home Affairs ministry notifies new criminal law rules',
+        description: 'BNSS',
+      }),
+    ];
+    const r = await runGnewsImport(run([ok(items)]).p);
+    expect(r.kept).toBe(2);
+    expect(r.dropped.blocked_word).toBe(3);
+    const mod = await signedInAdmin(app, ['moderator']);
+    const st = (await import('supertest')).default;
+    const auth = { Authorization: `Bearer ${mod.accessToken}` };
+    expect(
+      (await st(app).get('/v1/admin/legal-news/filters').set(auth)).body.allowedPhrases,
+    ).toContain('corporate affairs');
+    const put = await st(app)
+      .put('/v1/admin/legal-news/filters')
+      .set(auth)
+      .send({ allowedPhrases: [] });
+    expect(put.body.allowedPhrases).toEqual([]);
+    const again = await runGnewsImport(
+      run([
+        ok([
+          article({ title: 'Corporate Affairs ministry tightens company law', description: 'x' }),
+        ]),
+      ]).p,
+    );
+    expect(again.dropped.blocked_word).toBe(1);
+  });
+
   it('politics: kept with a politics keyword (category politics); blocklist still wins (exact words)', async () => {
     const mla = article({
       title: 'Setback For AAP In Punjab As 11 MLAs Switch Sides Ahead Of 2027 Polls',
