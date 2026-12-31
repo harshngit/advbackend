@@ -8,13 +8,17 @@ export const GNEWS_CATEGORIES = [
   'court',
   'legislation',
   'profession',
+  'sports',
   'politics',
   'policy',
 ] as const;
 export type GnewsCategory = (typeof GNEWS_CATEGORIES)[number];
 
 export const GNEWS = {
-  /** Every 2nd UTC hour at :25 (6 searches + 1 headlines = 7 calls × 12 runs ≈ 84 a day). */
+  /**
+   * Every 2nd UTC hour at :25 (6 searches + nation and sports headlines = 8 calls × 12 runs ≈ 96 a
+   * day).
+   */
   everyHours: 2,
   minute: 25,
   max: 25,
@@ -140,6 +144,37 @@ export const GNEWS_DEFAULT_FILTERS = {
     'governor',
     'chief minister',
   ],
+  /**
+   * Sports: an article with one of these is kept too (category sports). Everything from the sports
+   * headlines call counts as sports even without one.
+   */
+  sportsKeywords: [
+    'sports',
+    'cricket',
+    'ipl',
+    'bcci',
+    'test match',
+    'odi',
+    't20',
+    'world cup',
+    'football',
+    'fifa',
+    'isl',
+    'hockey',
+    'tennis',
+    'badminton',
+    'kabaddi',
+    'chess',
+    'olympics',
+    'olympic',
+    'athletics',
+    'javelin',
+    'wrestling',
+    'boxing',
+    'archery',
+    'medal',
+    'tournament',
+  ],
   /** Any of these → dropped (whole word, plurals too: "recipe" also catches "recipes"). */
   blockedWords: [
     'celebrity',
@@ -149,8 +184,6 @@ export const GNEWS_DEFAULT_FILTERS = {
     'astrology',
     'zodiac',
     'tarot',
-    'cricket',
-    'ipl',
     'viral video',
     'gossip',
     'dating',
@@ -205,6 +238,7 @@ export const GNEWS_DEFAULT_FILTERS = {
 export interface GnewsFilters {
   keywords: string[];
   politicsKeywords: string[];
+  sportsKeywords: string[];
   blockedWords: string[];
   allowedPhrases: string[];
   trustedPublishers: string[];
@@ -213,10 +247,13 @@ export interface GnewsFilters {
 }
 
 /**
- * Category by keywords (first match wins: court, legislation, profession, then politics from the
- * admin-editable politics list; none → policy).
+ * Category by keywords (first match wins: court, legislation, profession, then sports and politics
+ * from the admin-editable lists; none → policy).
  */
-export const GNEWS_CATEGORY_WORDS: Record<Exclude<GnewsCategory, 'politics'>, string[]> = {
+export const GNEWS_CATEGORY_WORDS: Record<
+  Exclude<GnewsCategory, 'politics' | 'sports'>,
+  string[]
+> = {
   court: [
     'supreme court',
     'high court',

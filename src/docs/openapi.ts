@@ -6275,7 +6275,7 @@ const NewsCard = z
     sourceUrl: z.string().nullable(),
     originalUrl: z.string().nullable(),
     publishedAt: z.string().nullable(),
-    category: z.enum(['court', 'legislation', 'profession', 'politics', 'policy']),
+    category: z.enum(['court', 'legislation', 'profession', 'sports', 'politics', 'policy']),
     bodyAvailable: z
       .boolean()
       .openapi({ description: 'true = GET /v1/legal-news/{id} returns the full text.' }),
@@ -6337,7 +6337,7 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'Run one GNews import now',
   description:
-    'Super only. Uses up to 7 GNews calls (counted in the daily cap). Returns the run report. Accepts Idempotency-Key.',
+    'Super only. Uses up to 8 GNews calls (counted in the daily cap). Returns the run report. Accepts Idempotency-Key.',
   security: adminSecured,
   request: idempotencyHeader,
   responses: { 200: json(z.record(z.unknown()), 'Report'), ...adminErrors() },
@@ -6346,6 +6346,7 @@ const NewsFilters = z
   .object({
     keywords: z.array(z.string()),
     politicsKeywords: z.array(z.string()),
+    sportsKeywords: z.array(z.string()),
     blockedWords: z.array(z.string()),
     allowedPhrases: z.array(z.string()),
     trustedPublishers: z.array(z.string()),
@@ -6357,7 +6358,7 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'News filter lists',
   description:
-    'Keep only with ≥ 1 legal keyword OR politics keyword, and no blocked word (whole word, plurals too; allowedPhrases such as "corporate affairs" are ignored for the blocklist); trusted publishers win duplicates.' +
+    'Keep only with ≥ 1 legal, politics or sports keyword (everything from the sports headlines counts as sports), and no blocked word (whole word, plurals too; allowedPhrases such as "corporate affairs" are ignored for the blocklist); trusted publishers win duplicates.' +
     newsAdminNote,
   security: adminSecured,
   responses: { 200: json(NewsFilters, 'Lists'), ...adminErrors() },

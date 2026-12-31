@@ -58,7 +58,7 @@ export class GnewsQueryError extends Error {
 export interface GnewsProvider {
   readonly name: 'gnews';
   search(q: string, opts: { from: Date }): Promise<GnewsResult>;
-  topHeadlines(): Promise<GnewsResult>;
+  topHeadlines(category: 'nation' | 'sports'): Promise<GnewsResult>;
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null);
@@ -94,9 +94,9 @@ export function gnewsSearchUrl(q: string, from: Date): string {
   return u.toString();
 }
 
-export function gnewsHeadlinesUrl(): string {
+export function gnewsHeadlinesUrl(category: 'nation' | 'sports' = 'nation'): string {
   const u = new URL('/api/v4/top-headlines', GNEWS_BASE_URL);
-  u.searchParams.set('category', 'nation');
+  u.searchParams.set('category', category);
   u.searchParams.set('lang', 'en');
   u.searchParams.set('country', 'in');
   u.searchParams.set('max', String(GNEWS.max));
@@ -215,6 +215,6 @@ export function createGnewsProvider(opts: {
   return {
     name: 'gnews',
     search: (q, { from }) => call(gnewsSearchUrl(q, from)),
-    topHeadlines: () => call(gnewsHeadlinesUrl()),
+    topHeadlines: (category) => call(gnewsHeadlinesUrl(category)),
   };
 }

@@ -89,9 +89,9 @@ const provider = (
     calls,
   };
 };
-/** One run = 6 searches + 1 headlines call. */
+/** One run = 6 searches + nation and sports headlines (8 calls). */
 const run = (first: Answer[], rest: Answer = empty) =>
-  provider([...first, ...Array(GNEWS.searches.length + 1).fill(rest)]);
+  provider([...first, ...Array(GNEWS.searches.length + 2).fill(rest)]);
 
 const news = () =>
   db
@@ -128,7 +128,7 @@ describe('gnews adapter', () => {
     }
     const { p, calls } = run([ok([article()]), { status: 400, body: { errors: ['bad q'] } }]);
     await runGnewsImport(p);
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(8);
     for (const c of calls) {
       expect(c.url).not.toContain(KEY);
       expect(c.headers['X-Api-Key']).toBe(KEY);
@@ -154,6 +154,15 @@ describe('gnews adapter', () => {
       country: 'in',
       max: '25',
     });
+    const sp = new URL(calls[7]!.url);
+    expect(sp.pathname).toBe('/api/v4/top-headlines');
+    expect(Object.fromEntries(sp.searchParams)).toEqual({
+      category: 'sports',
+      lang: 'en',
+      country: 'in',
+      max: '25',
+    });
+    for (const c of calls) expect(c.headers['X-Api-Key']).toBe(KEY);
     expect(logs.join('\n')).not.toContain(KEY);
     expect(logs.join('\n')).toContain('bad q');
     // One call at a time, ≥ 1 s apart.
@@ -194,7 +203,7 @@ describe('gnews errors', () => {
       ok([article()]),
     ]);
     const r = await runGnewsImport(p);
-    expect(calls).toHaveLength(7);
+    expect(calls).toHaveLength(8);
     expect(r.failedQueries).toEqual([{ key: 'courts', status: 400, detail: 'q is invalid' }]);
     expect(r.kept).toBe(1);
     expect(r.stopped).toBeNull();
@@ -237,9 +246,9 @@ describe('gnews errors', () => {
     const r = await runGnewsImport(p);
     expect(sleeps.filter((ms) => ms >= 1000)).toEqual(expect.arrayContaining([1000, 2000]));
     expect(r.kept).toBe(1);
-    expect(calls).toHaveLength(9);
-    expect(r.callsUsed).toBe(9);
-    expect((await todayState()).used).toBe(9);
+    expect(calls).toHaveLength(10);
+    expect(r.callsUsed).toBe(10);
+    expect((await todayState()).used).toBe(10);
 
     await resetState();
     const all = run([{ status: 429 }, { status: 429 }, { status: 429 }]);
@@ -255,7 +264,7 @@ describe('gnews errors', () => {
     const r = await runGnewsImport(b.p);
     expect(r.failedQueries[0]).toMatchObject({ key: 'courts', status: 503 });
     expect(r.stopped).toBeNull();
-    expect(b.calls).toHaveLength(3 + 6);
+    expect(b.calls).toHaveLength(3 + 7);
   });
 
   it('daily cap (UTC): no call past GNEWS_DAILY_REQUEST_CAP', async () => {
@@ -334,6 +343,60 @@ describe('gnews: no weird news', () => {
     expect(again.dropped.blocked_word).toBe(1);
   });
 
+  it('sports: everything from the sports headlines is kept as sports (blocklist still applies); sports keywords elsewhere too', async () => {
+    const fromSearch = article({
+      title: 'India clinch hockey series against Australia',
+      description: 'A fine win.',
+    });
+    const noKeyword = article({
+      title: 'Neeraj Chopra wins gold in Doha',
+      description: 'A new season best.',
+    });
+    const gossip = article({
+      title: 'Star batter dating rumours swirl',
+      description: 'Fans react.',
+    });
+    const betting = article({
+      title: 'Fantasy betting apps flood match ads',
+      description: 'Ads everywhere.',
+    });
+    const courtCase = article({
+      title: 'Supreme Court hears BCCI election plea',
+      description: 'The bench said.',
+    });
+    // calls: 6 searches (1st has the hockey item), nation headlines, sports headlines
+    const answers: Answer[] = [
+      ok([fromSearch]),
+      ...Array(5).fill(empty),
+      empty,
+      ok([noKeyword, gossip, betting, courtCase]),
+    ];
+    const r = await runGnewsImport(provider(answers).p);
+    expect(r.byQuery.top_headlines_sports).toMatchObject({ fetched: 4, kept: 2, status: 'ok' });
+    expect(r.dropped.blocked_word).toBe(2);
+    const rows = await news();
+    expect(rows.map((x) => [x.title.slice(0, 18), x.news_category])).toEqual([
+      ['India clinch hock', 'sports'],
+      ['Neeraj Chopra wins', 'sports'],
+      ['Supreme Court hear', 'court'],
+    ]);
+    const c = await person(app, 'client');
+    const list = await call(app, c.token).get('/v1/legal-news?category=sports');
+    expect(list.body.items).toHaveLength(2);
+    // Admin-editable like the other lists.
+    const mod = await signedInAdmin(app, ['moderator']);
+    const st = (await import('supertest')).default;
+    const auth = { Authorization: `Bearer ${mod.accessToken}` };
+    expect(
+      (await st(app).get('/v1/admin/legal-news/filters').set(auth)).body.sportsKeywords,
+    ).toContain('cricket');
+    const put = await st(app)
+      .put('/v1/admin/legal-news/filters')
+      .set(auth)
+      .send({ sportsKeywords: ['Kabaddi'] });
+    expect(put.body.sportsKeywords).toEqual(['kabaddi']);
+  });
+
   it('politics: kept with a politics keyword (category politics); blocklist still wins (exact words)', async () => {
     const mla = article({
       title: 'Setback For AAP In Punjab As 11 MLAs Switch Sides Ahead Of 2027 Polls',
@@ -404,11 +467,12 @@ describe('gnews: no weird news', () => {
       title: 'Lok Sabha passes the bill amending the Companies law',
       description: 'Parliament approves the amendment.',
     });
+    // Sports news is kept now (category sports).
+    const keep4 = article({
+      title: 'IPL 2027: Mumbai beat Chennai in a thriller',
+      description: 'cricket fans cheer',
+    });
     const dropped = [
-      article({
-        title: 'IPL 2027: Mumbai beat Chennai in a thriller',
-        description: 'cricket fans cheer',
-      }),
       article({ title: 'Bollywood celebrity spotted at court hearing', description: 'gossip' }),
       article({ title: 'Your horoscope for today: court case luck', description: 'astrology' }),
       article({ title: 'Ten best monsoon recipes for the weekend', description: 'cooking' }),
@@ -418,18 +482,23 @@ describe('gnews: no weird news', () => {
       article({}, { name: '' }),
       article({ title: '' }),
     ];
-    const { p } = run([ok([keep1, keep2, keep3, ...dropped])]);
+    const { p } = run([ok([keep1, keep2, keep3, keep4, ...dropped])]);
     const r = await runGnewsImport(p);
-    expect(r.kept).toBe(3);
+    expect(r.kept).toBe(4);
     expect(r.dropped).toMatchObject({
-      blocked_word: 4,
+      blocked_word: 3,
       no_legal_keyword: 1,
       not_english: 1,
       too_old: 1,
       no_source: 1,
     });
     const rows = await news();
-    expect(rows.map((x) => x.news_category)).toEqual(['court', 'profession', 'legislation']);
+    expect(rows.map((x) => x.news_category)).toEqual([
+      'court',
+      'profession',
+      'legislation',
+      'sports',
+    ]);
     expect(rows.every((x) => x.provider === 'gnews' && x.status === 'published')).toBe(true);
     expect(rows[0]).toMatchObject({
       source: 'LiveLaw',
@@ -723,7 +792,7 @@ describe('admin: publishers, takedown, filters, status', () => {
     const s = await st(app).get('/v1/admin/legal-news/status').set(auth);
     expect(s.status).toBe(200);
     expect(s.body).toMatchObject({
-      callsPerRun: 7,
+      callsPerRun: 8,
       cap: 200,
       everyHours: 2,
       showFullContent: true,

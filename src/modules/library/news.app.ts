@@ -95,6 +95,7 @@ export const NEWS_APP_CATEGORIES = [
   'court',
   'legislation',
   'profession',
+  'sports',
   'politics',
   'policy',
 ] as const;

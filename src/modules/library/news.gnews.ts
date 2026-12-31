@@ -92,6 +92,7 @@ export async function loadFilters(): Promise<GnewsFilters> {
       .select([
         'keywords',
         'politics_keywords',
+        'sports_keywords',
         'blocked_words',
         'allowed_phrases',
         'trusted_publishers',
@@ -103,6 +104,7 @@ export async function loadFilters(): Promise<GnewsFilters> {
   return {
     keywords: list(row?.keywords, GNEWS_DEFAULT_FILTERS.keywords),
     politicsKeywords: list(row?.politics_keywords, GNEWS_DEFAULT_FILTERS.politicsKeywords),
+    sportsKeywords: list(row?.sports_keywords, GNEWS_DEFAULT_FILTERS.sportsKeywords),
     allowedPhrases: list(row?.allowed_phrases, GNEWS_DEFAULT_FILTERS.allowedPhrases),
     blockedWords: list(row?.blocked_words, GNEWS_DEFAULT_FILTERS.blockedWords),
     trustedPublishers: list(row?.trusted_publishers, GNEWS_DEFAULT_FILTERS.trustedPublishers),
@@ -123,6 +125,7 @@ export async function saveFilters(f: Partial<FilterLists>, adminId: string): Pro
     .set({
       ...(f.keywords && { keywords: j(f.keywords) }),
       ...(f.politicsKeywords && { politics_keywords: j(f.politicsKeywords) }),
+      ...(f.sportsKeywords && { sports_keywords: j(f.sportsKeywords) }),
       ...(f.allowedPhrases && { allowed_phrases: j(f.allowedPhrases) }),
       ...(f.blockedWords && { blocked_words: j(f.blockedWords) }),
       ...(f.trustedPublishers && { trusted_publishers: j(f.trustedPublishers) }),
@@ -258,10 +261,13 @@ export function looksEnglish(text: string): boolean {
 export function categoryOf(
   text: string,
   politics: readonly string[] = GNEWS_DEFAULT_FILTERS.politicsKeywords,
+  sports: readonly string[] = GNEWS_DEFAULT_FILTERS.sportsKeywords,
+  fromSportsFeed = false,
 ): GnewsCategory {
   for (const c of ['court', 'legislation', 'profession'] as const) {
     if (hasWord(text, GNEWS_CATEGORY_WORDS[c])) return c;
   }
+  if (fromSportsFeed || hasWord(text, sports)) return 'sports';
   return hasWord(text, politics) ? 'politics' : 'policy';
 }
 
@@ -332,6 +338,8 @@ export function judge(
   a: GnewsArticle,
   f: GnewsFilters,
   now = Date.now(),
+  /** From the sports headlines call: sports news without needing a keyword. */
+  fromSportsFeed = false,
 ): { keep: KeptArticle } | { drop: DropReason; title: string } {
   const title = cutText(cleanText(a.title ?? ''), GNEWS.titleMax);
   if (!title) return { drop: 'no_title', title: '' };
@@ -355,7 +363,12 @@ export function judge(
   if (hasWord(withoutPhrases(text, f.allowedPhrases), f.blockedWords)) {
     return { drop: 'blocked_word', title };
   }
-  if (!hasWord(text, f.keywords) && !hasWord(text, f.politicsKeywords)) {
+  if (
+    !fromSportsFeed &&
+    !hasWord(text, f.keywords) &&
+    !hasWord(text, f.politicsKeywords) &&
+    !hasWord(text, f.sportsKeywords)
+  ) {
     return { drop: 'no_legal_keyword', title };
   }
   return {
@@ -372,7 +385,7 @@ export function judge(
       urlNormalised,
       imageUrl: https(a.imageUrl),
       publishedAt: published.getTime() > now + 3600_000 ? new Date(now) : published,
-      category: categoryOf(text, f.politicsKeywords),
+      category: categoryOf(text, f.politicsKeywords, f.sportsKeywords, fromSportsFeed),
     },
   };
 }
@@ -506,9 +519,14 @@ export async function runGnewsImport(
   let anyOk = false;
   if (provider) {
     const filters = await loadFilters();
-    const calls: { key: string; run: () => Promise<GnewsResult> }[] = [
+    const calls: { key: string; run: () => Promise<GnewsResult>; sports?: boolean }[] = [
       ...GNEWS.searches.map((s) => ({ key: s.key, run: () => provider.search(s.q, { from }) })),
-      { key: 'top_headlines_nation', run: () => provider.topHeadlines() },
+      { key: 'top_headlines_nation', run: () => provider.topHeadlines('nation') },
+      {
+        key: 'top_headlines_sports',
+        run: () => provider.topHeadlines('sports'),
+        sports: true,
+      },
     ];
     for (const c of calls) {
       const entry = { fetched: 0, kept: 0, status: 'ok' };
@@ -548,7 +566,7 @@ export async function runGnewsImport(
         report.truncatedContent = true;
       }
       for (const a of trustedFirst(res.items, filters)) {
-        const j = judge(a, filters);
+        const j = judge(a, filters, Date.now(), c.sports === true);
         if ('drop' in j) {
           drop(j.drop, j.title);
           continue;
@@ -613,7 +631,7 @@ export async function importStatus() {
     showFullContent: showFullContent(),
     autoPublish: autoPublish(),
     everyHours: GNEWS.everyHours,
-    callsPerRun: GNEWS.searches.length + 1,
+    callsPerRun: GNEWS.searches.length + 2,
     callsToday: today.used,
     cap: cap(),
     stoppedToday: today.stoppedAt !== null,

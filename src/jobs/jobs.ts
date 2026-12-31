@@ -393,7 +393,7 @@ export const PERIODIC_JOBS: PeriodicJob[] = [
   {
     name: 'legal_news.gnews_import',
     description:
-      'Legal news from GNews (LEGAL_NEWS_PROVIDER=gnews + key file): 6 searches + 1 headlines call, our filter, auto-publish, daily call cap (UTC)',
+      'Legal news from GNews (LEGAL_NEWS_PROVIDER=gnews + key file): 6 searches + nation and sports headlines (8 calls), our filter, auto-publish, daily call cap (UTC)',
     schedule: { kind: 'hourly', minute: GNEWS.minute, everyHours: GNEWS.everyHours },
     enabled: env.LEGAL_NEWS_PROVIDER === 'gnews' && Boolean(env.GNEWS_API_KEY_FILE),
     destructive: false,
