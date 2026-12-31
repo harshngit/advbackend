@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -127,14 +127,31 @@ describe('GET /v1/me', () => {
         .execute();
       return row.id;
     };
-    const message = async (threadId: string, senderId: string) =>
-      (
+    // Messages 1 s apart with a v7 id from that time, so their order never ties (two ids made in
+    // the same millisecond can sort either way).
+    let at = Date.now() - 60_000;
+    const v7 = (ms: number) => {
+      const h = ms.toString(16).padStart(12, '0');
+      const r = randomBytes(10).toString('hex');
+      return `${h.slice(0, 8)}-${h.slice(8)}-7${r.slice(0, 3)}-${((parseInt(r[3]!, 16) & 3) | 8).toString(16)}${r.slice(4, 7)}-${r.slice(7, 19)}`;
+    };
+    const message = async (threadId: string, senderId: string) => {
+      at += 1000;
+      return (
         await db
           .insertInto('messages')
-          .values({ thread_id: threadId, sender_id: senderId, kind: 'text', body: 'hi' })
+          .values({
+            id: v7(at),
+            thread_id: threadId,
+            sender_id: senderId,
+            kind: 'text',
+            body: 'hi',
+            created_at: new Date(at),
+          })
           .returning('id')
           .executeTakeFirstOrThrow()
       ).id;
+    };
 
     const unread = await thread(); // other wrote, never read → counts
     await message(unread, other.user.id);
