@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { SOS } from '../../config/sos.js';
 import { latLngBody } from '../../lib/geo.js';
 import { indianMobile } from '../../lib/phone.js';
-import { plainTextField } from '../../lib/plainText.js';
+import { exactObject } from '../../lib/exactObject.js';
+import { plainTextField, requiredText } from '../../lib/plainText.js';
 
 const category = z.enum(['A', 'B']);
 const point = z
@@ -18,6 +19,16 @@ const timedPoint = point
 export const idParams = z.object({ id: z.string().uuid() });
 export const callParams = z.object({ id: z.string().uuid(), callId: z.string().uuid() });
 
+/** The SOS message: text (1–500) and/or one sos_audio file (60 s, 2 MB). Replaces the old one. */
+export const sosMessageBody = exactObject(
+  {
+    text: requiredText(500, 'Message').optional(),
+    fileId: z.string().uuid().optional(),
+  },
+  { atLeastOne: true },
+);
+export type SosMessageBody = z.infer<typeof sosMessageBody>;
+
 export const createSosBody = z
   .object({
     category: category.optional(),
@@ -25,6 +36,8 @@ export const createSosBody = z
     addressText: plainTextField(200, 'Address').optional(),
     note: plainTextField(500, 'Note').optional(),
     countdownSec: z.number().int().min(SOS.countdown.minSec).max(SOS.countdown.maxSec).optional(),
+    /** Optional SOS message, same rules as POST /v1/sos/:id/message. */
+    message: sosMessageBody.optional(),
   })
   .strict();
 export type CreateSosBody = z.infer<typeof createSosBody>;

@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { ACCEPTED_STATUSES, OPEN_STATUSES, type SosCategory } from '../../config/sos.js';
+import { ACCEPTED_STATUSES, OPEN_STATUSES, SOS, type SosCategory } from '../../config/sos.js';
 import { db } from '../../db/kysely.js';
 import { decrypt } from '../../lib/crypto.js';
 import { AppError } from '../../lib/errors.js';
@@ -9,6 +9,7 @@ import type { Executor } from '../auth/auth.repo.js';
 import { findSosThreadId, systemMessage } from '../chat/chat.threads.js';
 import { avatarUrlFor } from '../files/files.service.js';
 import { notify } from '../notifications/notify.js';
+import { messageMeta, messageView } from './sos.message-view.js';
 import { emitTo, sosRoom, userRoom } from './sos.realtime.js';
 import { closeRooms, durationSql, videoAvailable } from './sos.video.js';
 
@@ -43,6 +44,9 @@ export const incidentColumns = [
   'i.false_alert_reported_at',
   'i.created_at',
   'i.last_location_at',
+  'i.message_text_enc',
+  'i.message_audio_file_id',
+  'i.message_updated_at',
 ] as const;
 
 export async function loadIncident(dbx: Executor, id: string) {
@@ -71,6 +75,26 @@ export async function hasOwnOpenSos(dbx: Executor, userId: string): Promise<bool
     .where('status', 'in', [...OPEN_STATUSES])
     .executeTakeFirst();
   return row !== undefined;
+}
+
+/** The next (wider) search ring, or null at the widest. */
+export const nextRing = (ring: number | null) => SOS.ringsKm.find((r) => r > (ring ?? 0)) ?? null;
+
+/**
+ * Where the search is: the current ring and when it widens next. nextRingAt is null at the widest
+ * ring, once enough advocates accepted, and when the SOS is not live.
+ */
+export function ringInfo(
+  i: { status: string; current_band_km: number | null; band_started_at: Date | null },
+  accepted: number,
+) {
+  const live = i.status === 'active' || i.status === 'responding';
+  const next = nextRing(i.current_band_km);
+  const nextRingAt =
+    live && accepted < SOS.stopWideningAt && next !== null && i.band_started_at
+      ? new Date(i.band_started_at.getTime() + SOS.ringStepSec * 1000).toISOString()
+      : null;
+  return { currentRingKm: i.current_band_km, nextRingAt };
 }
 
 export const isOpen = (status: string) => (OPEN_STATUSES as readonly string[]).includes(status);
@@ -106,6 +130,7 @@ const EVENT_TEXT: Record<string, (d: Record<string, unknown>) => string> = {
   cancelled: () => 'Cancelled during the countdown',
   wave: (d) => `Alert sent to ${String(d.notified)} advocate(s) within ${String(d.band)} km`,
   band_widened: (d) => `Search widened to ${String(d.band)} km`,
+  message_set: () => 'SOS message added or changed',
   contacts_alerted: (d) =>
     `Trusted contacts: ${String(d.pushed)} alerted in the app, ${String(d.smsPending)} waiting for SMS (later)`,
   accepted: () => 'An advocate accepted',
@@ -267,6 +292,8 @@ export function noteOf(i: IncidentRow): string | null {
 export async function incidentView(i: IncidentRow, access: Access) {
   const responders = await acceptedResponders(i.id);
   const showLocation = access === 'requester' || access === 'responder' || access === 'contact';
+  const showMessage = access === 'requester' || access === 'responder';
+  const c = await counts(i.id);
   return {
     id: i.id,
     code: i.code,
@@ -274,13 +301,14 @@ export async function incidentView(i: IncidentRow, access: Access) {
     category: i.category as SosCategory,
     requesterType: requesterTypeOf(i),
     band: i.current_band_km,
+    ...ringInfo(i, c.accepted),
     myRole: access,
     countdownEndsAt: i.countdown_ends_at.toISOString(),
     createdAt: i.created_at.toISOString(),
     activatedAt: iso(i.activated_at),
     endedAt: iso(endedAt(i)),
     resolution: i.resolution,
-    counts: await counts(i.id),
+    counts: c,
     responders: await Promise.all(responders.map((r) => responderView(r, i))),
     participants: [i.raised_by, ...responders.map((r) => r.advocate_id)],
     chatThreadId: access === 'contact' ? null : await findSosThreadId(db, i.id),
@@ -289,6 +317,9 @@ export async function incidentView(i: IncidentRow, access: Access) {
       : null,
     addressText: access === 'contact' ? null : i.address_text,
     note: access === 'requester' || access === 'responder' ? noteOf(i) : null,
+    ...messageMeta(i),
+    /** The SOS message content: only for the requester and accepted responders. */
+    message: showMessage && messageMeta(i).hasMessage ? await messageView(i) : null,
     videoAvailable: await videoAvailable(),
   };
 }
@@ -298,11 +329,13 @@ export type IncidentView = Awaited<ReturnType<typeof incidentView>>;
 export async function publishStatus(incidentId: string): Promise<void> {
   const i = await loadIncident(db, incidentId);
   if (!i) return;
+  const c = await counts(i.id);
   emitTo([sosRoom(i.id), userRoom(i.raised_by)], 'sos:status', {
     incidentId: i.id,
     status: i.status,
     band: i.current_band_km,
-    counts: await counts(i.id),
+    ...ringInfo(i, c.accepted),
+    counts: c,
   });
 }
 

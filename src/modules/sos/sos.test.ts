@@ -93,7 +93,7 @@ describe('raise (requester)', () => {
   it('create → countdown with preview; send-now → active with a chat thread', async () => {
     const c = await person(app, 'client');
     await responder(app, northKm(1));
-    await responder(app, northKm(8));
+    await responder(app, northKm(6)); // within the widest ring (7 km in tests)
     const res = await call(app, c.token).post('/v1/sos', {
       category: 'A',
       location: LOC,
@@ -117,8 +117,9 @@ describe('raise (requester)', () => {
     expect(raw.note_enc).not.toContain('Being followed'); // encrypted at rest
 
     const now = await call(app, c.token).post(`/v1/sos/${res.body.incident.id}/send-now`);
-    // only 2 reachable (< 3) → widened at once to the last band
-    expect(now.body.incident).toMatchObject({ status: 'active', band: 10 });
+    // first ring only (widening is by time now, never at once)
+    expect(now.body.incident).toMatchObject({ status: 'active', band: 2, currentRingKm: 2 });
+    expect(now.body.incident.nextRingAt).toEqual(expect.any(String));
     expect(now.body.incident.chatThreadId).toEqual(expect.any(String));
     // second activation is harmless
     expect(await activateIfDue(res.body.incident.id, true)).toBe(false);
@@ -334,7 +335,7 @@ describe('raise (requester)', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('alerting', () => {
-  it('wave 1 only to eligible advocates; immediate widen while fewer than 3 reached', async () => {
+  it('wave 1 only to eligible advocates in the first ring; no widening at once', async () => {
     const c = await person(app, 'client');
     const ok1 = await responder(app, northKm(1));
     const ok4 = await responder(app, northKm(4));
@@ -373,12 +374,12 @@ describe('alerting', () => {
       .where('incident_id', '=', id)
       .execute();
     expect(new Map(notified.map((r) => [r.advocate_id, r.band_km]))).toEqual(
-      new Map([
-        [ok1.id, 2],
-        [ok4.id, 5], // band 2 had < 3 → widened at once to 5, then 10
-      ]),
+      new Map([[ok1.id, 2]]),
     );
-    expect((await incidentRow(id)).current_band_km).toBe(10);
+    expect((await incidentRow(id)).current_band_km).toBe(2);
+    await backdate(id, 'band_started_at', 16);
+    await processLive(id);
+    expect((await responderRow(id, ok4.id))?.band_km).toBe(5);
     for (const x of [
       unavailable,
       unverified,
@@ -400,28 +401,28 @@ describe('alerting', () => {
     expect(p?.body).toContain('Category A');
   });
 
-  it('timed widening: band 2 → 5 after 90 s (A) when 3+ were reached', async () => {
+  it('timed widening: next ring after SOS_RING_STEP_SECONDS (15 s)', async () => {
     const c = await person(app, 'client');
     const near = await Promise.all([1, 1.2, 1.4].map((km) => responder(app, northKm(km))));
     const far = await responder(app, northKm(4));
     const id = await raiseActive(c);
     expect((await incidentRow(id)).current_band_km).toBe(2);
     expect(await responderRow(id, far.id)).toBeUndefined();
-    await backdate(id, 'band_started_at', 60);
+    await backdate(id, 'band_started_at', 10);
     await processLive(id);
     expect((await incidentRow(id)).current_band_km).toBe(2); // not yet
-    await backdate(id, 'band_started_at', 91);
+    await backdate(id, 'band_started_at', 16);
     await processLive(id);
     expect((await incidentRow(id)).current_band_km).toBe(5);
     expect((await responderRow(id, far.id))?.band_km).toBe(5);
     expect(near).toHaveLength(3);
   });
 
-  it('category B waits 180 s; widening stops at 2 accepted', async () => {
+  it('category B uses the same step; widening stops at 2 accepted', async () => {
     const c = await person(app, 'client');
     const near = await Promise.all([1, 1.2, 1.4].map((km) => responder(app, northKm(km))));
     const id = await raiseActive(c, { category: 'B' });
-    await backdate(id, 'band_started_at', 120);
+    await backdate(id, 'band_started_at', 10);
     await processLive(id);
     expect((await incidentRow(id)).current_band_km).toBe(2);
     for (const a of near.slice(0, 2)) await call(app, a.token).post(`/v1/sos/${id}/accept`);
@@ -430,16 +431,20 @@ describe('alerting', () => {
     expect((await incidentRow(id)).current_band_km).toBe(2);
   });
 
-  it('at 10 km: re-check every 60 s finds advocates who became eligible', async () => {
+  it('at the widest ring: re-check every 60 s finds advocates who became eligible', async () => {
     const c = await person(app, 'client');
     const id = await raiseActive(c);
-    expect((await incidentRow(id)).current_band_km).toBe(10);
-    const late = await responder(app, northKm(7));
+    for (const ring of [5, 7]) {
+      await backdate(id, 'band_started_at', 16);
+      await processLive(id);
+      expect((await incidentRow(id)).current_band_km).toBe(ring);
+    }
+    const late = await responder(app, northKm(6));
     await processLive(id);
     expect(await responderRow(id, late.id)).toBeUndefined();
     await backdate(id, 'last_wave_at', 61);
     await processLive(id);
-    expect((await responderRow(id, late.id))?.band_km).toBe(10);
+    expect((await responderRow(id, late.id))?.band_km).toBe(7);
   });
 
   it('repeat push every 30 s, 3 in total, stops when seen', async () => {
@@ -523,6 +528,8 @@ describe('responder', () => {
       status: 'active',
       acceptedCount: 0,
       myStatus: 'notified',
+      hasMessage: false,
+      messageType: null,
     });
     expect((await call(app, a.token).get(`/v1/sos/${id}`)).status).toBe(404);
     expect((await call(app, a.token).get(`/v1/sos/${id}/report`)).status).toBe(404);

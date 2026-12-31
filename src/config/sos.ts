@@ -17,18 +17,17 @@ export const SOS = {
   /** Who may press SOS (env SOS_RAISE_ROLES, default client,advocate; plans/11a-advocate-sos.md). */
   raiseRoles: raiseRoles(env.SOS_RAISE_ROLES),
   countdown: { minSec: 3, maxSec: 15, defaultSec: 5 },
-  bandsKm: [2, 5, 10] as const,
-  /** No acceptance for this long in a band → next band. */
-  widenAfterSec: { A: 90, B: 180 } as const,
-  /** Fewer eligible advocates than this reached so far → widen at once. */
-  minReach: 3,
+  /** Search rings (env SOS_RINGS_KM, default 1..7 km). The last one is the widest; it stays there. */
+  ringsKm: env.SOS_RINGS_KM as readonly number[],
+  /** No acceptance for this long in a ring → the next ring (env SOS_RING_STEP_SECONDS, 15–20 s). */
+  ringStepSec: env.SOS_RING_STEP_SECONDS,
   /** Stop widening once this many accepted. */
   stopWideningAt: 2,
   /** At most this many accepted responders; the next accept → 409 SOS_ALREADY_ACCEPTED. */
   maxResponders: 5,
   /** At most this many advocates alerted per wave. */
   waveCap: 50,
-  /** At 10 km, look again for newly eligible advocates this often. */
+  /** At the widest ring, look again for newly eligible advocates this often. */
   recheckAtMaxBandSec: 60,
   /** sos.incoming repeats until seen: every 30 s, 3 pushes in total. */
   repeatPushEverySec: 30,
@@ -59,6 +58,12 @@ export const SOS = {
   /** sos_location_points kept this long. */
   locationPointsDays: 90,
 } as const;
+
+const defaultRings = SOS.ringsKm;
+/** Tests only: use other rings (null = back to SOS_RINGS_KM). */
+export function setSosRingsForTests(rings: readonly number[] | null): void {
+  (SOS as { ringsKm: readonly number[] }).ringsKm = rings ?? defaultRings;
+}
 
 export type SosCategory = 'A' | 'B';
 export const OPEN_STATUSES = ['countdown', 'active', 'responding'] as const;

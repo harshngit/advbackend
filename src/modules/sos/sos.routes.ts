@@ -9,6 +9,7 @@ import { validate } from '../../middleware/validate.js';
 import * as admin from './sos.admin.js';
 import * as calls from './sos.calls.js';
 import * as contacts from './sos.contacts.js';
+import * as message from './sos.message.js';
 import * as responder from './sos.responder.js';
 import * as s from './sos.schemas.js';
 import * as service from './sos.service.js';
@@ -235,6 +236,28 @@ sosRouter.post(
     await service.recordLocations(me(req), req.params.id!, (req.body as s.LocationBody).points);
     sendNoContent(res);
   }),
+);
+
+// --- SOS message (text and/or audio): set by the requester, read by them and accepted responders ---
+sosRouter.post(
+  '/:id/message',
+  ...raiser,
+  byUser('sos-message', 20),
+  validate({ ...id, body: s.sosMessageBody }),
+  asyncHandler(async (req: P, res: Response) =>
+    sendResource(
+      res,
+      await message.setMessage(me(req), req.params.id!, req.body as s.SosMessageBody),
+    ),
+  ),
+);
+sosRouter.get(
+  '/:id/message',
+  ...anyone,
+  validate(id),
+  asyncHandler(async (req: P, res: Response) =>
+    sendResource(res, await message.getMessage(me(req), req.params.id!)),
+  ),
 );
 
 // --- Responder -----------------------------------------------------------------------------------

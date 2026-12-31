@@ -149,6 +149,19 @@ export const PURPOSES = {
     maxDurationSec: 600,
     bucket: 'main',
   },
+  /**
+   * The SOS message's audio note (60 s, 2 MB). Encrypted at rest like verification documents; only
+   * the requester and accepted responders get a (5 min) link. Not counted in storage.
+   */
+  sos_audio: {
+    mimes: each(['audio/mp4', 'audio/m4a', 'audio/x-m4a', 'audio/aac', 'audio/ogg', 'audio/mpeg'], {
+      maxBytes: 2 * MB,
+    }),
+    uploaders: ['client', 'advocate'],
+    countsTowardQuota: false,
+    maxDurationSec: 60,
+    bucket: 'verification',
+  },
   /** Voice messages in a chat (Module 16): clients send them too. */
   chat_voice: {
     mimes: each(VOICE, { maxBytes: 15 * MB }),

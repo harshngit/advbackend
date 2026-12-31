@@ -13,6 +13,7 @@ import {
   endCalls,
   endIncident,
   loadIncident,
+  nextRing,
   publishStatus,
   requesterTypeOf,
   type IncidentRow,
@@ -21,8 +22,8 @@ import { emitTo, userRoom } from './sos.realtime.js';
 import { expireUnjoinedCalls } from './sos.webhook.js';
 
 /**
- * Alerting (plans/11-sos.md §2, §5): activation, waves by band (2 → 5 → 10 km), widening, repeat
- * pushes, the 10 km re-check, the category-A "unanswered" admin alert, ringing timeouts and the
+ * Alerting (plans/11-sos.md §2, §5): activation, waves by ring (1 → 2 → … → 7 km, one ring every
+ * SOS_RING_STEP_SECONDS), repeat pushes, the re-check at the widest ring, the category-A "unanswered" admin alert, ringing timeouts and the
  * 6 h idle close. The 2 s runner tick is the safety net; activation normally happens through the
  * in-process timer set at create (or send-now), so wave 1 leaves within about a second.
  */
@@ -121,20 +122,12 @@ async function widenTo(incidentId: string, band: number, reason: string) {
   await addEvent(db, incidentId, 'band_widened', null, { band, reason });
 }
 
-const nextBand = (band: number | null) => SOS.bandsKm.find((b) => b > (band ?? 0)) ?? null;
-
-/** Wave in the current band; while fewer than 3 advocates were reached, widen at once. */
+/** One wave in the current ring (only advocates not alerted yet). Widening is by time only. */
 export async function runWaves(incidentId: string): Promise<void> {
-  for (;;) {
-    const i = await loadIncident(db, incidentId);
-    if (!i || (i.status !== 'active' && i.status !== 'responding')) return;
-    if ((await acceptedCount(i.id)) >= SOS.stopWideningAt) return;
-    await wave(i, i.current_band_km ?? SOS.bandsKm[0]);
-    const reached = (await alertedIds(i.id)).length;
-    const next = nextBand(i.current_band_km);
-    if (reached >= SOS.minReach || next === null) return;
-    await widenTo(i.id, next, 'few_advocates');
-  }
+  const i = await loadIncident(db, incidentId);
+  if (!i || (i.status !== 'active' && i.status !== 'responding')) return;
+  if ((await acceptedCount(i.id)) >= SOS.stopWideningAt) return;
+  await wave(i, i.current_band_km ?? SOS.ringsKm[0]!);
 }
 
 /** Confirmed trusted contacts get a push; the others are logged as "SMS later". */
@@ -172,7 +165,7 @@ export async function activateIfDue(incidentId: string, force = false): Promise<
     .set({
       status: 'active',
       activated_at: now,
-      current_band_km: SOS.bandsKm[0],
+      current_band_km: SOS.ringsKm[0],
       band_started_at: now,
       last_activity_at: now,
       next_check_at: sql<Date>`now() + make_interval(secs => ${TICK_LEASE_SEC})`,
@@ -183,7 +176,7 @@ export async function activateIfDue(incidentId: string, force = false): Promise<
     .returning(['id'])
     .executeTakeFirst();
   if (!row) return false;
-  await addEvent(db, incidentId, 'activated', null, { band: SOS.bandsKm[0], sendNow: force });
+  await addEvent(db, incidentId, 'activated', null, { band: SOS.ringsKm[0], sendNow: force });
   const i = (await loadIncident(db, incidentId))!;
   const threadId = await createSosThread(db, incidentId, i.raised_by);
   await systemMessage(db, threadId, 'SOS sent. Nearby verified advocates are being alerted.');
@@ -204,19 +197,19 @@ export function scheduleActivation(incidentId: string, at: Date): void {
   timer.unref();
 }
 
-/** Widening by time, the 10 km re-check, repeat pushes, the unanswered alert. */
+/** Widening by time (one ring per step), the re-check at the widest ring, repeat pushes, the unanswered alert. */
 export async function processLive(incidentId: string): Promise<void> {
   const i = await loadIncident(db, incidentId);
   if (!i || (i.status !== 'active' && i.status !== 'responding')) return;
   const now = Date.now();
   const accepted = await acceptedCount(i.id);
-  const band = i.current_band_km ?? SOS.bandsKm[0];
+  const band = i.current_band_km ?? SOS.ringsKm[0]!;
 
   if (accepted < SOS.stopWideningAt) {
-    const next = nextBand(band);
+    const next = nextRing(band);
     const bandAgeSec =
       (now - (i.band_started_at ?? i.activated_at ?? i.created_at).getTime()) / 1000;
-    if (next !== null && bandAgeSec >= SOS.widenAfterSec[i.category as SosCategory]) {
+    if (next !== null && bandAgeSec >= SOS.ringStepSec) {
       await widenTo(i.id, next, 'timeout');
       await runWaves(i.id);
       await publishStatus(i.id);

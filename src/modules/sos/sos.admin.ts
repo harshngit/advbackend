@@ -13,8 +13,10 @@ import {
   loadIncident,
   noteOf,
   requesterTypeOf,
+  ringInfo,
   timeline,
 } from './sos.core.js';
+import { messageMeta } from './sos.message-view.js';
 import type { AdminListQuery } from './sos.schemas.js';
 
 /**
@@ -175,6 +177,7 @@ export async function view(id: string, actor: Actor) {
     status: i.status,
     resolution: i.resolution,
     band: i.current_band_km,
+    ...ringInfo(i, (await counts(id)).accepted),
     raisedBy: user
       ? { id: user.id, name: user.full_name, role: user.role, phone: user.phone_e164 }
       : null,
@@ -186,6 +189,8 @@ export async function view(id: string, actor: Actor) {
     location: { lat: i.lat, lng: i.lng, at: (i.last_location_at ?? i.created_at).toISOString() },
     addressText: i.address_text,
     note: noteOf(i),
+    // Admins see only that there is a message (and its type), never the text or the audio.
+    ...messageMeta(i),
     counts: await counts(id),
     responders: responders.map((r) => ({
       id: r.advocate_id,

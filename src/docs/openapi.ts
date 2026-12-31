@@ -3901,6 +3901,35 @@ const SosResponder = registry.register(
     reachConfirmed: z.boolean(),
   }),
 );
+const SosRingFields = {
+  currentRingKm: z.number().int().nullable().openapi({
+    description: 'Current search ring in km (1 → 7, SOS_RINGS_KM). null during the countdown.',
+  }),
+  nextRingAt: z.string().datetime().nullable().openapi({
+    description:
+      'When the search widens to the next ring (every SOS_RING_STEP_SECONDS, default 15 s). null at the widest ring, once enough advocates accepted, or when not live.',
+  }),
+};
+const SosMessageMeta = {
+  hasMessage: z.boolean().openapi({ description: 'The requester added an SOS message.' }),
+  messageType: z.enum(['text', 'audio', 'both']).nullable(),
+};
+const SosMessage = registry.register(
+  'SosMessage',
+  z.object({
+    ...SosMessageMeta,
+    text: z.string().nullable(),
+    audio: z
+      .object({
+        url: z.string().openapi({ description: 'Signed link, valid 5 minutes.' }),
+        expiresAt: z.string().datetime(),
+        mime: z.string(),
+        durationSec: z.number().int().nullable(),
+      })
+      .nullable(),
+    updatedAt: z.string().datetime().nullable(),
+  }),
+);
 const SosIncident = registry.register(
   'SosIncident',
   z.object({
@@ -3915,7 +3944,8 @@ const SosIncident = registry.register(
       .number()
       .int()
       .nullable()
-      .openapi({ description: 'Current search band: 2, 5 or 10 km.' }),
+      .openapi({ description: 'Same as currentRingKm (kept for older apps).' }),
+    ...SosRingFields,
     myRole: z.enum(['requester', 'responder', 'contact']),
     countdownEndsAt: z.string().datetime(),
     createdAt: z.string().datetime(),
@@ -3933,6 +3963,10 @@ const SosIncident = registry.register(
       .nullable(),
     addressText: z.string().nullable(),
     note: z.string().nullable().openapi({ description: 'Requester and accepted responders only.' }),
+    ...SosMessageMeta,
+    message: SosMessage.nullable().openapi({
+      description: 'The SOS message: requester and accepted responders only (others null).',
+    }),
     videoAvailable: z.boolean().openapi({ description: 'false → hide the video button.' }),
   }),
 );
@@ -3949,6 +3983,7 @@ const SosBrief = registry.register(
     raisedAt: z.string().datetime(),
     status: z.string(),
     acceptedCount: z.number().int(),
+    ...SosMessageMeta,
     myStatus: z.enum([
       'notified',
       'seen',
@@ -4097,9 +4132,10 @@ registry.registerPath({
   summary: 'Raise an SOS (starts the countdown)',
   description:
     'Starts a countdown (countdownSec, else your setting, default 5 s; 3–15). When it ends (or ' +
-    'send-now) verified + AVAILABLE advocates with a fresh live location within 2 km get a push ' +
-    '(high priority, normal notification sound, prefs ignored) and realtime sos:incoming; the band widens to 5 then 10 km ' +
-    '(90 s for A, 180 s for B; at once if fewer than 3 were reached). Confirmed trusted contacts ' +
+    'send-now) verified + AVAILABLE advocates with a fresh live location within 1 km get a push ' +
+    '(high priority, normal notification sound, prefs ignored) and realtime sos:incoming; the search widens one ring at a time, 1 → 2 → … → 7 km, ' +
+    'every SOS_RING_STEP_SECONDS (default 15 s), alerting only advocates not alerted yet, until enough accept (then it stays at 7 km). ' +
+    'Optional message {text, fileId}: same rules as POST /v1/sos/{id}/message. Confirmed trusted contacts ' +
     'get a push. **X-Refresh-Token:** when the access token is missing/expired, send the refresh ' +
     'token in this header and the SOS still goes through (not rotated). Errors: 409 ' +
     'SOS_ALREADY_ACTIVE (details.incident), 429 SOS_LIMIT_REACHED (3 per 24 h; countdown cancels ' +
@@ -4386,6 +4422,31 @@ registry.registerPath({
   responses: { ...noContent, ...errors(400, 401, 404, 409, 429) },
 });
 
+// SOS message
+registry.registerPath({
+  method: 'post',
+  path: '/v1/sos/{id}/message',
+  tags: SOS_TAGS,
+  summary: 'Add or replace the SOS message (text and/or audio)',
+  description:
+    'Requester only, while the SOS is open (else 409 SOS_STATE_CONFLICT). text 1–500 characters and/or fileId of an uploaded sos_audio file (≤ 60 s, ≤ 2 MB, m4a/aac/ogg/mp3). Replaces the previous message. Accepted responders get the socket event sos:message and a push "New SOS message" (no content).' +
+    raiserNote,
+  security: secured,
+  request: { ...sosId, ...body(sosSchemas.sosMessageBody) },
+  responses: { 200: json(SosMessage, 'Saved'), ...errors(400, 401, 403, 404, 409, 429) },
+});
+registry.registerPath({
+  method: 'get',
+  path: '/v1/sos/{id}/message',
+  tags: SOS_TAGS,
+  summary: 'Read the SOS message',
+  description:
+    'The requester and advocates who accepted. Anyone else → 404. The audio link lasts 5 minutes.',
+  security: secured,
+  request: sosId,
+  responses: { 200: json(SosMessage, 'Message'), ...errors(401, 404) },
+});
+
 // Responder
 registry.registerPath({
   method: 'get',
@@ -4434,6 +4495,7 @@ responderRoute(
         exactLocation: z.object({ lat: z.number(), lng: z.number(), at: z.string().datetime() }),
         addressText: z.string().nullable(),
         note: z.string().nullable(),
+        message: SosMessage.nullable(),
         chatThreadId: z.string().uuid().nullable(),
         participants: z.array(z.string().uuid()),
       }),
@@ -4566,7 +4628,9 @@ registry.registerPath({
   path: '/v1/admin/sos/{id}',
   tags: ADMIN,
   summary: 'Full incident: requester, location, note, responders, calls, reports, timeline',
-  description: 'Audited (sos.view).' + modNote,
+  description:
+    'Audited (sos.view). Includes currentRingKm, nextRingAt, hasMessage and messageType; never the SOS message content.' +
+    modNote,
   security: adminSecured,
   request: sosId,
   responses: { 200: json(AdminSosDetail, 'Incident'), ...adminErrors(404) },

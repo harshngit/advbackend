@@ -22,6 +22,8 @@ import {
 } from './sos.core.js';
 import { emitTo, sosRoom, userRoom } from './sos.realtime.js';
 import type { CreateSosBody, HistoryQuery, SettingsBody } from './sos.schemas.js';
+import { messageColumns } from './sos.message.js';
+import { messageMeta } from './sos.message-view.js';
 
 /** Requester side of an SOS (plans/11-sos.md §3.1). */
 
@@ -81,6 +83,7 @@ export async function create(
   const point = pointSql(body.location);
   const now = new Date();
   const endsAt = new Date(now.getTime() + countdownSec * 1000);
+  const message = body.message ? await messageColumns(user.userId, body.message) : null;
   let row: { id: string };
   try {
     row = await db.transaction().execute(async (trx) => {
@@ -99,10 +102,13 @@ export async function create(
           countdown_ends_at: endsAt,
           next_check_at: endsAt,
           share_live_location: settings?.share_live_location ?? true,
+          ...message,
         })
         .returning('id')
         .executeTakeFirstOrThrow();
       await addEvent(trx, inserted.id, 'created', user.userId, { category, countdownSec });
+      if (message)
+        await addEvent(trx, inserted.id, 'message_set', user.userId, messageMeta(message));
       if (user.via === 'refresh_token') {
         await addEvent(trx, inserted.id, 'auth_via_refresh', user.userId);
       }
@@ -129,7 +135,7 @@ export async function create(
     findSosCandidates(db, {
       requester: user.userId,
       at: body.location,
-      bandKm: SOS.bandsKm[SOS.bandsKm.length - 1]!,
+      bandKm: SOS.ringsKm[SOS.ringsKm.length - 1]!,
       exclude: [],
       limit: 500,
     }),

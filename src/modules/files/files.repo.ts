@@ -171,6 +171,8 @@ export async function isAttached(db: Executor, fileId: string): Promise<boolean>
                    and ${fileId}::uuid in (photo_file_id, certificate_file_id, id_front_file_id, id_back_file_id))
       or exists (select 1 from digital_ids where photo_file_id = ${fileId}::uuid)
       or exists (select 1 from sos_incidents where report_file_id = ${fileId}::uuid)
+      -- The SOS message's audio note.
+      or exists (select 1 from sos_incidents where message_audio_file_id = ${fileId}::uuid)
       or exists (select 1 from documents where file_id = ${fileId}::uuid and deleted_at is null)
       or exists (select 1 from messages where file_id = ${fileId}::uuid)
       -- Module 16c: a group chat's photo.

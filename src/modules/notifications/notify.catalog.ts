@@ -452,6 +452,21 @@ export const NOTIFICATION_EVENTS = {
     inAppText: (d) => sosUpdateText(d),
     pushText: (d) => sosUpdateText(d),
   },
+  'sos.message': {
+    recipients: 'advocates who accepted the SOS',
+    channels: ['push'],
+    priority: 'high',
+    inApp: true,
+    label: 'SOS message',
+    group: 'sos',
+    roles: ['advocate'],
+    prefsEditable: false,
+    live: true,
+    deepLink: (d) => (d.incidentId ? link(`sos/${str(d.incidentId)}`) : null),
+    // Never the message itself: the app loads it from GET /v1/sos/:id/message.
+    inAppText: () => ({ title: 'New SOS message', body: null }),
+    pushText: () => ({ title: 'New SOS message', body: null }),
+  },
   'sos.call': {
     recipients: 'the other party of an SOS call (when not connected)',
     channels: ['push'],

@@ -268,6 +268,21 @@ const schema = z
 
     // SOS rules (spec §7.1).
     SOS_COUNTDOWN_DEFAULT_SEC: positiveInt(5),
+    /** Search rings in km, smallest first (1 to 7 km). */
+    SOS_RINGS_KM: z
+      .string()
+      .default('1,2,3,4,5,6,7')
+      .transform((v) => v.split(',').map((s) => Number(s.trim())))
+      .refine(
+        (rings) =>
+          rings.length > 0 &&
+          rings.every(
+            (r, i) => Number.isInteger(r) && r >= 1 && r <= 7 && (i === 0 || r > rings[i - 1]!),
+          ),
+        'Use whole km from 1 to 7, smallest first, e.g. 1,2,3,4,5,6,7',
+      ),
+    /** No acceptance for this long in a ring → the next ring (15 to 20 s). */
+    SOS_RING_STEP_SECONDS: z.coerce.number().int().min(15).max(20).default(15),
     SOS_WIDEN_AFTER_SEC_A: positiveInt(90),
     SOS_WIDEN_AFTER_SEC_B: positiveInt(180),
     SOS_MIN_ADVOCATES_PER_BAND: positiveInt(3),

@@ -21,6 +21,8 @@ export const testEnv: Record<string, string> = {
   REDIS_URL: TEST_REDIS_URL,
   CORS_ORIGINS: 'http://allowed.test',
   CONTACT_ALLOWED_ORIGINS: 'https://site.test',
+  // Older SOS tests place advocates 1–1.5 km away; the 1 → 7 km rings are tested with setSosRingsForTests.
+  SOS_RINGS_KM: '2,5,7',
   JWT_KEY_ID: 'test',
   DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString('base64'),
   HMAC_KEY: 'test-hmac-key-0000000000000000000000000000',

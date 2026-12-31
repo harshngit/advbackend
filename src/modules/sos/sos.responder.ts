@@ -22,6 +22,7 @@ import {
   responderView,
   type IncidentRow,
 } from './sos.core.js';
+import { messageMeta, messageView } from './sos.message-view.js';
 import { emitTo, sosRoom, userRoom } from './sos.realtime.js';
 import type { StatusBody } from './sos.schemas.js';
 
@@ -61,6 +62,8 @@ function brief(
     status: i.status,
     acceptedCount: accepted,
     myStatus: r.status,
+    // Before accept: only whether there is a message, never its content.
+    ...messageMeta(i),
   };
 }
 
@@ -224,6 +227,8 @@ export async function accept(userId: string, id: string) {
     },
     addressText: i.address_text,
     note: noteOf(i),
+    /** The SOS message (text + a 5-minute audio link), or null when there is none. */
+    message: messageMeta(i).hasMessage ? await messageView(i) : null,
     chatThreadId: await findSosThreadId(db, id),
     participants: [i.raised_by, ...responders.map((r) => r.advocate_id)],
   };
