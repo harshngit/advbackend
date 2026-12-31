@@ -4,7 +4,13 @@
  * `legal_news_settings` table (GET / PUT /v1/admin/legal-news/filters). Blocked publishers are in
  * `legal_news_blocked_publishers` (/v1/admin/legal-news/publishers/blocked).
  */
-export const GNEWS_CATEGORIES = ['court', 'legislation', 'profession', 'policy'] as const;
+export const GNEWS_CATEGORIES = [
+  'court',
+  'legislation',
+  'profession',
+  'politics',
+  'policy',
+] as const;
 export type GnewsCategory = (typeof GNEWS_CATEGORIES)[number];
 
 export const GNEWS = {
@@ -119,7 +125,22 @@ export const GNEWS_DEFAULT_FILTERS = {
     'statute',
     'legislative assembly',
   ],
-  /** Any of these → dropped. */
+  /** Politics: an article with one of these is kept too (legal keyword OR politics keyword). */
+  politicsKeywords: [
+    'election',
+    'polls',
+    'mla',
+    'mp',
+    'assembly',
+    'parliament',
+    'lok sabha',
+    'rajya sabha',
+    'cabinet',
+    'minister',
+    'governor',
+    'chief minister',
+  ],
+  /** Any of these → dropped (exact word / phrase: "affair" does not drop "Corporate Affairs"). */
   blockedWords: [
     'celebrity',
     'bollywood',
@@ -133,6 +154,8 @@ export const GNEWS_DEFAULT_FILTERS = {
     'viral video',
     'gossip',
     'dating',
+    'estranged wife',
+    'affair',
     'recipe',
     'lottery',
     'betting',
@@ -165,14 +188,18 @@ export const GNEWS_DEFAULT_FILTERS = {
 };
 export interface GnewsFilters {
   keywords: string[];
+  politicsKeywords: string[];
   blockedWords: string[];
   trustedPublishers: string[];
   /** From legal_news_blocked_publishers. */
   blockedPublishers: string[];
 }
 
-/** Category by keywords (first match wins, in this order; none → policy). */
-export const GNEWS_CATEGORY_WORDS: Record<GnewsCategory, string[]> = {
+/**
+ * Category by keywords (first match wins: court, legislation, profession, then politics from the
+ * admin-editable politics list; none → policy).
+ */
+export const GNEWS_CATEGORY_WORDS: Record<Exclude<GnewsCategory, 'politics'>, string[]> = {
   court: [
     'supreme court',
     'high court',

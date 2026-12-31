@@ -91,7 +91,13 @@ function card(r: Row) {
   };
 }
 
-export const NEWS_APP_CATEGORIES = ['court', 'legislation', 'profession', 'policy'] as const;
+export const NEWS_APP_CATEGORIES = [
+  'court',
+  'legislation',
+  'profession',
+  'politics',
+  'policy',
+] as const;
 export interface ListNewsQuery {
   cursor?: string;
   limit: number;

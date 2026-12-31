@@ -89,13 +89,14 @@ export async function loadFilters(): Promise<GnewsFilters> {
   const [row, blocked] = await Promise.all([
     db
       .selectFrom('legal_news_settings')
-      .select(['keywords', 'blocked_words', 'trusted_publishers'])
+      .select(['keywords', 'politics_keywords', 'blocked_words', 'trusted_publishers'])
       .where('id', '=', 1)
       .executeTakeFirst(),
     blockedHosts(),
   ]);
   return {
     keywords: list(row?.keywords, GNEWS_DEFAULT_FILTERS.keywords),
+    politicsKeywords: list(row?.politics_keywords, GNEWS_DEFAULT_FILTERS.politicsKeywords),
     blockedWords: list(row?.blocked_words, GNEWS_DEFAULT_FILTERS.blockedWords),
     trustedPublishers: list(row?.trusted_publishers, GNEWS_DEFAULT_FILTERS.trustedPublishers),
     blockedPublishers: blocked,
@@ -114,6 +115,7 @@ export async function saveFilters(f: Partial<FilterLists>, adminId: string): Pro
     .updateTable('legal_news_settings')
     .set({
       ...(f.keywords && { keywords: j(f.keywords) }),
+      ...(f.politicsKeywords && { politics_keywords: j(f.politicsKeywords) }),
       ...(f.blockedWords && { blocked_words: j(f.blockedWords) }),
       ...(f.trustedPublishers && { trusted_publishers: j(f.trustedPublishers) }),
       updated_by: adminId,
@@ -198,12 +200,16 @@ async function stopForToday(reason: GnewsStop): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 
 const escapeRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** Whole-word / whole-phrase match (plural -s / -es too), case-insensitive. First word found. */
-export function hasWord(text: string, words: readonly string[]): string | null {
+/**
+ * Whole-word / whole-phrase match, case-insensitive; plural -s / -es too unless `exact`. First word
+ * found.
+ */
+export function hasWord(text: string, words: readonly string[], exact = false): string | null {
+  const plural = exact ? '' : '(e?s)?';
   for (const w of words) {
     const word = w.trim().toLowerCase();
     if (!word) continue;
-    if (new RegExp(`(^|[^a-z0-9])${escapeRe(word)}(e?s)?([^a-z0-9]|$)`, 'i').test(text))
+    if (new RegExp(`(^|[^a-z0-9])${escapeRe(word)}${plural}([^a-z0-9]|$)`, 'i').test(text))
       return word;
   }
   return null;
@@ -229,11 +235,14 @@ export function looksEnglish(text: string): boolean {
   return latin / letters.length >= 0.9;
 }
 
-export function categoryOf(text: string): GnewsCategory {
+export function categoryOf(
+  text: string,
+  politics: readonly string[] = GNEWS_DEFAULT_FILTERS.politicsKeywords,
+): GnewsCategory {
   for (const c of ['court', 'legislation', 'profession'] as const) {
     if (hasWord(text, GNEWS_CATEGORY_WORDS[c])) return c;
   }
-  return 'policy';
+  return hasWord(text, politics) ? 'politics' : 'policy';
 }
 
 /** The older 20c category, so /v1/updates keeps working. */
@@ -323,8 +332,10 @@ export function judge(
   if (hostIn(host, f.blockedPublishers) || hostIn(hostOf(a.sourceUrl), f.blockedPublishers)) {
     return { drop: 'blocked_publisher', title };
   }
-  if (hasWord(text, f.blockedWords)) return { drop: 'blocked_word', title };
-  if (!hasWord(text, f.keywords)) return { drop: 'no_legal_keyword', title };
+  if (hasWord(text, f.blockedWords, true)) return { drop: 'blocked_word', title };
+  if (!hasWord(text, f.keywords) && !hasWord(text, f.politicsKeywords)) {
+    return { drop: 'no_legal_keyword', title };
+  }
   return {
     keep: {
       gnewsId: a.gnewsId ? a.gnewsId.slice(0, 200) : null,
@@ -339,7 +350,7 @@ export function judge(
       urlNormalised,
       imageUrl: https(a.imageUrl),
       publishedAt: published.getTime() > now + 3600_000 ? new Date(now) : published,
-      category: categoryOf(text),
+      category: categoryOf(text, f.politicsKeywords),
     },
   };
 }

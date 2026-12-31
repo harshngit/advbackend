@@ -1074,6 +1074,7 @@ export interface LegalNewsSettings {
   last_run: Json | null;
   last_run_at: Timestamp | null;
   last_success_at: Timestamp | null;
+  politics_keywords: Json | null;
   trusted_publishers: Json | null;
   updated_at: Generated<Timestamp>;
   updated_by: string | null;

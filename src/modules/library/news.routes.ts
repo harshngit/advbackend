@@ -26,6 +26,7 @@ const wordList = z.array(word).max(500);
 export const newsFiltersBody = exactObject(
   {
     keywords: wordList.min(1).optional(),
+    politicsKeywords: wordList.optional(),
     blockedWords: wordList.optional(),
     trustedPublishers: z.array(z.string().trim().toLowerCase().min(3).max(253)).max(200).optional(),
   },

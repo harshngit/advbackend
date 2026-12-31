@@ -276,6 +276,55 @@ describe('gnews errors', () => {
 });
 
 describe('gnews: no weird news', () => {
+  it('politics: kept with a politics keyword (category politics); blocklist still wins (exact words)', async () => {
+    const mla = article({
+      title: 'Setback For AAP In Punjab As 11 MLAs Switch Sides Ahead Of 2027 Polls',
+      description: 'Party leaders meet.',
+    });
+    const cm = article({
+      title: 'Chief Minister meets Governor over new cabinet list',
+      description: 'Talks in the capital.',
+    });
+    const mca = article({
+      title: 'Ministry of Corporate Affairs tightens rules for company directors',
+      description: 'The minister said.',
+    });
+    const wife = article({
+      title: 'Cricketer estranged wife seeks to contest election against him',
+      description: 'Polls ahead.',
+    });
+    const affair = article({ title: 'MLA caught in affair, says report', description: 'x' });
+    const none = article({ title: 'Avalanche strikes Gurez area', description: 'Over 60 missing' });
+    const r = await runGnewsImport(run([ok([mla, cm, mca, wife, affair, none])]).p);
+    expect(r.kept).toBe(3);
+    expect(r.dropped).toMatchObject({ blocked_word: 2, no_legal_keyword: 1 });
+    expect((await news()).map((x) => [x.title.slice(0, 20), x.news_category])).toEqual([
+      ['Setback For AAP In P', 'politics'],
+      ['Chief Minister meets', 'politics'],
+      ['Ministry of Corporat', 'politics'],
+    ]);
+    // Admin-editable like the other lists.
+    const mod = await signedInAdmin(app, ['moderator']);
+    const st = (await import('supertest')).default;
+    const auth = { Authorization: `Bearer ${mod.accessToken}` };
+    expect(
+      (await st(app).get('/v1/admin/legal-news/filters').set(auth)).body.politicsKeywords,
+    ).toContain('mla');
+    const put = await st(app)
+      .put('/v1/admin/legal-news/filters')
+      .set(auth)
+      .send({ politicsKeywords: ['Governor'] });
+    expect(put.body.politicsKeywords).toEqual(['governor']);
+    const again = await runGnewsImport(
+      run([ok([article({ title: 'Two MLAs resign from party today', description: 'y' })])]).p,
+    );
+    expect(again.dropped.no_legal_keyword).toBe(1);
+    const c = await person(app, 'client');
+    expect(
+      (await call(app, c.token).get('/v1/legal-news?category=politics')).body.items,
+    ).toHaveLength(3);
+  });
+
   it('article text: inline tags removed without a space, block tags → paragraphs', () => {
     expect(cleanContent('with <b>details</b>.')).toBe('with details.');
     expect(cleanContent('end.</p><p>Next')).toBe('end.\n\nNext');

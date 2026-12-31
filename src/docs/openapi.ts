@@ -6275,7 +6275,7 @@ const NewsCard = z
     sourceUrl: z.string().nullable(),
     originalUrl: z.string().nullable(),
     publishedAt: z.string().nullable(),
-    category: z.enum(['court', 'legislation', 'profession', 'policy']),
+    category: z.enum(['court', 'legislation', 'profession', 'politics', 'policy']),
     bodyAvailable: z
       .boolean()
       .openapi({ description: 'true = GET /v1/legal-news/{id} returns the full text.' }),
@@ -6285,13 +6285,10 @@ const NewsCard = z
   })
   .openapi('NewsCard');
 const NewsDetail = NewsCard.extend({
-  content: z
-    .string()
-    .nullable()
-    .openapi({
-      description:
-        'Plain text, paragraphs split by a blank line. null when bodyAvailable is false: show summary + "Read the original article".',
-    }),
+  content: z.string().nullable().openapi({
+    description:
+      'Plain text, paragraphs split by a blank line. null when bodyAvailable is false: show summary + "Read the original article".',
+  }),
   readMins: z.number().int().nullable(),
 }).openapi('NewsDetail');
 const NEWS_TAGS = ['Legal news'];
@@ -6348,6 +6345,7 @@ registry.registerPath({
 const NewsFilters = z
   .object({
     keywords: z.array(z.string()),
+    politicsKeywords: z.array(z.string()),
     blockedWords: z.array(z.string()),
     trustedPublishers: z.array(z.string()),
   })
@@ -6358,7 +6356,7 @@ registry.registerPath({
   tags: ADMIN,
   summary: 'News filter lists',
   description:
-    'Keep only with ≥ 1 keyword and no blocked word; trusted publishers win duplicates.' +
+    'Keep only with ≥ 1 legal keyword OR politics keyword, and no blocked word (exact match); trusted publishers win duplicates.' +
     newsAdminNote,
   security: adminSecured,
   responses: { 200: json(NewsFilters, 'Lists'), ...adminErrors() },
