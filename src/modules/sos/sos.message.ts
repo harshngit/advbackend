@@ -4,6 +4,7 @@ import { AppError } from '../../lib/errors.js';
 import type { Executor } from '../auth/auth.repo.js';
 import { assertOwnFile, releaseFile } from '../files/files.service.js';
 import { notify } from '../notifications/notify.js';
+import { LIVE_STATUSES } from '../../config/sos.js';
 import { acceptedResponders, addEvent, incidentFor, isOpen, loadIncident } from './sos.core.js';
 import { messageMeta, messageView, NO_MESSAGE, type MessageColumns } from './sos.message-view.js';
 import { emitTo, userRoom } from './sos.realtime.js';
@@ -19,9 +20,10 @@ import type { SosMessageBody } from './sos.schemas.js';
  *    replaced when sent, null removes it.
  * Parts that are not sent stay as they are.
  *
- * Who sees the content: the requester and advocates who ACCEPTED (like the exact location).
- * Everyone else (alerted advocates before accept, trusted contacts, admins) sees only hasMessage,
- * messageType, imageCount and hasVideo. The text is encrypted like the note; the files are
+ * Who sees the content: the requester, advocates who ACCEPTED (also after the SOS ended), and
+ * advocates who were ALERTED and have not answered yet, while the SOS is live (so they can decide
+ * before accepting). Declined / withdrawn advocates, alerted ones after the end, trusted contacts
+ * and admins see only hasMessage, messageType, imageCount and hasVideo. The text is encrypted like the note; the files are
  * encrypted at rest and served by 5-minute links. Never in a push, a log line, an event or an
  * audit row.
  */
@@ -137,13 +139,29 @@ async function apply(
   return afterChange(id);
 }
 
-/** The new message to the requester; accepted responders get sos:message + a push (no content). */
+const isLive = (status: string) => (LIVE_STATUSES as readonly string[]).includes(status);
+
+/** Advocates alerted for this SOS who have not answered yet (status notified). */
+const pendingAlerted = (id: string) =>
+  db
+    .selectFrom('sos_responders')
+    .select('advocate_id')
+    .where('incident_id', '=', id)
+    .where('status', '=', 'notified')
+    .execute();
+
+/**
+ * The new message to the requester. Accepted responders get sos:message + a push (no content);
+ * alerted advocates who have not answered yet (SOS live) get sos:message only, on their own room.
+ */
 async function afterChange(id: string) {
   const i = (await loadIncident(db, id))!;
   const view = await messageView(i);
   const responders = (await acceptedResponders(id)).map((r) => r.advocate_id);
+  const pending = isLive(i.status) ? (await pendingAlerted(id)).map((r) => r.advocate_id) : [];
+  const rooms = [...responders, ...pending].map(userRoom);
+  if (rooms.length > 0) emitTo(rooms, 'sos:message', { incidentId: id, message: view });
   if (responders.length > 0) {
-    emitTo(responders.map(userRoom), 'sos:message', { incidentId: id, message: view });
     await notify('sos.message', {
       recipients: responders,
       data: { incidentId: id },
@@ -205,8 +223,22 @@ export async function removeImage(userId: string, id: string, fileId: string) {
   });
 }
 
-/** GET /v1/sos/:id/message: the requester and accepted responders; everyone else 404. */
+/**
+ * GET /v1/sos/:id/message: the requester and accepted responders (also after the end), and alerted
+ * advocates who have not answered yet while the SOS is live. Everyone else 404.
+ */
 export async function getMessage(userId: string, id: string) {
-  const { incident } = await incidentFor(userId, id, ['requester', 'responder']);
+  const { incident, access } = await incidentFor(userId, id, ['requester', 'responder', 'alerted']);
+  if (access === 'alerted') {
+    const me = await db
+      .selectFrom('sos_responders')
+      .select('status')
+      .where('incident_id', '=', id)
+      .where('advocate_id', '=', userId)
+      .executeTakeFirst();
+    if (me?.status !== 'notified' || !isLive(incident.status)) {
+      throw AppError.notFound('SOS not found.');
+    }
+  }
   return messageView(incident);
 }

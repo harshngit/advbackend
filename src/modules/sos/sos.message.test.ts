@@ -163,7 +163,7 @@ describe('search rings 1 â†’ 7 km', () => {
 
 // ---------------------------------------------------------------------------------------------
 describe('SOS message', () => {
-  it('hidden before accept (hasMessage only), shown after accept; others 404; admin no content', async () => {
+  it('alerted advocate reads it before accept; never alerted 404; not in push / socket alert; admin no content', async () => {
     const c = await person(app, 'client');
     const a = await responder(app, northKm(1));
     const other = await responder(app, northKm(30));
@@ -181,7 +181,10 @@ describe('SOS message', () => {
     const brief = await call(app, a.token).get(`/v1/sos/${id}/brief`);
     expect(brief.body).toMatchObject({ hasMessage: true, messageType: 'both' });
     expect(JSON.stringify(brief.body)).not.toContain('landlord');
-    expect((await call(app, a.token).get(`/v1/sos/${id}/message`)).status).toBe(404);
+    // Alerted, not answered yet, SOS live: the full message, so they can decide.
+    const before = await call(app, a.token).get(`/v1/sos/${id}/message`);
+    expect(before.status).toBe(200);
+    expect(before.body.text).toBe(TEXT);
     expect((await call(app, other.token).get(`/v1/sos/${id}/message`)).status).toBe(404);
     // The push and the socket alert never carry it.
     expect(JSON.stringify(pushes)).not.toContain('landlord');

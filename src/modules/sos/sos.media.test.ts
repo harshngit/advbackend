@@ -118,7 +118,13 @@ describe('SOS message photos + video', () => {
       hasVideo: true,
     });
     expect(JSON.stringify(brief.body)).not.toMatch(/url|Help at gate/);
-    expect((await call(app, a.token).get(`/v1/sos/${id}/message`)).status).toBe(404);
+    // Alerted, not answered yet: the full message with working links (to decide before accepting).
+    const pre = await call(app, a.token).get(`/v1/sos/${id}/message`);
+    expect(pre.status).toBe(200);
+    expect(pre.body).toMatchObject({ text: 'Help at gate', imageCount: 2, hasVideo: true });
+    for (const url of [...pre.body.images.map((x: { url: string }) => x.url), pre.body.video.url]) {
+      expect((await getBytes(app, url)).status).toBe(200);
+    }
 
     const acc = await call(app, a.token).post(`/v1/sos/${id}/accept`);
     expect(acc.status).toBe(200);
@@ -295,6 +301,57 @@ describe('SOS message photos + video', () => {
     expect(push.every((m) => m.title === 'New SOS message')).toBe(true);
     expect(JSON.stringify(push)).not.toMatch(/\/v1\/files\/|Need help/);
   });
+
+  it('before accept: alerted advocates get live changes; declined / after the end 404; accepted + requester keep it after the end', async () => {
+    const c = await person(app, 'client');
+    const a = await responder(app, northKm(1));
+    const b = await responder(app, northKm(0.7));
+    const d = await responder(app, northKm(0.9));
+    const never = await responder(app, northKm(40));
+    const id = await raiseActive(c, { message: { text: 'Need help' } });
+    emits.length = 0;
+    pushes.length = 0;
+
+    // A photo finishes uploading after the alert: alerted advocates get sos:message on their room.
+    const p1 = await photo(c);
+    await call(app, c.token).post(`/v1/sos/${id}/message/images`, { fileId: p1 });
+    const ev = emits.filter((e) => e.event === 'sos:message');
+    expect(ev).toHaveLength(1);
+    expect(ev[0]!.rooms.sort()).toEqual([a, b, d].map((x) => `user:${x.id}`).sort());
+    expect((ev[0]!.data.message as { imageCount: number }).imageCount).toBe(1);
+    expect(pushes.filter((m) => m.data.type === 'sos.message')).toHaveLength(0); // push: accepted only
+    const got = await call(app, b.token).get(`/v1/sos/${id}/message`);
+    expect(got.status).toBe(200);
+    expect((await getBytes(app, got.body.images[0].url)).status).toBe(200);
+    expect((await call(app, never.token).get(`/v1/sos/${id}/message`)).status).toBe(404);
+
+    // Declined: 404, and no more live changes.
+    expect((await call(app, d.token).post(`/v1/sos/${id}/decline`, {})).status).toBe(204);
+    expect((await call(app, d.token).get(`/v1/sos/${id}/message`)).status).toBe(404);
+    expect((await call(app, a.token).post(`/v1/sos/${id}/accept`)).status).toBe(200);
+    emits.length = 0;
+    await call(app, c.token).post(`/v1/sos/${id}/message`, { text: 'Now at gate 2' });
+    const ev2 = emits.filter((e) => e.event === 'sos:message');
+    expect(ev2[0]!.rooms.sort()).toEqual([a, b].map((x) => `user:${x.id}`).sort());
+
+    // Ended: the alerted-only advocate 404; the accepted one and the requester keep it, fresh links.
+    expect(
+      (await call(app, c.token).post(`/v1/sos/${id}/resolve`, { resolution: 'marked_safe' }))
+        .status,
+    ).toBe(200);
+    expect((await call(app, b.token).get(`/v1/sos/${id}/message`)).status).toBe(404);
+    for (const p of [a, c]) {
+      const m = await call(app, p.token).get(`/v1/sos/${id}/message`);
+      expect(m.status).toBe(200);
+      expect(m.body).toMatchObject({ text: 'Now at gate 2', imageCount: 1 });
+      expect((await getBytes(app, m.body.images[0].url)).status).toBe(200);
+      const view = await call(app, p.token).get(`/v1/sos/${id}`);
+      expect(view.body.incident).toMatchObject({
+        hasMessage: true,
+        message: { text: 'Now at gate 2' },
+      });
+    }
+  }, 90_000);
 
   it('rules: only the creator, only while open; someone else’s file 404', async () => {
     const c = await person(app, 'client');

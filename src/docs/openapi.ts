@@ -3998,7 +3998,7 @@ const SosIncident = registry.register(
     note: z.string().nullable().openapi({ description: 'Requester and accepted responders only.' }),
     ...SosMessageMeta,
     message: SosMessage.nullable().openapi({
-      description: 'The SOS message: requester and accepted responders only (others null).',
+      description: 'The SOS message: requester and accepted responders only (others null). Alerted advocates read it with GET /v1/sos/{id}/message.',
     }),
     videoAvailable: z.boolean().openapi({ description: 'false → hide the video button.' }),
   }),
@@ -4462,7 +4462,7 @@ registry.registerPath({
   tags: SOS_TAGS,
   summary: 'Add or replace parts of the SOS message (text, audio, photos, video)',
   description:
-    'Requester only, while the SOS is open (else 409 SOS_STATE_CONFLICT). Parts not sent stay as they are. text 1–500 characters and/or audioFileId (or the older fileId) of an uploaded sos_audio file (no time limit, ≤ 25 MB, m4a/aac/ogg/mp3): either one replaces both. imageFileIds: up to 5 sos_image files (jpeg/png/webp/heic, ≤ 15 MB each; GPS / device metadata is blanked on upload), replaces the list ([] removes them). videoFileId: one sos_video (mp4/mov/3gp, no time limit, ≤ 100 MB), null removes it; videoThumbFileId: its sos_video_thumb still image. Replaced files are deleted. Create the SOS first and attach files when their uploads finish: uploads never delay the alert. Accepted responders get the socket event sos:message and a push "New SOS message" (no content).' +
+    'Requester only, while the SOS is open (else 409 SOS_STATE_CONFLICT). Parts not sent stay as they are. text 1–500 characters and/or audioFileId (or the older fileId) of an uploaded sos_audio file (no time limit, ≤ 25 MB, m4a/aac/ogg/mp3): either one replaces both. imageFileIds: up to 5 sos_image files (jpeg/png/webp/heic, ≤ 15 MB each; GPS / device metadata is blanked on upload), replaces the list ([] removes them). videoFileId: one sos_video (mp4/mov/3gp, no time limit, ≤ 100 MB), null removes it; videoThumbFileId: its sos_video_thumb still image. Replaced files are deleted. Create the SOS first and attach files when their uploads finish: uploads never delay the alert. Accepted responders get the socket event sos:message and a push "New SOS message" (no content); alerted advocates who have not answered yet get sos:message on their user room (no push).' +
     raiserNote,
   security: secured,
   request: { ...sosId, ...body(sosSchemas.sosMessageBody) },
@@ -4498,7 +4498,7 @@ registry.registerPath({
   tags: SOS_TAGS,
   summary: 'Read the SOS message',
   description:
-    'The requester and advocates who accepted. Anyone else → 404. The audio, photo and video links last 5 minutes: call again for fresh ones.',
+    'The requester and advocates who accepted (also after the SOS ended), and advocates who were alerted and have not answered yet while the SOS is active / responding (so they can decide before accepting). Declined or withdrawn advocates, alerted advocates after the end, and anyone else → 404. The audio, photo and video links last 5 minutes: call again for fresh ones.',
   security: secured,
   request: sosId,
   responses: { 200: json(SosMessage, 'Message'), ...errors(401, 404) },
